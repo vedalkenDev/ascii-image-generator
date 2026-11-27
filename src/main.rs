@@ -457,6 +457,7 @@ impl App {
         let open_label = match busy {
             Some("Opening…") => "Opening…",
             Some("Decoding…") => "Decoding…",
+            Some("Fetching…") => "Fetching…",
             _ => {
                 if self.source.is_none() {
                     "Choose still"
@@ -953,14 +954,15 @@ fn install_web_still_hooks(tx: Sender<Job>, ctx: egui::Context) {
             read_web_file(tx_drop.clone(), ctx_drop.clone(), file);
             return;
         }
-        if let Some(url) = drag_urls(&dt).into_iter().next() {
-            let _ = tx_drop.send(Job::Busy("Decoding…"));
+        let urls = drag_urls(&dt);
+        if !urls.is_empty() {
+            let _ = tx_drop.send(Job::Busy("Fetching…"));
             ctx_drop.request_repaint();
-            fetch_web_still(tx_drop.clone(), ctx_drop.clone(), url);
+            fetch_web_still(tx_drop.clone(), ctx_drop.clone(), urls);
             return;
         }
         let _ = tx_drop.send(Job::Failed(
-            "Could not read that drop. Save the photo and choose it.".into(),
+            "Could not read that drop. Right-click the photo, Copy Image, then paste here.".into(),
         ));
         ctx_drop.request_repaint();
     }) as Box<dyn FnMut(_)>);
@@ -984,11 +986,12 @@ fn install_web_still_hooks(tx: Sender<Job>, ctx: egui::Context) {
             read_web_file(tx_paste.clone(), ctx_paste.clone(), file);
             return;
         }
-        if let Some(url) = drag_urls(&dt).into_iter().next() {
+        let urls = drag_urls(&dt);
+        if !urls.is_empty() {
             event.prevent_default();
-            let _ = tx_paste.send(Job::Busy("Decoding…"));
+            let _ = tx_paste.send(Job::Busy("Fetching…"));
             ctx_paste.request_repaint();
-            fetch_web_still(tx_paste.clone(), ctx_paste.clone(), url);
+            fetch_web_still(tx_paste.clone(), ctx_paste.clone(), urls);
         }
     }) as Box<dyn FnMut(_)>);
     let _ = window.add_event_listener_with_callback("paste", on_paste.as_ref().unchecked_ref());
@@ -1027,35 +1030,80 @@ fn drag_urls(dt: &web_sys::DataTransfer) -> Vec<String> {
 }
 
 #[cfg(target_arch = "wasm32")]
-fn fetch_web_still(tx: Sender<Job>, ctx: egui::Context, url: String) {
+fn fetch_web_still(tx: Sender<Job>, ctx: egui::Context, urls: Vec<String>) {
     wasm_bindgen_futures::spawn_local(async move {
-        match fetch_bytes(&url).await {
-            Ok((name, bytes)) => finish_bytes(&tx, name, &bytes),
-            Err(e) => {
-                let _ = tx.send(Job::Failed(e));
+        let mut last = BLOCKED_FETCH.to_string();
+        for (url, source) in fetch_candidates(&urls) {
+            match fetch_bytes(&url).await {
+                Ok(bytes) => {
+                    finish_bytes(&tx, still_name_from_url(&source), &bytes);
+                    ctx.request_repaint();
+                    return;
+                }
+                Err(e) => last = e,
             }
         }
+        let _ = tx.send(Job::Failed(last));
         ctx.request_repaint();
     });
 }
 
 #[cfg(target_arch = "wasm32")]
-async fn fetch_bytes(url: &str) -> Result<(String, Vec<u8>), String> {
+const BLOCKED_FETCH: &str =
+    "That site blocks the archive from fetching the photo. Right-click it, Copy Image, then paste here.";
+
+/// Sites like Pinterest serve images without CORS headers, so a direct fetch
+/// from the page fails. Each dropped URL is tried direct first, then through a
+/// public CORS image proxy; Pinterest originals also fall back to the 736x
+/// size, since not every pin has an original at the same extension.
+/// Returns `(url to fetch, url it stands for)` so proxied stills keep a name.
+fn fetch_candidates(urls: &[String]) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for url in urls.iter().take(3) {
+        let mut variants = vec![url.clone()];
+        if url.contains("pinimg.com") && url.contains("/originals/") {
+            variants.push(url.replace("/originals/", "/736x/"));
+        }
+        for v in variants {
+            let web = v.starts_with("https://") || v.starts_with("http://");
+            if web {
+                out.push((v.clone(), v.clone()));
+                out.push((cors_proxy_url(&v), v));
+            } else {
+                out.push((v.clone(), v));
+            }
+        }
+    }
+    out.dedup();
+    out
+}
+
+fn cors_proxy_url(url: &str) -> String {
+    let mut enc = String::with_capacity(url.len() * 3);
+    for b in url.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            enc.push(b as char);
+        } else {
+            enc.push_str(&format!("%{b:02X}"));
+        }
+    }
+    format!("https://wsrv.nl/?url={enc}")
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn fetch_bytes(url: &str) -> Result<Vec<u8>, String> {
     let window = web_sys::window().ok_or_else(|| "no window".to_string())?;
     let opts = web_sys::RequestInit::new();
     opts.set_method("GET");
     opts.set_mode(web_sys::RequestMode::Cors);
     opts.set_credentials(web_sys::RequestCredentials::Omit);
     let promise = window.fetch_with_str_and_init(url, &opts);
-    let resp_val = wasm_bindgen_futures::JsFuture::from(promise).await.map_err(|_| {
-        "That site will not let the archive fetch the photo. Save it, then CHOOSE STILL.".to_string()
-    })?;
+    let resp_val = wasm_bindgen_futures::JsFuture::from(promise)
+        .await
+        .map_err(|_| BLOCKED_FETCH.to_string())?;
     let resp: web_sys::Response = resp_val.dyn_into().map_err(|_| "bad response".to_string())?;
     if !resp.ok() {
-        return Err(
-            "That site will not let the archive fetch the photo. Save it, then CHOOSE STILL."
-                .into(),
-        );
+        return Err(BLOCKED_FETCH.into());
     }
     let buf = wasm_bindgen_futures::JsFuture::from(
         resp.array_buffer().map_err(|_| "empty body".to_string())?,
@@ -1074,7 +1122,7 @@ async fn fetch_bytes(url: &str) -> Result<(String, Vec<u8>), String> {
                 .into(),
         );
     }
-    Ok((still_name_from_url(url), bytes))
+    Ok(bytes)
 }
 
 fn still_name_from_url(url: &str) -> String {
@@ -2228,6 +2276,31 @@ mod drop_url_tests {
         let raw = "# comment\nhttps://i.pinimg.com/474x/de/ad/be.jpg\nhttps://www.pinterest.com/pin/99/\n";
         let urls = rank_drop_urls(urls_from_payload("text/uri-list", raw));
         assert_eq!(urls[0], "https://i.pinimg.com/originals/de/ad/be.jpg");
+    }
+
+    #[test]
+    fn pinterest_candidates_try_proxy_and_smaller_size() {
+        let c = fetch_candidates(&["https://i.pinimg.com/originals/ab/cd/ef.jpg".to_string()]);
+        let orig = "https://i.pinimg.com/originals/ab/cd/ef.jpg";
+        assert_eq!(c[0].0, orig);
+        assert_eq!(
+            c[1],
+            (
+                "https://wsrv.nl/?url=https%3A%2F%2Fi.pinimg.com%2Foriginals%2Fab%2Fcd%2Fef.jpg"
+                    .to_string(),
+                orig.to_string()
+            )
+        );
+        assert_eq!(c[2].0, "https://i.pinimg.com/736x/ab/cd/ef.jpg");
+        assert!(c[3].0.starts_with("https://wsrv.nl/?url=") && c[3].0.contains("736x"));
+        assert_eq!(still_name_from_url(&c[1].1), "ef.jpg");
+    }
+
+    #[test]
+    fn data_and_blob_urls_are_never_proxied() {
+        let c = fetch_candidates(&["data:image/png;base64,AAAA".to_string(), "blob:x".to_string()]);
+        assert_eq!(c.len(), 2);
+        assert!(c.iter().all(|(u, _)| !u.contains("wsrv.nl")));
     }
 
     #[test]

@@ -12,7 +12,7 @@ use std::sync::Arc;
 #[cfg(not(target_arch = "wasm32"))]
 use std::thread;
 
-use ascii::{Cell, ColorKind, Look, Mark, Settings};
+use ascii::{Cell, ColorKind, Look, Mark, Preset, Settings};
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::{JsCast, JsValue};
 use eframe::egui::{
@@ -94,14 +94,45 @@ struct PreviewKey {
     atlas_fill: f32,
 }
 
+/// Thumbnails sample this many columns, whatever the detail setting.
+const THUMB_COLS: u32 = 28;
+
+/// Glyphs narrower than this blur into the ground, so a thumbnail that small
+/// shows each cell's colour instead.
+const MIN_THUMB_GLYPH_W: f32 = 3.0;
+
 #[derive(Clone)]
-struct LookThumb {
-    look: Look,
+struct Thumb {
     cols: u32,
     rows: u32,
+    mark: Mark,
     grid: Vec<Cell>,
-    /// Cells thumbnails upload once as a texture instead of hundreds of rects per frame.
-    mosaic: Option<egui::TextureHandle>,
+    /// One texel per cell, uploaded once instead of hundreds of rects per frame.
+    mosaic: egui::TextureHandle,
+}
+
+impl Thumb {
+    fn new(ctx: &egui::Context, samples: &ascii::Samples, s: &Settings) -> Self {
+        let (cols, rows, grid) = ascii::convert_samples(samples, s);
+        let mosaic = mosaic_texture(ctx, "thumb", cols, rows, &grid);
+        Self { cols, rows, mark: s.mark, grid, mosaic }
+    }
+
+    /// Covers `rect` at the still's own proportions and crops the overflow,
+    /// so a portrait never squashes into a wide card.
+    fn paint(&self, ui: &egui::Ui, rect: Rect) {
+        let aspect = self.cols as f32 * self.mark.aspect() / self.rows.max(1) as f32;
+        let h = rect.height().max(rect.width() / aspect);
+        let cover = Rect::from_center_size(rect.center(), Vec2::new(h * aspect, h));
+        let painter = ui.painter_at(rect);
+        if self.mark == Mark::Chars && cover.width() / self.cols as f32 >= MIN_THUMB_GLYPH_W {
+            // Rebuilt every frame (thumbnails are small), so atlas UVs stay fresh.
+            painter.add(glyph_mesh(ui, cover, self.cols, self.rows, &self.grid));
+        } else {
+            let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+            painter.image(self.mosaic.id(), cover, uv, Color32::WHITE);
+        }
+    }
 }
 
 struct App {
@@ -124,9 +155,13 @@ struct App {
     source_gen: u64,
     preview: Option<(PreviewKey, Arc<egui::Mesh>)>,
     mosaic: Option<(u64, egui::TextureHandle)>,
-    thumbs: Option<((u64, Settings), Arc<Vec<LookThumb>>)>,
+    /// One per look, in `Look::ALL` order.
+    thumbs: Option<((u64, Settings), Arc<Vec<Thumb>>)>,
+    /// One per preset, in `Preset::ALL` order. Presets are fixed, so only the
+    /// still changes them.
+    preset_thumbs: Option<(u64, Arc<Vec<Thumb>>)>,
     samples: Option<(u64, u32, Mark, ascii::Samples)>,
-    /// Thumbnails sample at a fixed 28 columns, so only the still and mark change them.
+    /// Thumbnails sample at a fixed `THUMB_COLS`, so only the still and mark change them.
     thumb_samples: Option<(u64, Mark, ascii::Samples)>,
     notice: Option<String>,
 }
@@ -138,7 +173,7 @@ fn thumbnail_settings(current: &Settings, look: Look) -> Settings {
         look.apply(&mut settings);
         settings.color_kind = colour;
     }
-    settings.cols = 28;
+    settings.cols = THUMB_COLS;
     settings
 }
 
@@ -146,11 +181,17 @@ impl App {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         install_fonts(&cc.egui_ctx);
         apply_theme(&cc.egui_ctx);
+        let app = Self::blank(reduced_motion(&cc.egui_ctx));
+        #[cfg(target_arch = "wasm32")]
+        install_web_still_hooks(app.jobs_tx.clone(), cc.egui_ctx.clone());
+        app
+    }
+
+    fn blank(reduced_motion: bool) -> Self {
         let (jobs_tx, jobs_rx) = mpsc::channel();
         let mut settings = Settings::default();
         Look::Visor.apply(&mut settings);
-        #[allow(unused_mut)]
-        let mut app = Self {
+        Self {
             settings,
             tune_open: false,
             look: Look::Visor,
@@ -161,7 +202,7 @@ impl App {
             rows: 0,
             dirty: false,
             error: None,
-            reduced_motion: reduced_motion(&cc.egui_ctx),
+            reduced_motion,
             motion_checked_at: 0.0,
             jobs_tx,
             jobs_rx,
@@ -171,18 +212,11 @@ impl App {
             preview: None,
             mosaic: None,
             thumbs: None,
+            preset_thumbs: None,
             samples: None,
             thumb_samples: None,
             notice: None,
-        };
-        #[cfg(target_arch = "wasm32")]
-        install_web_still_hooks(app.jobs_tx.clone(), cc.egui_ctx.clone());
-        #[cfg(not(target_arch = "wasm32"))]
-        if let Some(path) = std::env::args().nth(1) {
-            app.busy = Some("Decoding…");
-            spawn_load_path(app.jobs_tx.clone(), PathBuf::from(path));
         }
-        app
     }
 
     fn set_source(&mut self, img: RgbaImage, name: String, _ctx: &egui::Context) {
@@ -206,9 +240,39 @@ impl App {
         self.dirty = true;
     }
 
+    /// Replaces every setting at once and keeps the still, so the result
+    /// does not depend on what was set before, and every control stays live.
+    fn apply_preset(&mut self, preset: Preset) {
+        self.settings = preset.settings();
+        self.look = self.settings.look;
+        self.dirty = true;
+    }
+
+    fn ensure_preset_thumbs(&mut self, ctx: &egui::Context) {
+        if self.preset_thumbs.as_ref().is_some_and(|(g, _)| *g == self.source_gen) {
+            return;
+        }
+        let Some(img) = &self.source else {
+            self.preset_thumbs = None;
+            return;
+        };
+        let mut sampled: Vec<(Mark, ascii::Samples)> = Vec::new();
+        let mut cards = Vec::with_capacity(Preset::ALL.len());
+        for preset in Preset::ALL {
+            let mut s = preset.settings();
+            s.cols = THUMB_COLS;
+            if !sampled.iter().any(|(mark, _)| *mark == s.mark) {
+                sampled.push((s.mark, ascii::sample_image(img, &s)));
+            }
+            let (_, samples) = sampled.iter().find(|(mark, _)| *mark == s.mark).unwrap();
+            cards.push(Thumb::new(ctx, samples, &s));
+        }
+        self.preset_thumbs = Some((self.source_gen, Arc::new(cards)));
+    }
+
     fn ensure_thumbs(&mut self, ctx: &egui::Context) {
         let mut thumbnail_state = self.settings;
-        thumbnail_state.cols = 28;
+        thumbnail_state.cols = THUMB_COLS;
         let key = (self.source_gen, thumbnail_state);
         if self
             .thumbs
@@ -228,19 +292,7 @@ impl App {
         let samples = &self.thumb_samples.as_ref().unwrap().2;
         let cards = Look::ALL
             .iter()
-            .map(|look| {
-                let s = thumbnail_settings(&thumbnail_state, *look);
-                let (cols, rows, grid) = ascii::convert_samples(samples, &s);
-                let mosaic = (s.mark == Mark::Cells)
-                    .then(|| mosaic_texture(ctx, "thumb", cols, rows, &grid));
-                LookThumb {
-                    look: *look,
-                    cols,
-                    rows,
-                    grid,
-                    mosaic,
-                }
-            })
+            .map(|look| Thumb::new(ctx, samples, &thumbnail_settings(&thumbnail_state, *look)))
             .collect();
         self.thumbs = Some((key, Arc::new(cards)));
     }
@@ -442,7 +494,8 @@ impl App {
     fn paint_controls(
         &mut self,
         ui: &mut egui::Ui,
-        thumbs: Option<&[LookThumb]>,
+        thumbs: Option<&[Thumb]>,
+        preset_thumbs: Option<&[Thumb]>,
         reduced: bool,
         busy: Option<&'static str>,
     ) {
@@ -484,22 +537,45 @@ impl App {
             );
         }
 
-        section(ui, "Look", None);
         let gap = space::ITEM;
-        let card_w = (ui.available_width() - gap * 2.0) / 3.0;
-        for row in Look::ALL.chunks(3) {
+        let full = ui.available_width();
+        // The preset that matches the settings exactly is the selected one,
+        // so a tweak afterwards clears the highlight instead of going stale.
+        let active = Preset::matching(&self.settings);
+        section(ui, "Preset", active.map(Preset::name));
+        // The longest name gets the full first row; the rest pair up.
+        let mut first = 0;
+        for count in [1, 2, 2] {
+            let row = first..first + count;
+            first += count;
+            let w = (full - gap * (count - 1) as f32) / count as f32;
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
-                for look in row {
-                    let thumb = thumbs.and_then(|cards| cards.iter().find(|t| t.look == *look));
-                    let w = if row.len() == 1 { ui.available_width() } else { card_w };
-                    if look_card(ui, w, *look, self.look == *look, self.settings.mark, thumb, reduced)
-                        .clicked()
-                    {
+                for i in row {
+                    let preset = Preset::ALL[i];
+                    let thumb = preset_thumbs.map(|cards| &cards[i]);
+                    if preset_chip(ui, w, preset, active == Some(preset), thumb, reduced).clicked() {
+                        self.apply_preset(preset);
+                    }
+                }
+            });
+        }
+
+        section(ui, "Look", None);
+        let mut first = 0;
+        for row in Look::ALL.chunks(3) {
+            // A short last row splits the full width so the grid keeps its edges.
+            let w = (full - gap * (row.len() - 1) as f32) / row.len() as f32;
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                for (i, look) in row.iter().enumerate() {
+                    let thumb = thumbs.map(|cards| &cards[first + i]);
+                    if look_card(ui, w, *look, self.look == *look, thumb, reduced).clicked() {
                         self.apply_look(*look);
                     }
                 }
             });
+            first += row.len();
         }
         // Mark refines the look, so it sits apart from the card grid.
         ui.add_space(space::CONTROL - space::ITEM);
@@ -596,6 +672,7 @@ impl App {
             Look::Visor | Look::Blocks | Look::Dither | Look::Hatch => &mut self.settings.contrast,
             Look::Crt | Look::Scan => &mut self.settings.brightness,
             Look::Ansi => &mut self.settings.saturation,
+            Look::Stipple => &mut self.settings.stipple_shadow,
         };
         changed |= archive_dial_f32(ui, knob, analog, range, 2);
         if self.look == Look::Visor {
@@ -711,7 +788,9 @@ impl eframe::App for App {
         let busy = self.busy;
         let narrow = ctx.screen_rect().width() < 760.0;
         self.ensure_thumbs(ctx);
+        self.ensure_preset_thumbs(ctx);
         let thumbs = self.thumbs.as_ref().map(|(_, cards)| cards.clone());
+        let preset_thumbs = self.preset_thumbs.as_ref().map(|(_, cards)| cards.clone());
         let chrome = Frame::new()
             .fill(GROUND)
             .inner_margin(Margin::same(14))
@@ -729,7 +808,13 @@ impl eframe::App for App {
                     egui::ScrollArea::vertical()
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
-                            self.paint_controls(ui, thumbs.as_deref().map(Vec::as_slice), reduced, busy);
+                            self.paint_controls(
+                                ui,
+                                thumbs.as_deref().map(Vec::as_slice),
+                                preset_thumbs.as_deref().map(Vec::as_slice),
+                                reduced,
+                                busy,
+                            );
                         });
                 });
         } else {
@@ -743,7 +828,13 @@ impl eframe::App for App {
                     egui::ScrollArea::vertical()
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
-                            self.paint_controls(ui, thumbs.as_deref().map(Vec::as_slice), reduced, busy);
+                            self.paint_controls(
+                                ui,
+                                thumbs.as_deref().map(Vec::as_slice),
+                                preset_thumbs.as_deref().map(Vec::as_slice),
+                                reduced,
+                                busy,
+                            );
                         });
                 });
         }
@@ -1497,8 +1588,7 @@ fn look_card(
     width: f32,
     look: Look,
     on: bool,
-    mark: Mark,
-    thumb: Option<&LookThumb>,
+    thumb: Option<&Thumb>,
     reduced: bool,
 ) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 70.0), Sense::click());
@@ -1529,10 +1619,7 @@ fn look_card(
     ui.painter()
         .rect_filled(preview, 0, Color32::from_rgb(0x08, 0x09, 0x0c));
     if let Some(thumb) = thumb {
-        match &thumb.mosaic {
-            Some(tex) => paint_texture(ui, preview, tex),
-            None => paint_grid(ui, preview, thumb.cols, thumb.rows, &thumb.grid, mark),
-        }
+        thumb.paint(ui, preview);
     } else {
         ui.painter().text(
             preview.center(),
@@ -1603,26 +1690,26 @@ fn paint_preview(ui: &egui::Ui, rect: Rect, app: &mut App) {
     }
 }
 
-fn paint_grid(ui: &egui::Ui, rect: Rect, cols: u32, rows: u32, grid: &[Cell], mark: Mark) {
-    if cols == 0 || rows == 0 || grid.is_empty() {
-        return;
-    }
-    if mark == Mark::Cells {
-        let tex = mosaic_texture(ui.ctx(), "grid", cols, rows, grid);
-        paint_texture(ui, rect, &tex);
-        return;
-    }
-    // Rebuilt every frame (thumbnails are small), so atlas UVs stay fresh.
-    ui.painter_at(rect).add(glyph_mesh(ui, rect, cols, rows, grid));
-}
-
 /// One texel per cell; nearest filtering keeps hard cell edges at any zoom.
+/// A grid with stipple dots gets 3x3 texels per cell so each dot keeps the
+/// gutter the exports draw, unless that would pass the GPU's texture limit.
 fn mosaic_texture(ctx: &egui::Context, name: &str, cols: u32, rows: u32, grid: &[Cell]) -> egui::TextureHandle {
-    let (w, h) = (cols.max(1) as usize, rows.max(1) as usize);
+    let max_side = ctx.input(|i| i.max_texture_side);
+    let dotted = grid.iter().any(|cell| cell.ch == ascii::STIPPLE_DOT);
+    let (cols, rows) = (cols.max(1) as usize, rows.max(1) as usize);
+    let k = if dotted && cols.max(rows) * 3 <= max_side { 3 } else { 1 };
+    let (w, h) = (cols * k, rows * k);
     let mut pixels = vec![GROUND; w * h];
-    for (px, cell) in pixels.iter_mut().zip(grid) {
-        if cell.ch != ' ' {
-            *px = Color32::from_rgb(cell.color[0], cell.color[1], cell.color[2]);
+    for (i, cell) in grid.iter().enumerate() {
+        if cell.ch == ' ' {
+            continue;
+        }
+        let color = Color32::from_rgb(cell.color[0], cell.color[1], cell.color[2]);
+        let (iw, ih) = ascii::inked_px(cell.ch, k as u32, k as u32);
+        let (x0, y0) = (i % cols * k, i / cols * k);
+        for dy in 0..ih as usize {
+            let start = (y0 + dy) * w + x0;
+            pixels[start..start + iw as usize].fill(color);
         }
     }
     ctx.load_texture(
@@ -1732,6 +1819,7 @@ fn help_icon(ui: &mut egui::Ui, help: &str) {
 
 fn section_help(name: &str) -> Option<&'static str> {
     match name {
+        "Preset" => Some("A complete starting point for a photo: look, mark, palette, detail and tuning. Change anything afterwards."),
         "Look" => Some("Pick the pattern. Cells are square tiles, Shaded tiles show density, Chars use text glyphs."),
         "Colour" => Some("Pick a palette. It stays when you change look. Hover a swatch for its name."),
         "Detail" => Some("More columns add detail and make a larger grid."),
@@ -1934,6 +2022,69 @@ fn chip(
     resp
 }
 
+/// A preset row: the still in that preset, or its palette before a still is
+/// loaded, then the preset's name.
+fn preset_chip(
+    ui: &mut egui::Ui,
+    width: f32,
+    preset: Preset,
+    on: bool,
+    thumb: Option<&Thumb>,
+    reduced: bool,
+) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 34.0), Sense::click());
+    let s = press_scale(ui, resp.id, resp.is_pointer_button_down_on(), reduced);
+    let on_t = anim_bool(ui, resp.id.with("on"), on, 0.16, reduced, ease_out_ui);
+    let hover_t = anim_bool(
+        ui,
+        resp.id.with("hover"),
+        resp.hovered() && !resp.is_pointer_button_down_on(),
+        0.12,
+        reduced,
+        ease_color,
+    );
+    let r = Rect::from_center_size(rect.center(), rect.size() * s);
+    let idle = Color32::from_rgb(0x0c, 0x0d, 0x10);
+    let hover = Color32::from_rgb(0x1b, 0x20, 0x25);
+    let fill = lerp_c32(lerp_c32(idle, hover, hover_t), CHARCOAL, on_t);
+    let stroke = lerp_c32(CREAM.gamma_multiply(0.28), CREAM, on_t.max(hover_t * 0.45));
+    ui.painter().rect_filled(r, CornerRadius::same(2), fill);
+    ui.painter().rect_stroke(
+        r,
+        CornerRadius::same(2),
+        Stroke::new(1.0 + 0.6 * on_t, stroke),
+        egui::StrokeKind::Middle,
+    );
+    let preview = Rect::from_min_size(r.min + Vec2::splat(4.0), Vec2::new(40.0, r.height() - 8.0));
+    ui.painter().rect_filled(preview, 0, Color32::from_rgb(0x08, 0x09, 0x0c));
+    match thumb {
+        Some(thumb) => thumb.paint(ui, preview),
+        None => {
+            let s = preset.settings();
+            let bands = 5;
+            let band_w = preview.width() / bands as f32;
+            for i in 0..bands {
+                let t = (i as f32 + 0.5) / bands as f32;
+                let [cr, cg, cb] = ascii::palette_swatch(&s, s.color_kind, 0.1 + 0.9 * t);
+                let x0 = preview.min.x + band_w * i as f32;
+                ui.painter().rect_filled(
+                    Rect::from_min_max(Pos2::new(x0, preview.min.y), Pos2::new(x0 + band_w + 0.5, preview.max.y)),
+                    0,
+                    Color32::from_rgb(cr, cg, cb),
+                );
+            }
+        }
+    }
+    ui.painter().text(
+        Pos2::new(preview.max.x + 8.0, r.center().y),
+        egui::Align2::LEFT_CENTER,
+        preset.name(),
+        FontId::monospace(11.0),
+        lerp_c32(SAGE, CREAM, on_t),
+    );
+    resp
+}
+
 fn duo_picker(
     ui: &mut egui::Ui,
     width: f32,
@@ -2005,6 +2156,7 @@ fn archive_dial(
             "weight" => Some("Adjusts contrast before the look maps tones to marks."),
             "glow" => Some("Brightens or darkens the image before marks are chosen."),
             "chroma" => Some("Controls how much source colour is retained."),
+            "shadow" => Some("Sets the tone below which Stipple places no dots. Raise it for deeper blacks."),
             "strength" => Some("Increases the selected filter; zero keeps its original appearance."),
             "brightness" => Some("Lightens or darkens source tones across all looks."),
             "contrast" => Some("Widens or narrows the difference between light and dark tones."),
@@ -2256,6 +2408,40 @@ mod drop_url_tests {
     }
 
     #[test]
+    fn preset_gives_the_same_settings_from_any_prior_and_keeps_the_still() {
+        let mut scrambled = Settings::default();
+        Look::Hatch.apply(&mut scrambled);
+        scrambled.mark = Mark::Chars;
+        scrambled.shade_cells = true;
+        scrambled.cols = 333;
+        scrambled.color_kind = ColorKind::Coral;
+        scrambled.duo_ink = [1, 2, 3];
+        scrambled.invert = true;
+        scrambled.tone_gamma = 2.2;
+        scrambled.visor_texture = 0.1;
+        scrambled.spectrum_mix = 0.9;
+        scrambled.filter_strength = 0.7;
+        scrambled.stipple_shadow = 0.55;
+        let priors = [Settings::default(), scrambled]
+            .into_iter()
+            .chain(Preset::ALL.map(Preset::settings));
+        for prior in priors {
+            for preset in Preset::ALL {
+                let mut app = App::blank(true);
+                app.source = Some(RgbaImage::new(40, 30));
+                app.source_gen = 7;
+                app.settings = prior;
+                app.look = prior.look;
+                app.apply_preset(preset);
+                assert!(app.settings == preset.settings(), "{}", preset.name());
+                assert!(app.look == app.settings.look && app.dirty);
+                assert!(app.source.is_some() && app.source_gen == 7);
+                assert_eq!(Preset::matching(&app.settings), Some(preset));
+            }
+        }
+    }
+
+    #[test]
     fn html_img_src_upgrades_pinterest_thumb() {
         let html = r#"<img src="//i.pinimg.com/236x/ab/cd/ef.jpg" alt="pin">"#;
         let urls = rank_drop_urls(urls_from_payload("text/html", html));
@@ -2411,6 +2597,23 @@ mod perf_bench {
 #[cfg(test)]
 mod glyph_mesh_tests {
     use super::*;
+
+    #[test]
+    fn stipple_preview_keeps_dot_gutters() {
+        let ctx = egui::Context::default();
+        let grid = [Cell { ch: ascii::STIPPLE_DOT, color: [240, 230, 210] }];
+        let mut texture = None;
+        let frame = ctx.run(egui::RawInput::default(), |ctx| {
+            texture = Some(mosaic_texture(ctx, "stipple", 1, 1, &grid));
+        });
+        let id = texture.unwrap().id();
+        let (_, delta) = frame.textures_delta.set.iter().find(|(key, _)| *key == id).unwrap();
+        let egui::ImageData::Color(image) = &delta.image;
+        assert_eq!(image.size, [3, 3]);
+        assert_eq!(image.pixels.iter().filter(|&&px| px != GROUND).count(), 4);
+        assert_eq!(image.pixels[2], GROUND);
+        assert_eq!(image.pixels[6], GROUND);
+    }
 
     #[test]
     fn glyph_mesh_stamps_one_glyph_per_inked_cell() {

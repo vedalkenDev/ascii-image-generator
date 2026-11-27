@@ -19,6 +19,17 @@ const SAGE_RGB: [u8; 3] = [0x93, 0x9e, 0x7a];
 const TEAL_RGB: [u8; 3] = [0x3f, 0xb6, 0xaf];
 const CORAL_RGB: [u8; 3] = [0xd9, 0x63, 0x50];
 const AMBER_RGB: [u8; 3] = [0xc1, 0x8d, 0x5d];
+/// Stipple marks every inked cell with this glyph. Cell renderers draw it as
+/// a square dot (see `inked_px`) instead of filling the cell.
+pub const STIPPLE_DOT: char = '•';
+/// Share of a cell's width and height a stipple dot covers. The gutter keeps
+/// dense highlights reading as separate dots rather than a solid field.
+const DOT_SPAN: f32 = 2.0 / 3.0;
+const STIPPLE_SHADOW: f32 = 0.2;
+/// Exponent on the tone above the shadow floor before diffusion. Below 1 it
+/// lifts mid-tones, which a dot covering under half its cell otherwise leaves
+/// too sparse to read as skin or sky.
+const STIPPLE_LIFT: f32 = 0.7;
 const AMBER_LO: [u8; 3] = [0x18, 0x0e, 0x06];
 const TEAL_LO: [u8; 3] = [0x06, 0x14, 0x14];
 const CORAL_LO: [u8; 3] = [0x16, 0x08, 0x08];
@@ -96,10 +107,11 @@ pub enum Look {
     Dither,
     Hatch,
     Scan,
+    Stipple,
 }
 
 impl Look {
-    pub const ALL: [Look; 7] = [
+    pub const ALL: [Look; 8] = [
         Look::Visor,
         Look::Blocks,
         Look::Crt,
@@ -107,6 +119,7 @@ impl Look {
         Look::Dither,
         Look::Hatch,
         Look::Scan,
+        Look::Stipple,
     ];
 
     pub fn name(self) -> &'static str {
@@ -118,6 +131,7 @@ impl Look {
             Self::Dither => "Dither",
             Self::Hatch => "Hatch",
             Self::Scan => "Scan",
+            Self::Stipple => "Stipple",
         }
     }
 
@@ -126,13 +140,16 @@ impl Look {
             Self::Visor | Self::Blocks | Self::Dither | Self::Hatch => ("weight", 0.4..=4.0),
             Self::Crt | Self::Scan => ("glow", -0.5..=0.5),
             Self::Ansi => ("chroma", 0.0..=2.0),
+            Self::Stipple => ("shadow", 0.0..=0.6),
         }
     }
 
     pub fn apply(self, s: &mut Settings) {
         s.look = self;
         s.charset = match self {
-            Self::Visor | Self::Blocks | Self::Dither | Self::Hatch | Self::Scan => Charset::Blocks,
+            Self::Visor | Self::Blocks | Self::Dither | Self::Hatch | Self::Scan | Self::Stipple => {
+                Charset::Blocks
+            }
             Self::Crt => Charset::Punctuation,
             Self::Ansi => Charset::Alphanumeric,
         };
@@ -142,14 +159,100 @@ impl Look {
             Self::Blocks | Self::Ansi | Self::Dither => ColorKind::Source,
             Self::Hatch => ColorKind::Sage,
             Self::Scan => ColorKind::Teal,
+            Self::Stipple => ColorKind::Cream,
         };
         s.color = !matches!(self, Self::Crt);
         s.contrast = 1.0;
         s.saturation = 1.0;
         s.brightness = 0.0;
+        s.stipple_shadow = STIPPLE_SHADOW;
         if matches!(self, Self::Crt) {
             s.saturation = 0.0;
         }
+    }
+}
+
+/// A complete starting point for a photo: look, mark, palette, detail and
+/// tuning in one step. Each starts from the defaults, so nothing chosen
+/// before a preset leaks into it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Preset {
+    StipplePortrait,
+    Terminal,
+    Newsprint,
+    Blueprint,
+    AmberCrt,
+}
+
+impl Preset {
+    pub const ALL: [Preset; 5] = [
+        Preset::StipplePortrait,
+        Preset::Terminal,
+        Preset::Newsprint,
+        Preset::Blueprint,
+        Preset::AmberCrt,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::StipplePortrait => "Stipple portrait",
+            Self::Terminal => "Terminal",
+            Self::Newsprint => "Newsprint",
+            Self::Blueprint => "Blueprint",
+            Self::AmberCrt => "Amber CRT",
+        }
+    }
+
+    pub fn settings(self) -> Settings {
+        let mut s = Settings::default();
+        let look = match self {
+            Self::StipplePortrait => Look::Stipple,
+            Self::Terminal => Look::Ansi,
+            Self::Newsprint => Look::Dither,
+            Self::Blueprint => Look::Blocks,
+            Self::AmberCrt => Look::Crt,
+        };
+        look.apply(&mut s);
+        s.auto_levels = true;
+        match self {
+            Self::StipplePortrait => s.cols = 160,
+            Self::Terminal => {
+                s.mark = Mark::Chars;
+                s.cols = 100;
+                s.color_kind = ColorKind::Duo;
+                s.duo_ink = [0x0a, 0x3a, 0x1a];
+                s.duo_paper = [0x8c, 0xff, 0xa6];
+            }
+            // Undrawn cells show the dark ground, which reads as the ink, so
+            // drawn cells all take one paper tone and the Bayer screen sets
+            // how much paper shows.
+            Self::Newsprint => {
+                s.cols = 160;
+                s.color_kind = ColorKind::Duo;
+                s.duo_ink = [0xd8, 0xd2, 0xc0];
+                s.duo_paper = [0xee, 0xe9, 0xda];
+            }
+            // Lifting the darkest tone past the first ramp step inks every
+            // cell, so shadows show blue instead of the black ground.
+            Self::Blueprint => {
+                s.cols = 120;
+                s.color_kind = ColorKind::Duo;
+                s.duo_ink = [0x06, 0x22, 0x5a];
+                s.duo_paper = [0xdc, 0xe9, 0xf7];
+                s.tone_contrast = 0.78;
+                s.tone_brightness = 0.12;
+            }
+            Self::AmberCrt => {
+                s.mark = Mark::Chars;
+                s.cols = 100;
+            }
+        }
+        s
+    }
+
+    /// The preset whose settings match exactly, so any later tweak clears it.
+    pub fn matching(s: &Settings) -> Option<Preset> {
+        Self::ALL.into_iter().find(|preset| preset.settings() == *s)
     }
 }
 
@@ -160,6 +263,8 @@ pub struct Settings {
     pub mark: Mark,
     pub shade_cells: bool,
     pub visor_texture: f32,
+    /// Stipple tone floor: cells at or below it get no dot.
+    pub stipple_shadow: f32,
     pub look: Look,
     pub contrast: f32,
     pub saturation: f32,
@@ -187,6 +292,7 @@ impl Default for Settings {
             mark: Mark::Cells,
             shade_cells: false,
             visor_texture: 0.65,
+            stipple_shadow: STIPPLE_SHADOW,
             look: Look::Visor,
             contrast: 1.0,
             saturation: 1.0,
@@ -269,22 +375,34 @@ pub fn sample_image(img: &RgbaImage, s: &Settings) -> Samples {
 pub fn convert_samples(samples: &Samples, s: &Settings) -> (u32, u32, Vec<Cell>) {
     let ramp = s.charset.ramp();
     let levels = if s.auto_levels { sample_levels(samples) } else { None };
-    let mut out = Vec::with_capacity(samples.rgb.len());
-    for (i, &sampled) in samples.rgb.iter().enumerate() {
-        let x = i as u32 % samples.cols;
-        let y = i as u32 / samples.cols;
+    let tone = |sampled: [f32; 3]| {
         let sampled = if let Some((low, high)) = levels {
             sampled.map(|v| ((v - low) / (high - low)).clamp(0.0, 1.0))
         } else {
             sampled
         };
         let rgb = adjust_tone(enhance(sampled, s), s);
-        let mut yv = luma(rgb);
-        if s.invert {
-            yv = 1.0 - yv;
-        }
-        let ch = glyph(s, ramp, x, y, yv);
-        let mut color = cell_color(s, rgb, yv);
+        let yv = luma(rgb);
+        (rgb, if s.invert { 1.0 - yv } else { yv })
+    };
+    // Error diffusion needs every tone before it can place the first dot.
+    let dots = (s.look == Look::Stipple).then(|| {
+        let tones: Vec<f32> = samples.rgb.iter().map(|&rgb| tone(rgb).1).collect();
+        stipple(samples.cols as usize, &tones, s.stipple_shadow)
+    });
+    let mut out = Vec::with_capacity(samples.rgb.len());
+    for (i, &sampled) in samples.rgb.iter().enumerate() {
+        let x = i as u32 % samples.cols;
+        let y = i as u32 / samples.cols;
+        let (rgb, yv) = tone(sampled);
+        let ch = match &dots {
+            Some(dots) if dots[i] => STIPPLE_DOT,
+            Some(_) => ' ',
+            None => glyph(s, ramp, x, y, yv),
+        };
+        // A stipple dot is all or nothing, so it takes the palette's full ink
+        // and leaves tone to dot density.
+        let mut color = cell_color(s, rgb, if dots.is_some() { 1.0 } else { yv });
         if s.mark == Mark::Cells && s.shade_cells && ch != ' ' {
             let coverage = ramp.iter().position(|&value| value == ch)
                 .map(|index| index as f32 / (ramp.len().saturating_sub(1).max(1) as f32))
@@ -322,6 +440,16 @@ fn sample_levels(samples: &Samples) -> Option<(f32, f32)> {
 #[cfg(test)]
 pub fn convert(img: &RgbaImage, s: &Settings) -> (u32, u32, Vec<Cell>) {
     convert_samples(&sample_image(img, s), s)
+}
+
+/// Pixels a Cells-mark glyph inks from its cell's top-left corner: a stipple
+/// dot covers `DOT_SPAN` of each side, every other inked glyph the whole cell.
+pub fn inked_px(ch: char, cell_w: u32, cell_h: u32) -> (u32, u32) {
+    if ch != STIPPLE_DOT {
+        return (cell_w, cell_h);
+    }
+    let span = |side: u32| ((side as f32 * DOT_SPAN).round() as u32).max(1);
+    (span(cell_w), span(cell_h))
 }
 
 pub fn ramp_char(ramp: &[char], luma: f32) -> char {
@@ -368,6 +496,45 @@ fn glyph(s: &Settings, ramp: &[char], x: u32, y: u32, yv: f32) -> char {
         }
         _ => ramp_char(ramp, yv),
     }
+}
+
+/// Atkinson error diffusion over a row-major tone grid, scanned serpentine so
+/// error does not drift into one-sided worms. Atkinson passes on only 6/8 of
+/// each error, which keeps highlights and shadows clean instead of salting
+/// them. Tones at or below `shadow` are forced empty and swallow the error
+/// that reaches them, so deep shadows stay black. Tone above the floor is
+/// rescaled to 0..1 and lifted by `STIPPLE_LIFT`. Deterministic: no noise.
+fn stipple(cols: usize, tones: &[f32], shadow: f32) -> Vec<bool> {
+    const SPREAD: [(isize, usize); 6] = [(1, 0), (2, 0), (-1, 1), (0, 1), (1, 1), (0, 2)];
+    let cols = cols.max(1);
+    let rows = tones.len() / cols;
+    let shadow = shadow.clamp(0.0, 0.95);
+    let mut level: Vec<f32> = tones
+        .iter()
+        .map(|&t| ((t - shadow) / (1.0 - shadow)).max(0.0).powf(STIPPLE_LIFT))
+        .collect();
+    let mut dots = vec![false; tones.len()];
+    for y in 0..rows {
+        let step: isize = if y % 2 == 0 { 1 } else { -1 };
+        for i in 0..cols {
+            let x = if step > 0 { i } else { cols - 1 - i };
+            let at = y * cols + x;
+            if tones[at] <= shadow {
+                continue;
+            }
+            let dot = level[at] >= 0.5;
+            dots[at] = dot;
+            let error = (level[at] - if dot { 1.0 } else { 0.0 }) / 8.0;
+            for (dx, dy) in SPREAD {
+                let nx = x as isize + dx * step;
+                let ny = y + dy;
+                if (0..cols as isize).contains(&nx) && ny < rows {
+                    level[ny * cols + nx as usize] += error;
+                }
+            }
+        }
+    }
+    dots
 }
 
 fn bayer4(x: u32, y: u32) -> f32 {
@@ -616,14 +783,22 @@ mod tests {
                 let (cols, rows, grid) = convert(&image, &s);
                 let cw = image.width() as f32 / cols as f32;
                 let ch = image.height() as f32 / rows as f32;
-                for y in 0..rows {
-                    for x in 0..cols {
-                        let rgb = enhance(sample(&image, x, y, cw, ch), &s);
-                        let yv = luma(rgb);
-                        let cell = grid[(y * cols + x) as usize];
-                        assert_eq!(cell.ch, glyph(&s, s.charset.ramp(), x, y, yv));
-                        assert_eq!(cell.color, cell_color(&s, rgb, yv));
-                    }
+                let rgbs: Vec<_> = (0..rows)
+                    .flat_map(|y| (0..cols).map(move |x| (x, y)))
+                    .map(|(x, y)| enhance(sample(&image, x, y, cw, ch), &s))
+                    .collect();
+                let tones: Vec<f32> = rgbs.iter().map(|&rgb| luma(rgb)).collect();
+                let dots = stipple(cols as usize, &tones, s.stipple_shadow);
+                for (i, (&rgb, &yv)) in rgbs.iter().zip(&tones).enumerate() {
+                    let (x, y) = (i as u32 % cols, i as u32 / cols);
+                    let want = match look {
+                        Look::Stipple if dots[i] => STIPPLE_DOT,
+                        Look::Stipple => ' ',
+                        _ => glyph(&s, s.charset.ramp(), x, y, yv),
+                    };
+                    assert_eq!(grid[i].ch, want);
+                    let ink = if look == Look::Stipple { 1.0 } else { yv };
+                    assert_eq!(grid[i].color, cell_color(&s, rgb, ink));
                 }
             }
         }
@@ -874,6 +1049,89 @@ mod tests {
         assert!(cells.iter().all(|c| c.ch == ' ' || c.ch == '█'));
     }
 
+    fn look_grid(look: Look, img: &RgbaImage, cols: u32) -> (u32, Vec<Cell>) {
+        let mut s = Settings::default();
+        look.apply(&mut s);
+        s.cols = cols;
+        let (cols, _, cells) = convert(img, &s);
+        (cols, cells)
+    }
+
+    fn dot_share(cells: &[Cell]) -> f32 {
+        cells.iter().filter(|c| c.ch != ' ').count() as f32 / cells.len() as f32
+    }
+
+    #[test]
+    fn stipple_is_deterministic_dots_in_full_ink() {
+        let img = RgbaImage::from_fn(64, 48, |x, y| {
+            image::Rgba([(x * 4) as u8, (y * 5) as u8, ((x + y) * 2) as u8, 255])
+        });
+        let (_, a) = look_grid(Look::Stipple, &img, 40);
+        let (_, b) = look_grid(Look::Stipple, &img, 40);
+        let key = |cells: &[Cell]| cells.iter().map(|c| (c.ch, c.color)).collect::<Vec<_>>();
+        assert_eq!(key(&a), key(&b));
+        assert!(a.iter().all(|c| c.ch == ' ' || c.ch == STIPPLE_DOT));
+        // Tone lives in dot density, so every dot takes the same cream ink.
+        assert!(a.iter().filter(|c| c.ch != ' ').all(|c| c.color == CREAM_RGB));
+    }
+
+    #[test]
+    fn stipple_leaves_deep_shadow_empty_where_dither_does_not() {
+        let dark = RgbaImage::from_pixel(48, 48, image::Rgba([40, 40, 40, 255]));
+        let (_, stipple) = look_grid(Look::Stipple, &dark, 24);
+        let (_, dither) = look_grid(Look::Dither, &dark, 24);
+        assert_eq!(dot_share(&stipple), 0.0);
+        assert!(dot_share(&dither) > 0.0);
+
+        // Raising the floor above a mid tone clears it too.
+        let mid = RgbaImage::from_pixel(48, 48, image::Rgba([110, 110, 110, 255]));
+        let mut s = Settings::default();
+        Look::Stipple.apply(&mut s);
+        s.cols = 24;
+        assert!(dot_share(&convert(&mid, &s).2) > 0.0);
+        s.stipple_shadow = 0.5;
+        assert_eq!(dot_share(&convert(&mid, &s).2), 0.0);
+    }
+
+    #[test]
+    fn stipple_density_rises_with_tone_and_fills_white() {
+        let shares: Vec<f32> = [70u8, 110, 150, 190, 230]
+            .iter()
+            .map(|&v| {
+                let img = RgbaImage::from_pixel(64, 64, image::Rgba([v, v, v, 255]));
+                dot_share(&look_grid(Look::Stipple, &img, 32).1)
+            })
+            .collect();
+        assert!(shares.windows(2).all(|w| w[0] < w[1]), "{shares:?}");
+        let white = RgbaImage::from_pixel(64, 64, image::Rgba([255, 255, 255, 255]));
+        assert_eq!(dot_share(&look_grid(Look::Stipple, &white, 32).1), 1.0);
+    }
+
+    #[test]
+    fn stipple_diffuses_where_dither_tiles() {
+        // Dither thresholds each cell against a fixed 4x4 matrix, so a flat
+        // tone repeats every four columns. Diffusion carries error along the
+        // row, so the same flat tone does not settle into that tile.
+        let flat = RgbaImage::from_pixel(96, 96, image::Rgba([120, 120, 120, 255]));
+        let tiles = |cols: u32, cells: &[Cell]| {
+            cells.chunks(cols as usize).all(|row| {
+                row.iter().zip(row.iter().skip(4)).all(|(a, b)| a.ch == b.ch)
+            })
+        };
+        let (cols, dither) = look_grid(Look::Dither, &flat, 48);
+        let (cols_s, stipple) = look_grid(Look::Stipple, &flat, 48);
+        assert!(tiles(cols, &dither));
+        assert!(!tiles(cols_s, &stipple));
+    }
+
+    #[test]
+    fn stipple_dot_covers_inset_square() {
+        assert_eq!(inked_px('█', 9, 9), (9, 9));
+        assert_eq!(inked_px(STIPPLE_DOT, 9, 9), (6, 6));
+        assert_eq!(inked_px(STIPPLE_DOT, 4, 4), (3, 3));
+        assert_eq!(inked_px(STIPPLE_DOT, 1, 1), (1, 1));
+    }
+
     #[test]
     fn hatch_is_diagonal_occupancy() {
         let img = RgbaImage::from_pixel(40, 40, image::Rgba([200, 200, 200, 255]));
@@ -925,4 +1183,56 @@ mod tests {
         }
     }
 
+    #[test]
+    fn presets_are_distinct_starting_points_cleared_by_any_tweak() {
+        for (i, a) in Preset::ALL.iter().enumerate() {
+            assert_eq!(Preset::matching(&a.settings()), Some(*a));
+            for b in &Preset::ALL[i + 1..] {
+                assert!(a.settings() != b.settings(), "{} = {}", a.name(), b.name());
+                assert_ne!(a.name(), b.name());
+            }
+        }
+        let mut s = Preset::Terminal.settings();
+        s.cols += 1;
+        assert_eq!(Preset::matching(&s), None);
+    }
+
+    #[test]
+    fn preset_output_matches_its_name() {
+        let solid = |v: u8| RgbaImage::from_pixel(40, 40, image::Rgba([v, v, v, 255]));
+        let ramp = RgbaImage::from_fn(320, 200, |x, _| {
+            let v = (x * 255 / 319) as u8;
+            image::Rgba([v, v, v, 255])
+        });
+        let cells = |preset: Preset, img: &RgbaImage| convert(img, &preset.settings()).2;
+        let inks = |cells: Vec<Cell>| {
+            cells.into_iter().filter(|c| c.ch != ' ').map(|c| c.color).collect::<Vec<_>>()
+        };
+
+        // Blueprint: shadows are blue cells, not bare ground, and highlights pale.
+        let shadow = cells(Preset::Blueprint, &solid(0));
+        assert!(shadow.iter().all(|c| c.ch != ' '));
+        assert!(shadow.iter().all(|c| c.color[2] > c.color[0] + 40 && c.color[2] > c.color[1] + 20));
+        assert!(inks(cells(Preset::Blueprint, &solid(255))).iter().all(|c| c.iter().all(|&v| v > 0xd0)));
+
+        let terminal = inks(cells(Preset::Terminal, &ramp));
+        assert!(!terminal.is_empty() && terminal.iter().all(|c| c[1] > c[0] && c[1] > c[2]));
+
+        let amber = inks(cells(Preset::AmberCrt, &ramp));
+        assert!(!amber.is_empty() && amber.iter().all(|c| c[0] >= c[1] && c[1] >= c[2]));
+
+        // Newsprint: drawn cells are paper, the ground between them the ink,
+        // so a light tone shows more paper than a dark one.
+        let news = cells(Preset::Newsprint, &ramp);
+        assert!(inks(news.clone()).iter().all(|c| c.iter().all(|&v| v >= 0xc0)));
+        let cols = Preset::Newsprint.settings().cols as usize;
+        let paper_share = |band: std::ops::Range<usize>| {
+            let band: Vec<_> = news.iter().enumerate().filter(|(i, _)| band.contains(&(i % cols))).collect();
+            band.iter().filter(|(_, c)| c.ch != ' ').count() as f32 / band.len() as f32
+        };
+        assert!(paper_share(0..cols / 4) + 0.3 < paper_share(3 * cols / 4..cols));
+
+        let portrait = cells(Preset::StipplePortrait, &ramp);
+        assert!(portrait.iter().all(|c| c.ch == ' ' || (c.ch == STIPPLE_DOT && c.color == CREAM_RGB)));
+    }
 }

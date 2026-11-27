@@ -5,7 +5,7 @@ use std::path::Path;
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, RgbaImage};
 use resvg::{tiny_skia, usvg};
 
-use crate::ascii::{Cell, Mark};
+use crate::ascii::{inked_px, Cell, Mark};
 
 /// Longest side kept in memory and on the GPU. Bigger stills are downscaled.
 pub const MAX_SIDE: u32 = 2048;
@@ -295,20 +295,22 @@ fn svg_rects(cols: u32, rows: u32, grid: &[Cell], cw: u32, ch: u32) -> String {
                 continue;
             }
             let color = cell.color;
+            let (iw, ih) = inked_px(cell.ch, cw, ch);
+            // Only whole-cell marks merge; a dot keeps its own gutter.
             let mut n = 1u32;
-            while x + n < cols {
+            while iw == cw && x + n < cols {
                 let next = grid[row + (x + n) as usize];
-                if next.ch == ' ' || next.color != color {
+                if next.ch == ' ' || next.color != color || inked_px(next.ch, cw, ch).0 != cw {
                     break;
                 }
                 n += 1;
             }
             let px = x * cw;
             let py = y * ch;
-            let rw = n * cw;
+            let rw = (n - 1) * cw + iw;
             let fill = fill_attr(cell.color);
             out.push_str(&format!(
-                "<rect x=\"{px}\" y=\"{py}\" width=\"{rw}\" height=\"{ch}\" fill=\"{fill}\"/>\n"
+                "<rect x=\"{px}\" y=\"{py}\" width=\"{rw}\" height=\"{ih}\" fill=\"{fill}\"/>\n"
             ));
             x += n;
         }
@@ -414,13 +416,14 @@ pub(crate) fn mosaic_cells(cols: u32, rows: u32, grid: &[Cell], mark: Mark) -> R
                 continue;
             }
             let px = image::Rgba([cell.color[0], cell.color[1], cell.color[2], 255]);
+            let (iw, ih) = inked_px(cell.ch, cw, ch);
             let x0 = x * cw;
             let y0 = y * ch;
             let stride = img.width() as usize * 4;
             let pixels = img.as_mut();
-            for dy in 0..ch {
+            for dy in 0..ih {
                 let start = (y0 + dy) as usize * stride + x0 as usize * 4;
-                let end = start + cw as usize * 4;
+                let end = start + iw as usize * 4;
                 for dest in pixels[start..end].chunks_exact_mut(4) {
                     dest.copy_from_slice(&px.0);
                 }
@@ -676,6 +679,58 @@ mod tests {
         assert_eq!(&jpg[..2], &[0xff, 0xd8]);
         let webp = encode(ExportKind::Webp, cols, rows, &grid, Mark::Cells).expect("webp");
         assert_eq!(&webp[..4], b"RIFF");
+    }
+
+    #[test]
+    fn stipple_svg_and_png_draw_the_same_dots() {
+        let img = RgbaImage::from_fn(60, 40, |x, y| {
+            let v = ((x * 4 + y * 2) as u8).saturating_add(20);
+            Rgba([v, v, v, 255])
+        });
+        let mut s = crate::ascii::Settings::default();
+        crate::ascii::Look::Stipple.apply(&mut s);
+        s.cols = 30;
+        let (cols, rows, grid) = crate::ascii::convert(&img, &s);
+        assert!(grid.iter().any(|c| c.ch == crate::ascii::STIPPLE_DOT));
+        let png = mosaic_cells(cols, rows, &grid, Mark::Cells);
+        let svg = rasterize_export_svg(cols, rows, &grid, Mark::Cells).unwrap();
+        assert_eq!(png.dimensions(), svg.dimensions());
+        assert!(png.as_raw() == svg.as_raw());
+        let text = to_txt(cols, rows, &grid);
+        assert_eq!(text.lines().count(), rows as usize);
+        assert!(text.chars().all(|ch| matches!(ch, ' ' | '\n') || ch == crate::ascii::STIPPLE_DOT));
+        assert_eq!(text.chars().filter(|&ch| ch == crate::ascii::STIPPLE_DOT).count(),
+            grid.iter().filter(|cell| cell.ch == crate::ascii::STIPPLE_DOT).count());
+        assert!(to_svg(cols, rows, &grid, Mark::Chars).contains(crate::ascii::STIPPLE_DOT));
+        // Each dot leaves a gutter: the cell's last pixel column stays ground.
+        let (cw, _) = cell_px(cols, rows, Mark::Cells);
+        let first = grid.iter().position(|c| c.ch == crate::ascii::STIPPLE_DOT).unwrap() as u32;
+        let (x0, y0) = (first % cols * cw, first / cols * cw);
+        assert_ne!(png.get_pixel(x0, y0).0, [0x05, 0x05, 0x08, 255]);
+        assert_eq!(png.get_pixel(x0 + cw - 1, y0).0, [0x05, 0x05, 0x08, 255]);
+    }
+
+    /// Run with STIPPLE_SOURCES and STIPPLE_PROOF_DIR to inspect real photos.
+    #[test]
+    #[ignore]
+    fn write_stipple_proofs() {
+        let sources = std::env::var("STIPPLE_SOURCES").expect("photo folder");
+        let out = std::env::var("STIPPLE_PROOF_DIR").expect("output folder");
+        let out = Path::new(&out);
+        std::fs::create_dir_all(out).unwrap();
+        for entry in std::fs::read_dir(sources).unwrap() {
+            let path = entry.unwrap().path();
+            if !path.extension().is_some_and(|ext| ext == "jpg") { continue; }
+            let name = path.file_stem().unwrap().to_string_lossy();
+            let img = crate::ascii::working_copy(load_path(&path).unwrap());
+            for preset in crate::ascii::Preset::ALL {
+                let s = preset.settings();
+                let (c, r, grid) = crate::ascii::convert(&img, &s);
+                let slug = preset.name().to_lowercase().replace(' ', "-");
+                mosaic_rgba(c, r, &grid, s.mark)
+                    .save(out.join(format!("{name}-{slug}.png"))).unwrap();
+            }
+        }
     }
 
     #[test]

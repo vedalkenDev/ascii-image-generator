@@ -27,6 +27,7 @@ use design_system::color::{
     TEXT as CREAM, TEXT_SUBTLE as SAGE, VALUE as AMBER,
 };
 use design_system::size::ACTION_HEIGHT as HIT;
+use design_system::space;
 #[cfg(not(target_arch = "wasm32"))]
 const OPEN_FILTERS: &[&str] = &[
     "png", "jpg", "jpeg", "webp", "gif", "bmp", "tif", "tiff", "svg",
@@ -445,7 +446,10 @@ impl App {
         reduced: bool,
         busy: Option<&'static str>,
     ) {
-        ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+        ui.spacing_mut().item_spacing = Vec2::splat(space::ITEM);
+        // Every control here sizes itself, so rows hug their content instead
+        // of padding to the theme's 40pt minimum and hiding the rhythm.
+        ui.spacing_mut().interact_size.y = 0.0;
         ui.add_space(4.0);
         archive_plate(
             ui,
@@ -480,8 +484,8 @@ impl App {
             );
         }
 
-        section(ui, "Look");
-        let gap = 6.0;
+        section(ui, "Look", None);
+        let gap = space::ITEM;
         let card_w = (ui.available_width() - gap * 2.0) / 3.0;
         for row in Look::ALL.chunks(3) {
             ui.horizontal(|ui| {
@@ -497,6 +501,8 @@ impl App {
                 }
             });
         }
+        // Mark refines the look, so it sits apart from the card grid.
+        ui.add_space(space::CONTROL - space::ITEM);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
             let w = (ui.available_width() - gap * 2.0) / 3.0;
@@ -515,7 +521,7 @@ impl App {
             }
         });
 
-        section(ui, "Colour");
+        section(ui, "Colour", Some(self.settings.color_kind.name()));
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             let w = (ui.available_width() - 4.0 * (COLOURS.len() as f32 - 1.0)) / COLOURS.len() as f32;
@@ -529,19 +535,13 @@ impl App {
                 }
             }
         });
-        ui.label(
-            RichText::new(self.settings.color_kind.name())
-                .family(FontFamily::Monospace)
-                .size(11.0)
-                .color(CREAM),
-        );
 
-        section(ui, "Detail");
+        section(ui, "Detail", None);
         if archive_dial_u32(ui, "columns", &mut self.settings.cols, 16..=400) {
             self.dirty = true;
         }
 
-        section(ui, "Tune");
+        section(ui, "Tune", None);
         if chip(
             ui,
             ui.available_width(),
@@ -554,10 +554,10 @@ impl App {
             self.tune_open = !self.tune_open;
         }
         if self.tune_open {
-            self.paint_tuning(ui, reduced);
+            ui.scope(|ui| self.paint_tuning(ui, reduced));
         }
 
-        section(ui, "Save");
+        section(ui, "Save", None);
         for row in [
             [io::ExportKind::Png, io::ExportKind::Svg, io::ExportKind::Txt],
             [io::ExportKind::Jpeg, io::ExportKind::Webp, io::ExportKind::Ansi],
@@ -572,6 +572,8 @@ impl App {
                 }
             });
         }
+        // Clipboard actions are a separate destination from file formats.
+        ui.add_space(space::CONTROL - space::ITEM);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
             let w = (ui.available_width() - gap) / 2.0;
@@ -587,6 +589,7 @@ impl App {
     /// Everything that refines a result rather than choosing it.
     fn paint_tuning(&mut self, ui: &mut egui::Ui, reduced: bool) {
         let mut changed = false;
+        ui.spacing_mut().item_spacing.y = space::CONTROL;
         subhead(ui, self.look.name());
         let (knob, range) = self.look.knob();
         let analog = match self.look {
@@ -620,8 +623,8 @@ impl App {
             ColorKind::Duo => {
                 subhead(ui, "Duo");
                 ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    let w = (ui.available_width() - 6.0) / 2.0;
+                    ui.spacing_mut().item_spacing.x = space::ITEM;
+                    let w = (ui.available_width() - space::ITEM) / 2.0;
                     changed |= duo_picker(ui, w, "Ink", &mut self.settings.duo_ink, reduced);
                     changed |= duo_picker(ui, w, "Paper", &mut self.settings.duo_paper, reduced);
                 });
@@ -641,7 +644,7 @@ impl App {
         changed |= archive_dial_f32(ui, "contrast", &mut self.settings.tone_contrast, 0.4..=2.0, 2);
         changed |= archive_dial_f32(ui, "gamma", &mut self.settings.tone_gamma, 0.4..=2.5, 2);
 
-        ui.add_space(4.0);
+        ui.add_space(space::SUBGROUP);
         if chip(ui, ui.available_width(), "Reset tuning", false, reduced).clicked() {
             reset_tuning(&mut self.settings);
             changed = true;
@@ -1713,7 +1716,7 @@ fn glyph_mesh(ui: &egui::Ui, rect: Rect, cols: u32, rows: u32, grid: &[Cell]) ->
 
 fn help_icon(ui: &mut egui::Ui, help: &str) {
     ui.add(
-        egui::Label::new(RichText::new("(?)").family(FontFamily::Monospace).size(11.0).color(CREAM))
+        egui::Label::new(RichText::new("(?)").family(FontFamily::Monospace).size(11.0).color(SAGE))
             .sense(Sense::hover()),
     )
     .on_hover_ui(|ui| {
@@ -1739,7 +1742,7 @@ fn section_help(name: &str) -> Option<&'static str> {
 }
 
 fn subhead(ui: &mut egui::Ui, name: &str) {
-    ui.add_space(2.0);
+    ui.add_space(space::SUBGROUP);
     ui.label(
         RichText::new(name)
             .family(FontFamily::Monospace)
@@ -1791,8 +1794,10 @@ fn swatch(ui: &mut egui::Ui, width: f32, s: &Settings, kind: ColorKind, on: bool
     resp
 }
 
-fn section(ui: &mut egui::Ui, name: &str) {
-    ui.add_space(4.0);
+/// A section heading; `value` names the current choice at the right edge,
+/// matching the dials' label and value row.
+fn section(ui: &mut egui::Ui, name: &str, value: Option<&str>) {
+    ui.add_space(space::SECTION);
     ui.horizontal(|ui| {
         ui.label(
             RichText::new(format!(":: {name}"))
@@ -1802,6 +1807,11 @@ fn section(ui: &mut egui::Ui, name: &str) {
                 .extra_letter_spacing(1.4),
         );
         if let Some(help) = section_help(name) { help_icon(ui, help); }
+        if let Some(value) = value {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.label(RichText::new(value).family(FontFamily::Monospace).size(12.0).color(AMBER));
+            });
+        }
     });
 }
 
@@ -1980,6 +1990,9 @@ fn archive_dial(
     range: std::ops::RangeInclusive<f32>,
     display: String,
 ) -> bool {
+    // egui applies spacing as each item lands, so the label row takes the tight gap.
+    let item_y = ui.spacing().item_spacing.y;
+    ui.spacing_mut().item_spacing.y = space::LABEL;
     ui.horizontal(|ui| {
         ui.label(
             RichText::new(label)
@@ -2012,6 +2025,7 @@ fn archive_dial(
             );
         });
     });
+    ui.spacing_mut().item_spacing.y = item_y;
     let (rect, resp) =
         ui.allocate_exact_size(Vec2::new(ui.available_width(), 16.0), Sense::click_and_drag());
     let min = *range.start();

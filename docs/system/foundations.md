@@ -19,4 +19,4 @@ The UI uses its bundled Noto Sans Mono font for the monospace family. The existi
 
 ## Known gaps
 
-Control hover, selected, border, canvas preview and colour picker values are still local to `src/main.rs`. Font sizes, spacing, radii and animation durations have not been mapped into semantic tokens. Image-derived colours are content, not interface tokens. The Rust-aware copy check is limited to static string literals and cannot verify dynamic labels or accessibility.
+Control hover, selected, border, canvas preview and colour picker values are still local to `src/main.rs`. Control panel spacing lives in `design_system::space`. Font sizes, radii and animation durations have not been mapped into semantic tokens. Image-derived colours are content, not interface tokens. The Rust-aware copy check is limited to static string literals and cannot verify dynamic labels or accessibility.

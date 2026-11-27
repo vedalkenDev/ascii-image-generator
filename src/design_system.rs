@@ -26,3 +26,17 @@ pub mod color {
 pub mod size {
     pub const ACTION_HEIGHT: f32 = 40.0;
 }
+
+/// Control panel rhythm, tightest to widest.
+pub mod space {
+    /// A dial's label row to its track.
+    pub const LABEL: f32 = 2.0;
+    /// Siblings in one grid or row.
+    pub const ITEM: f32 = 6.0;
+    /// Stacked labelled controls, and a sub-choice under the choice it refines.
+    pub const CONTROL: f32 = 10.0;
+    /// Extra room above a heading inside a section.
+    pub const SUBGROUP: f32 = 6.0;
+    /// Extra room above a section heading.
+    pub const SECTION: f32 = 16.0;
+}

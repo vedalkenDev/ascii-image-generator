@@ -108,10 +108,11 @@ pub enum Look {
     Hatch,
     Scan,
     Stipple,
+    InkPaper,
 }
 
 impl Look {
-    pub const ALL: [Look; 8] = [
+    pub const ALL: [Look; 9] = [
         Look::Visor,
         Look::Blocks,
         Look::Crt,
@@ -120,6 +121,7 @@ impl Look {
         Look::Hatch,
         Look::Scan,
         Look::Stipple,
+        Look::InkPaper,
     ];
 
     pub fn name(self) -> &'static str {
@@ -132,6 +134,7 @@ impl Look {
             Self::Hatch => "Hatch",
             Self::Scan => "Scan",
             Self::Stipple => "Stipple",
+            Self::InkPaper => "Ink on paper",
         }
     }
 
@@ -141,13 +144,14 @@ impl Look {
             Self::Crt | Self::Scan => ("glow", -0.5..=0.5),
             Self::Ansi => ("chroma", 0.0..=2.0),
             Self::Stipple => ("shadow", 0.0..=0.6),
+            Self::InkPaper => ("ink density", 0.2..=2.0),
         }
     }
 
     pub fn apply(self, s: &mut Settings) {
         s.look = self;
         s.charset = match self {
-            Self::Visor | Self::Blocks | Self::Dither | Self::Hatch | Self::Scan | Self::Stipple => {
+            Self::Visor | Self::Blocks | Self::Dither | Self::Hatch | Self::Scan | Self::Stipple | Self::InkPaper => {
                 Charset::Blocks
             }
             Self::Crt => Charset::Punctuation,
@@ -160,12 +164,20 @@ impl Look {
             Self::Hatch => ColorKind::Sage,
             Self::Scan => ColorKind::Teal,
             Self::Stipple => ColorKind::Cream,
+            Self::InkPaper => ColorKind::Duo,
         };
         s.color = !matches!(self, Self::Crt);
         s.contrast = 1.0;
         s.saturation = 1.0;
         s.brightness = 0.0;
         s.stipple_shadow = STIPPLE_SHADOW;
+        s.ink_density = 1.0;
+        if self == Self::InkPaper {
+            s.mark = Mark::Cells;
+            s.shade_cells = false;
+            s.duo_ink = [0x29, 0x34, 0x2e];
+            s.duo_paper = [0xf1, 0xee, 0xe5];
+        }
         if matches!(self, Self::Crt) {
             s.saturation = 0.0;
         }
@@ -178,6 +190,7 @@ impl Look {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Preset {
     StipplePortrait,
+    InkPaper,
     Terminal,
     Newsprint,
     Blueprint,
@@ -185,8 +198,9 @@ pub enum Preset {
 }
 
 impl Preset {
-    pub const ALL: [Preset; 5] = [
+    pub const ALL: [Preset; 6] = [
         Preset::StipplePortrait,
+        Preset::InkPaper,
         Preset::Terminal,
         Preset::Newsprint,
         Preset::Blueprint,
@@ -196,6 +210,7 @@ impl Preset {
     pub fn name(self) -> &'static str {
         match self {
             Self::StipplePortrait => "Stipple portrait",
+            Self::InkPaper => "Ink on paper",
             Self::Terminal => "Terminal",
             Self::Newsprint => "Newsprint",
             Self::Blueprint => "Blueprint",
@@ -207,6 +222,7 @@ impl Preset {
         let mut s = Settings::default();
         let look = match self {
             Self::StipplePortrait => Look::Stipple,
+            Self::InkPaper => Look::InkPaper,
             Self::Terminal => Look::Ansi,
             Self::Newsprint => Look::Dither,
             Self::Blueprint => Look::Blocks,
@@ -216,6 +232,10 @@ impl Preset {
         s.auto_levels = true;
         match self {
             Self::StipplePortrait => s.cols = 160,
+            Self::InkPaper => {
+                s.cols = 320;
+                s.auto_levels = false;
+            }
             Self::Terminal => {
                 s.mark = Mark::Chars;
                 s.cols = 100;
@@ -265,6 +285,7 @@ pub struct Settings {
     pub visor_texture: f32,
     /// Stipple tone floor: cells at or below it get no dot.
     pub stipple_shadow: f32,
+    pub ink_density: f32,
     pub look: Look,
     pub contrast: f32,
     pub saturation: f32,
@@ -293,6 +314,7 @@ impl Default for Settings {
             shade_cells: false,
             visor_texture: 0.65,
             stipple_shadow: STIPPLE_SHADOW,
+            ink_density: 1.0,
             look: Look::Visor,
             contrast: 1.0,
             saturation: 1.0,
@@ -314,19 +336,80 @@ impl Default for Settings {
     }
 }
 
+/// Ink coverage and its unprinted paper. Geometry is generated in cell units.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PaperInk {
+    pub coverage: f32,
+    pub deposit: f32,
+    pub paper: [u8; 3],
+}
+
 #[derive(Clone, Copy)]
 pub struct Cell {
+    pub ink: Option<PaperInk>,
     pub ch: char,
     pub color: [u8; 3],
+}
+
+/// Stable bounded jitter limits close pairs and breaks up regular rows.
+pub fn paper_dot(index: usize, cols: u32, deposit: f32) -> Option<(f32, f32, f32)> {
+    if deposit <= 0.0 { return None; }
+    let x = (index as u32 % cols) as f32 + 0.5 + (paper_random(index, 31) - 0.5) * 0.60;
+    let y = (index as u32 / cols) as f32 + 0.5 + (paper_random(index, 97) - 0.5) * 0.60;
+    let radius = (0.40 + 0.36 * ((deposit - 0.5) * 2.0).max(0.0).powf(1.5))
+        * (0.96 + 0.08 * paper_random(index, 137));
+    Some((x, y, radius))
+}
+
+fn paper_random(index: usize, salt: u32) -> f32 {
+    let mut n = (index as u32).wrapping_add(salt).wrapping_mul(0x9e3779b9);
+    n ^= n >> 16;
+    n = n.wrapping_mul(0x85ebca6b);
+    n ^= n >> 13;
+    (n & 0xffffff) as f32 / 16777216.0
+}
+
+/// Quantize ink with conserved serpentine error, rather than independently
+/// accepting random candidates. Highlights get separated fine dots; only the
+/// deepest shadows expand them to merge. Pure paper absorbs incoming error.
+fn paper_deposits(cols: usize, coverage: &[f32]) -> Vec<f32> {
+    let rows = coverage.len() / cols;
+    let mut level: Vec<f32> = coverage.iter().map(|d| (d / 0.5).min(1.0)).collect();
+    let mut deposits = vec![0.0; coverage.len()];
+    for y in 0..rows {
+        let step = if y % 2 == 0 { 1isize } else { -1 };
+        for i in 0..cols {
+            let x = if step > 0 { i } else { cols - 1 - i };
+            let at = y * cols + x;
+            if coverage[at] == 0.0 { continue; }
+            let dot = level[at] >= 0.5 + (paper_random(at, 17) - 0.5) * 0.35;
+            if dot { deposits[at] = coverage[at].max(0.5); }
+            let error = level[at] - if dot { 1.0 } else { 0.0 };
+            for (dx, dy, weight) in [(1, 0, 7.0), (-1, 1, 3.0), (0, 1, 5.0), (1, 1, 1.0)] {
+                let nx = x as isize + dx * step;
+                let ny = y + dy;
+                if (0..cols as isize).contains(&nx) && ny < rows {
+                    level[ny * cols + nx as usize] += error * weight / 16.0;
+                }
+            }
+        }
+    }
+    deposits
+}
+
+/// Ink uses twice the detail grid on each axis, independently of glyph limits.
+pub fn sampling_cols(s: &Settings) -> u32 {
+    s.cols.clamp(8, 400) * if s.look == Look::InkPaper { 2 } else { 1 }
 }
 
 pub struct Samples {
     pub cols: u32,
     pub rows: u32,
     pub rgb: Vec<[f32; 3]>,
+    pub transparent: Vec<f32>,
 }
 
-/// Longest edge kept for sampling. Detail tops out at 400 columns, so a
+/// Longest edge kept for sampling. Ink tops out at 800 samples across, so a
 /// larger still only costs memory bandwidth on every settings change.
 pub const WORKING_EDGE: u32 = 2048;
 
@@ -358,23 +441,26 @@ pub fn working_copy(mut img: RgbaImage) -> RgbaImage {
 }
 
 pub fn sample_image(img: &RgbaImage, s: &Settings) -> Samples {
-    let cols = s.cols.clamp(8, 400);
+    let cols = sampling_cols(s);
     let img_aspect = img.width().max(1) as f32 / img.height().max(1) as f32;
     let rows = ((cols as f32 / img_aspect) * s.mark.aspect()).round().max(1.0) as u32;
     let cell_w = img.width() as f32 / cols as f32;
     let cell_h = img.height() as f32 / rows as f32;
     let mut rgb = Vec::with_capacity((cols as usize) * (rows as usize));
+    let mut transparent = Vec::with_capacity(rgb.capacity());
     for y in 0..rows {
         for x in 0..cols {
-            rgb.push(sample(img, x, y, cell_w, cell_h));
+            let (color, alpha) = sample_rgba(img, x, y, cell_w, cell_h);
+            rgb.push(color);
+            transparent.push(alpha);
         }
     }
-    Samples { cols, rows, rgb }
+    Samples { cols, rows, rgb, transparent }
 }
 
 pub fn convert_samples(samples: &Samples, s: &Settings) -> (u32, u32, Vec<Cell>) {
     let ramp = s.charset.ramp();
-    let levels = if s.auto_levels { sample_levels(samples) } else { None };
+    let levels = if s.auto_levels { sample_levels(samples, s.look == Look::InkPaper) } else { None };
     let tone = |sampled: [f32; 3]| {
         let sampled = if let Some((low, high)) = levels {
             sampled.map(|v| ((v - low) / (high - low)).clamp(0.0, 1.0))
@@ -390,10 +476,18 @@ pub fn convert_samples(samples: &Samples, s: &Settings) -> (u32, u32, Vec<Cell>)
         let tones: Vec<f32> = samples.rgb.iter().map(|&rgb| tone(rgb).1).collect();
         stipple(samples.cols as usize, &tones, s.stipple_shadow)
     });
+    let coverage: Vec<f32> = if s.look == Look::InkPaper {
+        samples.rgb.iter().enumerate().map(|(i, rgb)| {
+            let y = tone(rgb.map(|v| v + samples.transparent[i])).1;
+            ((1.0 - y).powf(1.25) * s.ink_density).clamp(0.0, 1.0)
+        }).collect()
+    } else { Vec::new() };
+    let deposits = if coverage.is_empty() { Vec::new() } else { paper_deposits(samples.cols as usize, &coverage) };
     let mut out = Vec::with_capacity(samples.rgb.len());
     for (i, &sampled) in samples.rgb.iter().enumerate() {
         let x = i as u32 % samples.cols;
         let y = i as u32 / samples.cols;
+        let sampled = if s.look == Look::InkPaper { sampled.map(|v| v + samples.transparent[i]) } else { sampled };
         let (rgb, yv) = tone(sampled);
         let ch = match &dots {
             Some(dots) if dots[i] => STIPPLE_DOT,
@@ -409,17 +503,29 @@ pub fn convert_samples(samples: &Samples, s: &Settings) -> (u32, u32, Vec<Cell>)
                 .unwrap_or(1.0);
             color = lerp_u8(GROUND_RGB, color, coverage);
         }
-        out.push(Cell { ch, color });
+        let ink = (s.look == Look::InkPaper).then(|| PaperInk {
+            coverage: coverage[i],
+            deposit: deposits[i],
+            paper: s.duo_paper,
+        });
+        let ch = match ink {
+            Some(ink) if paper_dot(i, samples.cols, ink.deposit).is_some() => STIPPLE_DOT,
+            Some(_) => ' ',
+            None => ch,
+        };
+        out.push(Cell { ch,
+            color: if ink.is_some() { s.duo_ink } else { color }, ink });
     }
     (samples.cols, samples.rows, out)
 }
 
-fn sample_levels(samples: &Samples) -> Option<(f32, f32)> {
+fn sample_levels(samples: &Samples, paper: bool) -> Option<(f32, f32)> {
     if samples.rgb.is_empty() {
         return None;
     }
     let mut histogram = [0usize; 256];
-    for &rgb in &samples.rgb {
+    for (i, &rgb) in samples.rgb.iter().enumerate() {
+        let rgb = if paper { rgb.map(|v| v + samples.transparent[i]) } else { rgb };
         histogram[(luma(rgb).clamp(0.0, 1.0) * 255.0).round() as usize] += 1;
     }
     let n = samples.rgb.len() - 1;
@@ -547,7 +653,7 @@ fn bayer4(x: u32, y: u32) -> f32 {
     M[(y % 4) as usize][(x % 4) as usize]
 }
 
-fn sample(img: &RgbaImage, cx: u32, cy: u32, cw: f32, ch: f32) -> [f32; 3] {
+fn sample_rgba(img: &RgbaImage, cx: u32, cy: u32, cw: f32, ch: f32) -> ([f32; 3], f32) {
     let x0 = (cx as f32 * cw) as u32;
     let y0 = (cy as f32 * ch) as u32;
     let x1 = (((cx + 1) as f32 * cw) as u32).min(img.width()).max(x0 + 1);
@@ -560,11 +666,13 @@ fn sample(img: &RgbaImage, cx: u32, cy: u32, cw: f32, ch: f32) -> [f32; 3] {
     // Integer premultiplied sums: one divide per cell instead of four per pixel.
     let mut acc = [0u32; 3];
     let mut n = 0u32;
+    let mut alpha = 0u32;
     for y in (y0 as usize..y1 as usize).step_by(sy) {
         let row = &raw[y * stride..(y + 1) * stride];
         for x in (x0 as usize..x1 as usize).step_by(sx) {
             let p = &row[x * 4..x * 4 + 4];
             let a = p[3] as u32;
+            alpha += a;
             acc[0] += p[0] as u32 * a;
             acc[1] += p[1] as u32 * a;
             acc[2] += p[2] as u32 * a;
@@ -572,10 +680,15 @@ fn sample(img: &RgbaImage, cx: u32, cy: u32, cw: f32, ch: f32) -> [f32; 3] {
         }
     }
     if n == 0 {
-        return [0.0; 3];
+        return ([0.0; 3], 1.0);
     }
     let scale = 1.0 / (n as f32 * 255.0 * 255.0);
-    acc.map(|v| v as f32 * scale)
+    (acc.map(|v| v as f32 * scale), 1.0 - alpha as f32 / (n as f32 * 255.0))
+}
+
+#[cfg(test)]
+fn sample(img: &RgbaImage, x: u32, y: u32, cell_w: f32, cell_h: f32) -> [f32; 3] {
+    sample_rgba(img, x, y, cell_w, cell_h).0
 }
 
 fn enhance(rgb: [f32; 3], s: &Settings) -> [f32; 3] {
@@ -773,7 +886,7 @@ mod tests {
         let image = RgbaImage::from_fn(32, 24, |x, y| {
             image::Rgba([(x * 8) as u8, (y * 10) as u8, ((x + y) * 4) as u8, 255])
         });
-        for look in Look::ALL {
+        for look in Look::ALL.into_iter().filter(|look| *look != Look::InkPaper) {
             for mark in [Mark::Cells, Mark::Chars] {
                 let mut s = Settings::default();
                 look.apply(&mut s);
@@ -810,8 +923,8 @@ mod tests {
         rgb.extend(vec![[160.0 / 255.0; 3]; 49]);
         rgb.push([0.0; 3]);
         rgb.push([1.0; 3]);
-        let samples = Samples { cols: 10, rows: 10, rgb };
-        let (low, high) = sample_levels(&samples).unwrap();
+        let samples = Samples { cols: 10, rows: 10, rgb, transparent: vec![0.0; 100] };
+        let (low, high) = sample_levels(&samples, false).unwrap();
         assert!((low - 80.0 / 255.0).abs() < 0.001);
         assert!((high - 160.0 / 255.0).abs() < 0.001);
     }
@@ -1059,6 +1172,41 @@ mod tests {
 
     fn dot_share(cells: &[Cell]) -> f32 {
         cells.iter().filter(|c| c.ch != ' ').count() as f32 / cells.len() as f32
+    }
+
+    #[test]
+    fn paper_distribution_preserves_local_tone_without_random_clumps() {
+        let cols = 128;
+        for tone in [0.04, 0.12, 0.25, 0.45] {
+            let deposits = paper_deposits(cols, &vec![tone; cols * cols]);
+            for y in (0..cols).step_by(16) {
+                for x in (0..cols).step_by(16) {
+                    let mut dots = 0;
+                    for dy in 0..16 {
+                        dots += deposits[(y + dy) * cols + x..(y + dy) * cols + x + 16]
+                            .iter().filter(|&&d| d > 0.0).count();
+                    }
+                    // A local patch must represent the requested tone. Independent
+                    // random acceptance can create bright holes and dark clumps.
+                    let area = dots as f32 * 0.5 / 256.0;
+                    assert!((area - tone).abs() < 0.025, "tone {tone}, area {area}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn paper_detail_is_finer_and_bounded_without_changing_glyph_sampling() {
+        let img = RgbaImage::from_pixel(24, 18, image::Rgba([128; 4]));
+        let mut s = Preset::InkPaper.settings();
+        for (detail, expected) in [(8, 16), (320, 640), (400, 800), (1000, 800)] {
+            s.cols = detail;
+            let samples = sample_image(&img, &s);
+            assert_eq!(samples.cols, expected);
+            assert_eq!(samples.rgb.len(), (samples.cols * samples.rows) as usize);
+        }
+        Look::Stipple.apply(&mut s);
+        assert_eq!(sample_image(&img, &s).cols, 400);
     }
 
     #[test]

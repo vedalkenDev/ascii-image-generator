@@ -161,8 +161,8 @@ struct App {
     /// still changes them.
     preset_thumbs: Option<(u64, Arc<Vec<Thumb>>)>,
     samples: Option<(u64, u32, Mark, ascii::Samples)>,
-    /// Thumbnails sample at a fixed `THUMB_COLS`, so only the still and mark change them.
-    thumb_samples: Option<(u64, Mark, ascii::Samples)>,
+    /// Thumbnail samples depend on the still, mark, and Ink's finer sampling.
+    thumb_samples: Option<(u64, Mark, bool, ascii::Samples)>,
     notice: Option<String>,
 }
 
@@ -171,7 +171,7 @@ fn thumbnail_settings(current: &Settings, look: Look) -> Settings {
     if settings.look != look {
         let colour = settings.color_kind;
         look.apply(&mut settings);
-        settings.color_kind = colour;
+        if look != Look::InkPaper { settings.color_kind = colour; }
     }
     settings.cols = THUMB_COLS;
     settings
@@ -236,7 +236,7 @@ impl App {
         let colour = self.settings.color_kind;
         self.look = look;
         look.apply(&mut self.settings);
-        self.settings.color_kind = colour;
+        if look != Look::InkPaper { self.settings.color_kind = colour; }
         self.dirty = true;
     }
 
@@ -256,15 +256,16 @@ impl App {
             self.preset_thumbs = None;
             return;
         };
-        let mut sampled: Vec<(Mark, ascii::Samples)> = Vec::new();
+        let mut sampled: Vec<((Mark, bool), ascii::Samples)> = Vec::new();
         let mut cards = Vec::with_capacity(Preset::ALL.len());
         for preset in Preset::ALL {
             let mut s = preset.settings();
             s.cols = THUMB_COLS;
-            if !sampled.iter().any(|(mark, _)| *mark == s.mark) {
-                sampled.push((s.mark, ascii::sample_image(img, &s)));
+            let sample_key = (s.mark, s.look == Look::InkPaper);
+            if !sampled.iter().any(|(key, _)| *key == sample_key) {
+                sampled.push((sample_key, ascii::sample_image(img, &s)));
             }
-            let (_, samples) = sampled.iter().find(|(mark, _)| *mark == s.mark).unwrap();
+            let (_, samples) = sampled.iter().find(|(key, _)| *key == sample_key).unwrap();
             cards.push(Thumb::new(ctx, samples, &s));
         }
         self.preset_thumbs = Some((self.source_gen, Arc::new(cards)));
@@ -285,21 +286,29 @@ impl App {
             self.thumbs = None;
             return;
         };
-        let skey = (self.source_gen, thumbnail_state.mark);
-        if !self.thumb_samples.as_ref().is_some_and(|(g, m, _)| (*g, *m) == skey) {
-            self.thumb_samples = Some((skey.0, skey.1, ascii::sample_image(img, &thumbnail_state)));
+        let skey = (self.source_gen, thumbnail_state.mark, thumbnail_state.look == Look::InkPaper);
+        if !self.thumb_samples.as_ref().is_some_and(|(g, m, ink, _)| (*g, *m, *ink) == skey) {
+            self.thumb_samples = Some((skey.0, skey.1, skey.2, ascii::sample_image(img, &thumbnail_state)));
         }
-        let samples = &self.thumb_samples.as_ref().unwrap().2;
+        let samples = &self.thumb_samples.as_ref().unwrap().3;
         let cards = Look::ALL
             .iter()
-            .map(|look| Thumb::new(ctx, samples, &thumbnail_settings(&thumbnail_state, *look)))
+            .map(|look| {
+                let settings = thumbnail_settings(&thumbnail_state, *look);
+                if settings.mark != thumbnail_state.mark || (settings.look == Look::InkPaper) != (thumbnail_state.look == Look::InkPaper) {
+                    let own_samples = ascii::sample_image(img, &settings);
+                    Thumb::new(ctx, &own_samples, &settings)
+                } else {
+                    Thumb::new(ctx, samples, &settings)
+                }
+            })
             .collect();
         self.thumbs = Some((key, Arc::new(cards)));
     }
 
     fn rebuild(&mut self) {
         if let Some(img) = &self.source {
-            let key = (self.source_gen, self.settings.cols, self.settings.mark);
+            let key = (self.source_gen, ascii::sampling_cols(&self.settings), self.settings.mark);
             if !self.samples.as_ref().is_some_and(|(source, cols, mark, _)| {
                 (*source, *cols, *mark) == key
             }) {
@@ -543,9 +552,9 @@ impl App {
         // so a tweak afterwards clears the highlight instead of going stale.
         let active = Preset::matching(&self.settings);
         section(ui, "Preset", active.map(Preset::name));
-        // The longest name gets the full first row; the rest pair up.
+        // The two longest preset names get full rows; the rest pair up.
         let mut first = 0;
-        for count in [1, 2, 2] {
+        for count in [1, 1, 2, 2] {
             let row = first..first + count;
             first += count;
             let w = (full - gap * (count - 1) as f32) / count as f32;
@@ -577,41 +586,43 @@ impl App {
             });
             first += row.len();
         }
-        // Mark refines the look, so it sits apart from the card grid.
-        ui.add_space(space::CONTROL - space::ITEM);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = gap;
-            let w = (ui.available_width() - gap * 2.0) / 3.0;
-            let marks = [("Cells", Mark::Cells, false), ("Shaded", Mark::Cells, true), ("Chars", Mark::Chars, false)];
-            for (label, mark, shaded) in marks {
-                let on = self.settings.mark == mark
-                    && (mark == Mark::Chars || self.settings.shade_cells == shaded);
-                if chip(ui, w, label, on, reduced).clicked() && !on {
-                    self.settings.mark = mark;
-                    if mark == Mark::Cells {
-                        self.settings.shade_cells = shaded;
+        if self.look != Look::InkPaper {
+            // Mark refines the look, so it sits apart from the card grid.
+            ui.add_space(space::CONTROL - space::ITEM);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                let w = (ui.available_width() - gap * 2.0) / 3.0;
+                let marks = [("Cells", Mark::Cells, false), ("Shaded", Mark::Cells, true), ("Chars", Mark::Chars, false)];
+                for (label, mark, shaded) in marks {
+                    let on = self.settings.mark == mark
+                        && (mark == Mark::Chars || self.settings.shade_cells == shaded);
+                    if chip(ui, w, label, on, reduced).clicked() && !on {
+                        self.settings.mark = mark;
+                        if mark == Mark::Cells {
+                            self.settings.shade_cells = shaded;
+                        }
+                        self.thumbs = None;
+                        self.dirty = true;
                     }
-                    self.thumbs = None;
-                    self.dirty = true;
                 }
-            }
-        });
+            });
 
-        section(ui, "Colour", Some(self.settings.color_kind.name()));
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
-            let w = (ui.available_width() - 4.0 * (COLOURS.len() as f32 - 1.0)) / COLOURS.len() as f32;
-            for kind in COLOURS {
-                if swatch(ui, w, &self.settings, kind, self.settings.color_kind == kind, reduced)
-                    .on_hover_text(kind.name())
-                    .clicked()
-                {
-                    self.settings.color_kind = kind;
-                    self.dirty = true;
+            section(ui, "Colour", Some(self.settings.color_kind.name()));
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                let w = (ui.available_width() - 4.0 * (COLOURS.len() as f32 - 1.0)) / COLOURS.len() as f32;
+                for kind in COLOURS {
+                    if swatch(ui, w, &self.settings, kind, self.settings.color_kind == kind, reduced)
+                        .on_hover_text(kind.name())
+                        .clicked()
+                    {
+                        self.settings.color_kind = kind;
+                        self.dirty = true;
+                    }
                 }
-            }
-        });
+            });
 
+        }
         section(ui, "Detail", None);
         if archive_dial_u32(ui, "columns", &mut self.settings.cols, 16..=400) {
             self.dirty = true;
@@ -673,6 +684,7 @@ impl App {
             Look::Crt | Look::Scan => &mut self.settings.brightness,
             Look::Ansi => &mut self.settings.saturation,
             Look::Stipple => &mut self.settings.stipple_shadow,
+            Look::InkPaper => &mut self.settings.ink_density,
         };
         changed |= archive_dial_f32(ui, knob, analog, range, 2);
         if self.look == Look::Visor {
@@ -1693,7 +1705,13 @@ fn paint_preview(ui: &egui::Ui, rect: Rect, app: &mut App) {
 /// One texel per cell; nearest filtering keeps hard cell edges at any zoom.
 /// A grid with stipple dots gets 3x3 texels per cell so each dot keeps the
 /// gutter the exports draw, unless that would pass the GPU's texture limit.
+/// Ink on paper uploads the shared antialiased export raster instead.
 fn mosaic_texture(ctx: &egui::Context, name: &str, cols: u32, rows: u32, grid: &[Cell]) -> egui::TextureHandle {
+    if grid.first().is_some_and(|c| c.ink.is_some()) {
+        let img = io::mosaic_rgba(cols, rows, grid, Mark::Cells);
+        return ctx.load_texture(name, egui::ColorImage::from_rgba_unmultiplied(
+            [img.width() as usize, img.height() as usize], img.as_raw()), egui::TextureOptions::LINEAR);
+    }
     let max_side = ctx.input(|i| i.max_texture_side);
     let dotted = grid.iter().any(|cell| cell.ch == ascii::STIPPLE_DOT);
     let (cols, rows) = (cols.max(1) as usize, rows.max(1) as usize);
@@ -2156,6 +2174,7 @@ fn archive_dial(
             "weight" => Some("Adjusts contrast before the look maps tones to marks."),
             "glow" => Some("Brightens or darkens the image before marks are chosen."),
             "chroma" => Some("Controls how much source colour is retained."),
+            "ink density" => Some("Controls how much ink the irregular dots deposit. Highlights stay bare paper."),
             "shadow" => Some("Sets the tone below which Stipple places no dots. Raise it for deeper blacks."),
             "strength" => Some("Increases the selected filter; zero keeps its original appearance."),
             "brightness" => Some("Lightens or darkens source tones across all looks."),
@@ -2599,9 +2618,28 @@ mod glyph_mesh_tests {
     use super::*;
 
     #[test]
+    fn paper_preview_uploads_export_pixels() {
+        let ctx = egui::Context::default();
+        let mut s = Preset::InkPaper.settings();
+        s.cols = 32;
+        let input = image::RgbaImage::from_fn(48, 32, |x, _| image::Rgba([(x * 5) as u8; 4]));
+        let (c, r, grid) = ascii::convert(&input, &s);
+        let expected = io::mosaic_rgba(c, r, &grid, s.mark);
+        let mut texture = None;
+        let frame = ctx.run(egui::RawInput::default(), |ctx| {
+            texture = Some(mosaic_texture(ctx, "paper", c, r, &grid));
+        });
+        let id = texture.unwrap().id();
+        let (_, delta) = frame.textures_delta.set.iter().find(|(key, _)| *key == id).unwrap();
+        let egui::ImageData::Color(actual) = &delta.image;
+        assert_eq!(actual.size, [expected.width() as usize, expected.height() as usize]);
+        assert!(actual.pixels.iter().zip(expected.pixels()).all(|(a, b)| a.to_array() == b.0));
+    }
+
+    #[test]
     fn stipple_preview_keeps_dot_gutters() {
         let ctx = egui::Context::default();
-        let grid = [Cell { ch: ascii::STIPPLE_DOT, color: [240, 230, 210] }];
+        let grid = [Cell { ink: None, ch: ascii::STIPPLE_DOT, color: [240, 230, 210] }];
         let mut texture = None;
         let frame = ctx.run(egui::RawInput::default(), |ctx| {
             texture = Some(mosaic_texture(ctx, "stipple", 1, 1, &grid));
@@ -2620,7 +2658,7 @@ mod glyph_mesh_tests {
         let ctx = egui::Context::default();
         install_fonts(&ctx);
         let grid: Vec<Cell> = (0..12)
-            .map(|i| Cell { ch: if i % 3 == 0 { ' ' } else { '█' }, color: [200, 10, 10] })
+            .map(|i| Cell { ink: None, ch: if i % 3 == 0 { ' ' } else { '█' }, color: [200, 10, 10] })
             .collect();
         let mut info = None;
         let _ = ctx.run(egui::RawInput::default(), |ctx| {

@@ -264,10 +264,28 @@ pub fn cell_px(cols: u32, rows: u32, mark: Mark) -> (u32, u32) {
 
 pub fn to_svg(cols: u32, rows: u32, grid: &[Cell], mark: Mark) -> String {
     let (cw, ch) = cell_px(cols, rows, mark);
+    if grid.first().is_some_and(|c| c.ink.is_some()) {
+        return paper_svg(cols, rows, grid, cw, ch);
+    }
     match mark {
         Mark::Cells => svg_rects(cols, rows, grid, cw, ch),
         Mark::Chars => svg_text_rows(cols, rows, grid, cw, ch),
     }
+}
+
+fn paper_svg(cols: u32, rows: u32, grid: &[Cell], cw: u32, ch: u32) -> String {
+    let paper = grid[0].ink.unwrap().paper;
+    let (w, h) = (cols * cw, rows * ch);
+    let mut out = format!("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}\" height=\"{h}\" viewBox=\"0 0 {w} {h}\">\n<rect width=\"{w}\" height=\"{h}\" fill=\"{}\"/>\n", fill_attr(paper));
+    for (i, cell) in grid.iter().enumerate() {
+        let Some(ink) = cell.ink else { continue; };
+        if let Some((x, y, r)) = crate::ascii::paper_dot(i, cols, ink.deposit) {
+            out.push_str(&format!("<ellipse cx=\"{:.3}\" cy=\"{:.3}\" rx=\"{:.3}\" ry=\"{:.3}\" fill=\"{}\"/>\n",
+                x * cw as f32, y * ch as f32, r * cw as f32, r * ch as f32, fill_attr(cell.color)));
+        }
+    }
+    out.push_str("</svg>\n");
+    out
 }
 
 fn fill_attr(c: [u8; 3]) -> String {
@@ -399,6 +417,9 @@ pub fn to_ansi(cols: u32, rows: u32, grid: &[Cell]) -> String {
 }
 
 pub fn mosaic_rgba(cols: u32, rows: u32, grid: &[Cell], mark: Mark) -> RgbaImage {
+    if grid.first().is_some_and(|c| c.ink.is_some()) {
+        return rasterize_export_svg(cols, rows, grid, mark).expect("generated ink geometry is valid SVG");
+    }
     match mark {
         Mark::Chars => rasterize_export_svg(cols, rows, grid, mark)
             .unwrap_or_else(|_| mosaic_cells(cols, rows, grid, mark)),
@@ -617,6 +638,7 @@ mod tests {
     #[test]
     fn svg_merges_same_fill_runs() {
         let cell = Cell {
+            ink: None,
             ch: '█',
             color: [0x59, 0x2a, 0xa4],
         };
@@ -708,6 +730,49 @@ mod tests {
         let (x0, y0) = (first % cols * cw, first / cols * cw);
         assert_ne!(png.get_pixel(x0, y0).0, [0x05, 0x05, 0x08, 255]);
         assert_eq!(png.get_pixel(x0 + cw - 1, y0).0, [0x05, 0x05, 0x08, 255]);
+    }
+
+    #[test]
+    fn paper_ink_preserves_highlights_and_closes_shadows() {
+        let mut s = crate::ascii::Preset::InkPaper.settings();
+        s.cols = 64;
+        let mut shares = Vec::new();
+        for level in [255, 224, 128, 0] {
+            let img = RgbaImage::from_pixel(80, 60, Rgba([level, level, level, 255]));
+            let (c, r, grid) = crate::ascii::convert(&img, &s);
+            let raster = image::load_from_memory(&to_png(c, r, &grid, s.mark).unwrap()).unwrap().to_rgba8();
+            let ink = raster.pixels().filter(|p| p[0] < 150).count() as f32 / (raster.width() * raster.height()) as f32;
+            shares.push(ink);
+            assert_eq!(raster.as_raw(), rasterize_export_svg(c, r, &grid, s.mark).unwrap().as_raw());
+            let (_, _, again) = crate::ascii::convert(&img, &s);
+            assert_eq!(to_svg(c, r, &grid, s.mark), to_svg(c, r, &again, s.mark));
+            if level == 255 { assert!(raster.pixels().all(|p| p.0 == [0xf1, 0xee, 0xe5, 255])); }
+        }
+        assert_eq!(shares[0], 0.0);
+        assert!(shares[1] > 0.0 && shares[1] < 0.15, "{shares:?}");
+        assert!(shares.windows(2).all(|pair| pair[0] < pair[1]), "{shares:?}");
+        assert!(shares[3] > 0.95, "{shares:?}");
+        let transparent = RgbaImage::from_pixel(8, 8, Rgba([0, 0, 0, 0]));
+        let (_, _, grid) = crate::ascii::convert(&transparent, &s);
+        assert!(grid.iter().all(|c| c.ink.unwrap().coverage == 0.0));
+    }
+
+    #[test]
+    fn paper_dot_geometry_is_irregular_and_density_is_editable() {
+        let s = crate::ascii::Preset::InkPaper.settings();
+        let img = RgbaImage::from_pixel(64, 48, Rgba([128, 128, 128, 255]));
+        let (c, r, a) = crate::ascii::convert(&img, &s);
+        let svg = to_svg(c, r, &a, s.mark);
+        assert!(svg.contains("<ellipse"));
+        assert!(!svg.contains("<text"));
+        assert_eq!(svg.matches("<rect").count(), 1);
+        let dots: Vec<_> = a.iter().enumerate().filter_map(|(i, cell)| crate::ascii::paper_dot(i, c, cell.ink.unwrap().deposit)).take(20).collect();
+        assert!(dots.windows(2).all(|pair| pair[0].2 != pair[1].2));
+        assert!(dots.windows(2).any(|pair| pair[0].0.fract() != pair[1].0.fract()));
+        let mut heavy = s;
+        heavy.ink_density = 2.0;
+        let (_, _, b) = crate::ascii::convert(&img, &heavy);
+        assert!(a.iter().zip(&b).all(|(a, b)| a.ink.unwrap().coverage < b.ink.unwrap().coverage));
     }
 
     /// Run with STIPPLE_SOURCES and STIPPLE_PROOF_DIR to inspect real photos.
@@ -1130,6 +1195,7 @@ mod tests {
     #[test]
     fn svg_keeps_exact_rgb_not_4bit() {
         let cell = Cell {
+            ink: None,
             ch: '█',
             color: [0x59, 0x2a, 0xa4],
         };

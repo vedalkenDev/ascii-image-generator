@@ -2,6 +2,7 @@
 
 mod ascii;
 mod design_system;
+mod first_look;
 mod io;
 
 use std::path::Path;
@@ -97,6 +98,12 @@ struct PreviewKey {
 /// Thumbnails sample this many columns, whatever the detail setting.
 const THUMB_COLS: u32 = 28;
 
+/// Alternative cards under the preview are larger, so they sample finer.
+const ALT_COLS: u32 = 64;
+
+/// Room under the preview for the alternatives row.
+const ALT_STRIP_H: f32 = 84.0;
+
 /// Glyphs narrower than this blur into the ground, so a thumbnail that small
 /// shows each cell's colour instead.
 const MIN_THUMB_GLYPH_W: f32 = 3.0;
@@ -160,6 +167,8 @@ struct App {
     /// One per preset, in `Preset::ALL` order. Presets are fixed, so only the
     /// still changes them.
     preset_thumbs: Option<(u64, Arc<Vec<Thumb>>)>,
+    /// One per `first_look::alternatives()` card under the preview.
+    alt_thumbs: Option<(u64, Arc<Vec<Thumb>>)>,
     samples: Option<(u64, u32, Mark, ascii::Samples)>,
     /// Thumbnail samples depend on the still, mark, and Ink's finer sampling.
     thumb_samples: Option<(u64, Mark, bool, ascii::Samples)>,
@@ -189,12 +198,13 @@ impl App {
 
     fn blank(reduced_motion: bool) -> Self {
         let (jobs_tx, jobs_rx) = mpsc::channel();
-        let mut settings = Settings::default();
-        Look::Visor.apply(&mut settings);
+        // Every still opens in the lead unless something was chosen first;
+        // a later still keeps whatever is chosen then.
+        let settings = first_look::lead();
         Self {
             settings,
             tune_open: false,
-            look: Look::Visor,
+            look: settings.look,
             source: None,
             source_name: String::new(),
             grid: Vec::new(),
@@ -213,6 +223,7 @@ impl App {
             mosaic: None,
             thumbs: None,
             preset_thumbs: None,
+            alt_thumbs: None,
             samples: None,
             thumb_samples: None,
             notice: None,
@@ -243,8 +254,12 @@ impl App {
     /// Replaces every setting at once and keeps the still, so the result
     /// does not depend on what was set before, and every control stays live.
     fn apply_preset(&mut self, preset: Preset) {
-        self.settings = preset.settings();
-        self.look = self.settings.look;
+        self.apply_settings(preset.settings());
+    }
+
+    fn apply_settings(&mut self, settings: Settings) {
+        self.settings = settings;
+        self.look = settings.look;
         self.dirty = true;
     }
 
@@ -256,19 +271,21 @@ impl App {
             self.preset_thumbs = None;
             return;
         };
-        let mut sampled: Vec<((Mark, bool), ascii::Samples)> = Vec::new();
-        let mut cards = Vec::with_capacity(Preset::ALL.len());
-        for preset in Preset::ALL {
-            let mut s = preset.settings();
-            s.cols = THUMB_COLS;
-            let sample_key = (s.mark, s.look == Look::InkPaper);
-            if !sampled.iter().any(|(key, _)| *key == sample_key) {
-                sampled.push((sample_key, ascii::sample_image(img, &s)));
-            }
-            let (_, samples) = sampled.iter().find(|(key, _)| *key == sample_key).unwrap();
-            cards.push(Thumb::new(ctx, samples, &s));
-        }
+        let cards = fixed_thumbs(ctx, img, Preset::ALL.map(Preset::settings), THUMB_COLS);
         self.preset_thumbs = Some((self.source_gen, Arc::new(cards)));
+    }
+
+    /// Fixed treatments, so like presets only a new still rebuilds them.
+    fn ensure_alt_thumbs(&mut self, ctx: &egui::Context) {
+        if self.alt_thumbs.as_ref().is_some_and(|(g, _)| *g == self.source_gen) {
+            return;
+        }
+        let Some(img) = &self.source else {
+            self.alt_thumbs = None;
+            return;
+        };
+        let cards = fixed_thumbs(ctx, img, first_look::alternatives().map(|(_, s)| s), ALT_COLS);
+        self.alt_thumbs = Some((self.source_gen, Arc::new(cards)));
     }
 
     fn ensure_thumbs(&mut self, ctx: &egui::Context) {
@@ -673,6 +690,36 @@ impl App {
         });
     }
 
+    /// The still in each contrasting treatment, one click from the preview,
+    /// and the save that most visits end with.
+    fn paint_alternatives(&mut self, ui: &mut egui::Ui, strip: Rect, reduced: bool) {
+        let alts = first_look::alternatives();
+        let cards = self.alt_thumbs.as_ref().map(|(_, cards)| cards.clone());
+        let gap = space::ITEM;
+        let save_w = 112.0_f32.min(strip.width() * 0.25);
+        let card_w = ((strip.width() - save_w - gap * alts.len() as f32) / alts.len() as f32).min(150.0);
+        for (i, (name, settings)) in alts.iter().enumerate() {
+            let rect = Rect::from_min_size(
+                strip.min + Vec2::new(i as f32 * (card_w + gap), 0.0),
+                Vec2::new(card_w, strip.height()),
+            );
+            let thumb = cards.as_ref().map(|cards| &cards[i]);
+            if alternative_card(ui, rect, name, self.settings == *settings, thumb, reduced).clicked() {
+                self.apply_settings(*settings);
+            }
+        }
+        let save = Rect::from_min_size(
+            Pos2::new(strip.max.x - save_w, strip.min.y + (strip.height() - HIT) * 0.5),
+            Vec2::new(save_w, HIT),
+        );
+        let saving = ui
+            .scope_builder(egui::UiBuilder::new().max_rect(save), |ui| press_button(ui, "Save PNG", reduced))
+            .inner;
+        if saving.clicked() {
+            self.save_export(io::ExportKind::Png);
+        }
+    }
+
     /// Everything that refines a result rather than choosing it.
     fn paint_tuning(&mut self, ui: &mut egui::Ui, reduced: bool) {
         let mut changed = false;
@@ -801,6 +848,7 @@ impl eframe::App for App {
         let narrow = ctx.screen_rect().width() < 760.0;
         self.ensure_thumbs(ctx);
         self.ensure_preset_thumbs(ctx);
+        self.ensure_alt_thumbs(ctx);
         let thumbs = self.thumbs.as_ref().map(|(_, cards)| cards.clone());
         let preset_thumbs = self.preset_thumbs.as_ref().map(|(_, cards)| cards.clone());
         let chrome = Frame::new()
@@ -895,9 +943,11 @@ impl eframe::App for App {
                 }
 
                 let img = self.source.as_ref().unwrap();
-                let fit = fit_rect(avail, img.width() as f32, img.height() as f32);
+                let (image_area, strip) = avail.split_top_bottom_at_y(avail.max.y - ALT_STRIP_H);
+                let fit = fit_rect(image_area, img.width() as f32, img.height() as f32);
                 ui.allocate_rect(avail, Sense::hover());
                 paint_preview(ui, fit, self);
+                self.paint_alternatives(ui, strip.with_min_y(strip.min.y + 12.0), reduced);
             });
     }
 }
@@ -1593,6 +1643,66 @@ fn archive_plate(
             SAGE,
         );
     }
+}
+
+/// One card per settings at `cols`, sampling the still once per mark.
+fn fixed_thumbs<const N: usize>(ctx: &egui::Context, img: &RgbaImage, settings: [Settings; N], cols: u32) -> Vec<Thumb> {
+    let mut sampled: Vec<((Mark, bool), ascii::Samples)> = Vec::new();
+    settings
+        .into_iter()
+        .map(|mut s| {
+            s.cols = cols;
+            let key = (s.mark, s.look == Look::InkPaper);
+            if !sampled.iter().any(|(k, _)| *k == key) {
+                sampled.push((key, ascii::sample_image(img, &s)));
+            }
+            let (_, samples) = sampled.iter().find(|(k, _)| *k == key).unwrap();
+            Thumb::new(ctx, samples, &s)
+        })
+        .collect()
+}
+
+/// A treatment under the preview: the still in it, edge to edge, then its name.
+fn alternative_card(
+    ui: &mut egui::Ui,
+    rect: Rect,
+    name: &str,
+    on: bool,
+    thumb: Option<&Thumb>,
+    reduced: bool,
+) -> egui::Response {
+    let resp = ui.interact(rect, ui.id().with(("alternative", name)), Sense::click());
+    let s = press_scale(ui, resp.id, resp.is_pointer_button_down_on(), reduced);
+    let on_t = anim_bool(ui, resp.id.with("on"), on, 0.16, reduced, ease_out_ui);
+    let hover_t = anim_bool(
+        ui,
+        resp.id.with("hover"),
+        resp.hovered() && !resp.is_pointer_button_down_on(),
+        0.12,
+        reduced,
+        ease_color,
+    );
+    let r = Rect::from_center_size(rect.center(), rect.size() * s);
+    let label_h = 18.0;
+    let preview = Rect::from_min_max(r.min, Pos2::new(r.max.x, r.max.y - label_h));
+    ui.painter().rect_filled(preview, 0, Color32::from_rgb(0x08, 0x09, 0x0c));
+    if let Some(thumb) = thumb {
+        thumb.paint(ui, preview);
+    }
+    ui.painter().rect_stroke(
+        preview,
+        CornerRadius::same(2),
+        Stroke::new(1.0 + 0.6 * on_t, lerp_c32(CREAM.gamma_multiply(0.22), CREAM, on_t.max(hover_t * 0.6))),
+        egui::StrokeKind::Outside,
+    );
+    ui.painter().text(
+        Pos2::new(preview.min.x, r.max.y - 7.0),
+        egui::Align2::LEFT_CENTER,
+        name,
+        FontId::monospace(11.0),
+        lerp_c32(SAGE, CREAM, on_t.max(hover_t)),
+    );
+    resp
 }
 
 fn look_card(
@@ -2424,6 +2534,52 @@ mod drop_url_tests {
         assert_eq!((s.cols, s.duo_ink), (200, [1, 2, 3]));
         assert_eq!((s.brightness, s.tone_gamma, s.spectrum_mix), (0.0, 1.0, 0.0));
         assert!(!s.invert && !s.auto_levels);
+    }
+
+    #[test]
+    fn first_still_opens_in_the_lead_and_a_replacement_keeps_what_was_chosen() {
+        let ctx = egui::Context::default();
+        let mut app = App::blank(true);
+        app.set_source(RgbaImage::from_pixel(60, 40, image::Rgba([90, 60, 40, 255])), "a".into(), &ctx);
+        app.rebuild();
+        assert!(app.settings == first_look::lead() && app.look == app.settings.look);
+        assert_eq!(app.cols, first_look::lead().cols);
+
+        let (_, stipple) = first_look::alternatives()[2];
+        app.apply_settings(stipple);
+        app.settings.cols = 200;
+        let chosen = app.settings;
+        app.set_source(RgbaImage::from_pixel(30, 50, image::Rgba([10, 10, 10, 255])), "b".into(), &ctx);
+        app.rebuild();
+        assert!(app.settings == chosen && app.look == Look::Stipple);
+        assert_eq!(app.cols, 200);
+    }
+
+    #[test]
+    fn alternative_cards_render_once_per_still_from_the_still_itself() {
+        let ctx = egui::Context::default();
+        let mut app = App::blank(true);
+        app.ensure_alt_thumbs(&ctx);
+        assert!(app.alt_thumbs.is_none(), "no still, no cards");
+        let half = RgbaImage::from_fn(64, 48, |x, _| image::Rgba(if x < 32 { [250, 250, 250, 255] } else { [0, 0, 0, 255] }));
+        app.set_source(half, "half".into(), &ctx);
+        app.ensure_alt_thumbs(&ctx);
+        let first = app.alt_thumbs.as_ref().unwrap().1.clone();
+        assert_eq!(first.len(), first_look::alternatives().len());
+        // Changing settings is not a new still: the same cards stay.
+        app.apply_settings(first_look::alternatives()[3].1);
+        app.ensure_alt_thumbs(&ctx);
+        assert!(Arc::ptr_eq(&first, &app.alt_thumbs.as_ref().unwrap().1));
+        for card in first.iter() {
+            assert_eq!(card.cols, ALT_COLS);
+            // The light half of the still inks; the dark half stays darker.
+            let row = &card.grid[..card.cols as usize];
+            let lum = |c: &Cell| c.color.iter().map(|&v| v as u32).sum::<u32>() * (c.ch != ' ') as u32;
+            assert!(lum(&row[2]) > lum(&row[card.cols as usize - 3]));
+        }
+        app.set_source(RgbaImage::new(8, 8), "next".into(), &ctx);
+        app.ensure_alt_thumbs(&ctx);
+        assert!(!Arc::ptr_eq(&first, &app.alt_thumbs.as_ref().unwrap().1));
     }
 
     #[test]

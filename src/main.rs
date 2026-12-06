@@ -1700,12 +1700,17 @@ fn alternative_card(
         Stroke::new(1.0 + 0.6 * on_t, lerp_c32(CREAM.gamma_multiply(0.22), CREAM, on_t.max(hover_t * 0.6))),
         egui::StrokeKind::Outside,
     );
-    ui.painter().text(
+    // Narrow strips leave cards thinner than their names: shrink the label to
+    // fit, then clip, so neighbouring names never run into one another.
+    let color = lerp_c32(SAGE, CREAM, on_t.max(hover_t));
+    let natural = ui.painter().layout_no_wrap(name.to_owned(), FontId::monospace(11.0), color).size().x;
+    let size = if natural > r.width() { (11.0 * r.width() / natural).max(8.0) } else { 11.0 };
+    ui.painter().with_clip_rect(r).text(
         Pos2::new(preview.min.x, r.max.y - 7.0),
         egui::Align2::LEFT_CENTER,
         name,
-        FontId::monospace(11.0),
-        lerp_c32(SAGE, CREAM, on_t.max(hover_t)),
+        FontId::monospace(size),
+        color,
     );
     resp
 }

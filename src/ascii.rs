@@ -460,6 +460,13 @@ pub fn sample_image(img: &RgbaImage, s: &Settings) -> Samples {
 
 pub fn convert_samples(samples: &Samples, s: &Settings) -> (u32, u32, Vec<Cell>) {
     let ramp = s.charset.ramp();
+    // A blank cell paints only the ground, so in shaded cells it would turn
+    // every shadow under a fifth of the range to flat black. Shading already
+    // darkens the lowest glyph, so it takes the blank's place.
+    let glyph_ramp = match ramp {
+        [' ', rest @ ..] if s.mark == Mark::Cells && s.shade_cells && !rest.is_empty() => rest,
+        _ => ramp,
+    };
     let levels = if s.auto_levels { sample_levels(samples, s.look == Look::InkPaper) } else { None };
     let tone = |sampled: [f32; 3]| {
         let sampled = if let Some((low, high)) = levels {
@@ -489,10 +496,26 @@ pub fn convert_samples(samples: &Samples, s: &Settings) -> (u32, u32, Vec<Cell>)
         let y = i as u32 / samples.cols;
         let sampled = if s.look == Look::InkPaper { sampled.map(|v| v + samples.transparent[i]) } else { sampled };
         let (rgb, yv) = tone(sampled);
+        // Shaded source-colour cells step by the colour's own brightness, not
+        // luma: pure red sits at a fifth of luma, so its cell would shrink and
+        // darken to maroon and pure blue would vanish. Greys are unchanged.
+        let step = if s.mark == Mark::Cells && s.shade_cells && s.color_kind == ColorKind::Source && s.color && !s.invert {
+            rgb.into_iter().fold(0.0, f32::max)
+        } else {
+            yv
+        };
+        // Shading has only a few steps, so a smooth sky or soft background
+        // crossing one shows a hard contour. An ordered dither one step wide
+        // turns that edge into fine grain.
+        let step = if s.mark == Mark::Cells && s.shade_cells && s.look != Look::Visor {
+            step + (bayer4(x, y) - 7.5 / 16.0) / glyph_ramp.len() as f32
+        } else {
+            step
+        };
         let ch = match &dots {
             Some(dots) if dots[i] => STIPPLE_DOT,
             Some(_) => ' ',
-            None => glyph(s, ramp, x, y, yv),
+            None => glyph(s, glyph_ramp, x, y, step),
         };
         // A stipple dot is all or nothing, so it takes the palette's full ink
         // and leaves tone to dot density.
@@ -942,13 +965,29 @@ mod tests {
         let (_, _, solid) = convert(&image, &s);
         s.shade_cells = true;
         let (_, _, shaded) = convert(&image, &s);
-        assert_eq!(solid[0].ch, shaded[0].ch);
+        assert!(shaded[0].ch != ' ');
         assert!(shaded[0].color[0] < solid[0].color[0]);
         s.mark = Mark::Chars;
         let (_, _, chars_shaded) = convert(&image, &s);
         s.shade_cells = false;
         let (_, _, chars_solid) = convert(&image, &s);
         assert_eq!(chars_shaded.iter().map(|c| (c.ch, c.color)).collect::<Vec<_>>(), chars_solid.iter().map(|c| (c.ch, c.color)).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn shaded_cells_keep_saturated_hues_as_bright_as_white() {
+        let mut s = Settings::default();
+        s.cols = 8;
+        s.visor_texture = 0.0;
+        s.color_kind = ColorKind::Source;
+        s.shade_cells = true;
+        let cell = |rgb: [u8; 3]| convert(&RgbaImage::from_pixel(20, 20, image::Rgba([rgb[0], rgb[1], rgb[2], 255])), &s).2[0];
+        let white = cell([255, 255, 255]);
+        for rgb in [[230, 20, 20], [30, 40, 230]] {
+            let c = cell(rgb);
+            assert_eq!(c.ch, white.ch, "{rgb:?} must fill its cell like white");
+            assert!(c.color.iter().max() >= Some(&220), "{rgb:?} sank to {:?}", c.color);
+        }
     }
 
     #[test]

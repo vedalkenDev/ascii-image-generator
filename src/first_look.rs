@@ -4,15 +4,16 @@
 use crate::ascii::{Look, Preset, Settings};
 
 /// The opening treatment: block glyphs in the still's own colour, shaded by
-/// glyph density, at enough columns to keep faces and horizons legible. Auto
-/// levels stretch each still to its own range, so dark and flat photos open
-/// as readable as well-exposed ones without a tone pass of their own.
+/// glyph density, at the full 400 columns so the mosaic reads as fine grain
+/// rather than coarse tiles. Auto levels stretch each still to its own range,
+/// so dark and flat photos open as readable as well-exposed ones without a
+/// tone pass of their own.
 pub fn lead() -> Settings {
     let mut s = Settings::default();
     Look::Blocks.apply(&mut s);
     s.shade_cells = true;
     s.auto_levels = true;
-    s.cols = 140;
+    s.cols = 400;
     s
 }
 
@@ -41,8 +42,7 @@ pub fn alternatives() -> [(&'static str, Settings); 5] {
 mod tests {
     use super::*;
     use crate::ascii::{self, Mark};
-    use crate::io;
-    use image::{imageops, Rgba, RgbaImage};
+    use image::{Rgba, RgbaImage};
 
     /// A soft grey subject on a gradient ground, scaled into `lo..hi` of the tone range.
     fn still(lo: f32, hi: f32) -> RgbaImage {
@@ -96,49 +96,5 @@ mod tests {
                 assert!(differ > 0.5, "{name} vs {}: {differ:.2}", alts[j].0);
             }
         }
-    }
-
-    /// Renders the shipped lead and alternatives, plus the old opening look,
-    /// for every still in `FIRST_LOOK_SOURCES` into one contact sheet per
-    /// still in `FIRST_LOOK_OUT`, through the PNG export path.
-    #[test]
-    #[ignore]
-    fn render_contact_sheets() {
-        let (Ok(src), Ok(out)) = (std::env::var("FIRST_LOOK_SOURCES"), std::env::var("FIRST_LOOK_OUT")) else {
-            return;
-        };
-        let mut old = Settings::default();
-        Look::Visor.apply(&mut old);
-        let mut candidates: Vec<(&str, Settings)> = vec![("old default", old)];
-        candidates.extend(alternatives());
-        let mut entries: Vec<_> = std::fs::read_dir(&src).unwrap().flatten().map(|e| e.path()).collect();
-        entries.sort();
-        for path in entries {
-            let img = ascii::working_copy(io::load_path(&path).unwrap());
-            let tile_w = 420u32;
-            let tiles: Vec<RgbaImage> = candidates
-                .iter()
-                .map(|(_, s)| {
-                    let (c, r, g) = ascii::convert(&img, s);
-                    let m = io::mosaic_rgba(c, r, &g, s.mark);
-                    let h = (m.height() as f32 * tile_w as f32 / m.width() as f32) as u32;
-                    imageops::resize(&m, tile_w, h, imageops::FilterType::Triangle)
-                })
-                .collect();
-            let per_row = 3u32;
-            let th = tiles.iter().map(|t| t.height()).max().unwrap();
-            let rows = (tiles.len() as u32).div_ceil(per_row);
-            let mut sheet = RgbaImage::from_pixel(per_row * (tile_w + 8), rows * (th + 8), Rgba([40, 40, 40, 255]));
-            for (i, t) in tiles.iter().enumerate() {
-                let (x, y) = ((i as u32 % per_row) * (tile_w + 8), (i as u32 / per_row) * (th + 8));
-                imageops::overlay(&mut sheet, t, x as i64, y as i64);
-            }
-            let name = path.file_stem().unwrap().to_string_lossy();
-            sheet.save(format!("{out}/{name}.png")).unwrap();
-            // Full-size lead export too: what Save PNG writes without a touch.
-            let (c, r, g) = ascii::convert(&img, &lead());
-            std::fs::write(format!("{out}/{name}-lead.png"), io::to_png(c, r, &g, Mark::Cells).unwrap()).unwrap();
-        }
-        println!("{}", candidates.iter().map(|(n, _)| *n).collect::<Vec<_>>().join(" | "));
     }
 }

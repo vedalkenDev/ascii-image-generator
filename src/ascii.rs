@@ -497,11 +497,14 @@ pub fn convert_samples(samples: &Samples, s: &Settings) -> (u32, u32, Vec<Cell>)
         // A stipple dot is all or nothing, so it takes the palette's full ink
         // and leaves tone to dot density.
         let mut color = cell_color(s, rgb, if dots.is_some() { 1.0 } else { yv });
+        // The cell's colour already carries its tone, so darkening it by full
+        // glyph coverage would square every tone and sink midtones to black.
+        // The square root keeps the steps visible and midtones readable.
         if s.mark == Mark::Cells && s.shade_cells && ch != ' ' {
             let coverage = ramp.iter().position(|&value| value == ch)
                 .map(|index| index as f32 / (ramp.len().saturating_sub(1).max(1) as f32))
                 .unwrap_or(1.0);
-            color = lerp_u8(GROUND_RGB, color, coverage);
+            color = lerp_u8(GROUND_RGB, color, coverage.sqrt());
         }
         let ink = (s.look == Look::InkPaper).then(|| PaperInk {
             coverage: coverage[i],

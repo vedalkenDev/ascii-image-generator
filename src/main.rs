@@ -125,13 +125,16 @@ impl Thumb {
         Self { cols, rows, mark: s.mark, grid, mosaic }
     }
 
-    /// Covers `rect` at the still's own proportions and crops the overflow,
-    /// so a portrait never squashes into a wide card.
+    /// Fills `rect` at the still's own proportions, cropping at most half of
+    /// either side, so a portrait in a wide card keeps its face instead of a
+    /// sliver; whatever it cannot fill shows the mosaic's ground.
     fn paint(&self, ui: &egui::Ui, rect: Rect) {
         let aspect = self.cols as f32 * self.mark.aspect() / self.rows.max(1) as f32;
-        let h = rect.height().max(rect.width() / aspect);
+        let (cover_h, contain_h) = (rect.height().max(rect.width() / aspect), rect.height().min(rect.width() / aspect));
+        let h = cover_h.min(contain_h * 2.0);
         let cover = Rect::from_center_size(rect.center(), Vec2::new(h * aspect, h));
         let painter = ui.painter_at(rect);
+        painter.rect_filled(rect, 0.0, GROUND);
         if self.mark == Mark::Chars && cover.width() / self.cols as f32 >= MIN_THUMB_GLYPH_W {
             // Rebuilt every frame (thumbnails are small), so atlas UVs stay fresh.
             painter.add(glyph_mesh(ui, cover, self.cols, self.rows, &self.grid));
@@ -822,7 +825,9 @@ fn reset_tuning(s: &mut Settings) {
     s.spectrum_shift = fresh.spectrum_shift;
     s.spectrum_range = fresh.spectrum_range;
     s.spectrum_mix = fresh.spectrum_mix;
-    s.auto_levels = fresh.auto_levels;
+    // Every starting point the app offers stretches levels except Ink, so a
+    // reset lands on what that look opened with rather than a darker raw still.
+    s.auto_levels = look != Look::InkPaper;
     s.tone_brightness = fresh.tone_brightness;
     s.tone_contrast = fresh.tone_contrast;
     s.tone_gamma = fresh.tone_gamma;
@@ -2533,7 +2538,11 @@ mod drop_url_tests {
         assert!(s.look == Look::Crt && s.color_kind == ColorKind::Duo && s.mark == Mark::Chars);
         assert_eq!((s.cols, s.duo_ink), (200, [1, 2, 3]));
         assert_eq!((s.brightness, s.tone_gamma, s.spectrum_mix), (0.0, 1.0, 0.0));
-        assert!(!s.invert && !s.auto_levels);
+        assert!(!s.invert && s.auto_levels);
+        Look::InkPaper.apply(&mut s);
+        s.auto_levels = true;
+        reset_tuning(&mut s);
+        assert!(!s.auto_levels, "Ink opens without levels, so its reset does too");
     }
 
     #[test]
@@ -2697,6 +2706,69 @@ mod drop_url_tests {
             still_name_from_url("https://i.pinimg.com/originals/ab/cd/ef.jpg?foo=1"),
             "ef.jpg"
         );
+    }
+}
+
+#[cfg(test)]
+mod first_upload_survey {
+    use super::*;
+    use image::imageops;
+
+    /// Opens every still in `SURVEY_SOURCES` the way an upload does and writes
+    /// into `SURVEY_OUT/<still>/`: what Save PNG gives untouched (`0-lead`),
+    /// each alternative card cropped as the strip paints it at `card_w` x 54
+    /// (`card-N`), each alternative applied (`alt-N`), Ink on paper, and the lead
+    /// after Reset tuning.
+    #[test]
+    #[ignore]
+    fn write_first_upload_survey() {
+        let (Ok(src), Ok(out)) = (std::env::var("SURVEY_SOURCES"), std::env::var("SURVEY_OUT")) else {
+            return;
+        };
+        let card_w: f32 = std::env::var("SURVEY_CARD_W").ok().and_then(|v| v.parse().ok()).unwrap_or(150.0);
+        let ctx = egui::Context::default();
+        let mut paths: Vec<_> = std::fs::read_dir(&src).unwrap().flatten().map(|e| e.path()).collect();
+        paths.sort();
+        for path in paths {
+            let stem = path.file_stem().unwrap().to_string_lossy().into_owned();
+            let dir = Path::new(&out).join(&stem);
+            std::fs::create_dir_all(&dir).unwrap();
+            let save = |app: &App, name: &str| {
+                std::fs::write(dir.join(format!("{name}.png")), io::to_png(app.cols, app.rows, &app.grid, app.settings.mark).unwrap()).unwrap();
+            };
+            let mut app = App::blank(true);
+            app.set_source(io::load_path(&path).unwrap(), stem.clone(), &ctx);
+            app.rebuild();
+            assert!(app.settings == first_look::lead());
+            app.source.as_ref().unwrap().save(dir.join("source.png")).unwrap();
+            save(&app, "0-lead");
+            app.ensure_alt_thumbs(&ctx);
+            for (i, card) in app.alt_thumbs.as_ref().unwrap().1.iter().enumerate() {
+                // Mirrors Thumb::paint at 2x: between contain and cover, centred on the ground.
+                let m = io::mosaic_cells(card.cols, card.rows, &card.grid, card.mark);
+                let (cw, ch) = (card_w * 2.0, 108.0_f32);
+                let (sx, sy) = (cw / m.width() as f32, ch / m.height() as f32);
+                let scale = sx.max(sy).min(sx.min(sy) * 2.0);
+                let (w, h) = ((m.width() as f32 * scale) as u32, (m.height() as f32 * scale) as u32);
+                let scaled = imageops::resize(&m, w, h, imageops::FilterType::Nearest);
+                let mut out = RgbaImage::from_pixel(cw as u32, ch as u32, image::Rgba(GROUND.to_array()));
+                imageops::overlay(&mut out, &scaled, (cw as i64 - w as i64) / 2, (ch as i64 - h as i64) / 2);
+                out.save(dir.join(format!("card-{i}.png"))).unwrap();
+            }
+            for (i, (_, s)) in first_look::alternatives().iter().enumerate().skip(1) {
+                app.apply_settings(*s);
+                app.rebuild();
+                save(&app, &format!("alt-{i}"));
+            }
+            app.apply_preset(Preset::InkPaper);
+            app.rebuild();
+            save(&app, "ink");
+            app.apply_settings(first_look::lead());
+            reset_tuning(&mut app.settings);
+            app.dirty = true;
+            app.rebuild();
+            save(&app, "lead-reset");
+        }
     }
 }
 

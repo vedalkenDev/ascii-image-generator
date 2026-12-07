@@ -3,19 +3,46 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#050508" />
     <title>Cosmic Archive - Ascii</title>
     <style>
+      :root {
+        --surface: #050508;
+        --raised: #242a30;
+        --field: #101114;
+        --text: #f4f3e8;
+        --subtle: #939e7a;
+        --accent: #3fb6af;
+        --value: #c18d5d;
+        --error: #d96350;
+        --rule: rgba(244, 243, 232, 0.38);
+        --hairline: rgba(244, 243, 232, 0.14);
+        --bar: 36px;
+        color-scheme: dark;
+      }
       html,
       body {
         margin: 0;
         height: 100%;
-        background: #050508;
+        background: var(--surface);
         overflow: hidden;
+      }
+      body {
+        display: flex;
+        flex-direction: column;
+        color: var(--text);
+        font: 12px/1.4 "Archive Mono", ui-monospace, Menlo, Consolas, monospace;
+      }
+      ::selection {
+        background: var(--accent);
+        color: var(--surface);
       }
       canvas {
         display: block;
+        flex: 1 1 0;
+        min-height: 0;
         width: 100%;
-        height: 100%;
       }
       #still-input {
         position: absolute;
@@ -24,15 +51,235 @@
         opacity: 0;
         pointer-events: none;
       }
+      :focus-visible {
+        outline: 1.5px solid var(--accent);
+        outline-offset: 2px;
+      }
+
+      .ca-bar {
+        flex: none;
+        display: flex;
+        align-items: center;
+        gap: 16px;
+        height: var(--bar);
+        padding: 0 14px;
+        border-bottom: 1px solid var(--hairline);
+        box-sizing: border-box;
+      }
+      .ca-title {
+        flex: none;
+        margin: 0;
+        font: inherit;
+      }
+      #ca-status {
+        flex: 1;
+        min-width: 0;
+        margin: 0;
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+        color: var(--subtle);
+      }
+      #ca-status[data-state="error"] #ca-state {
+        color: var(--error);
+      }
+      #ca-notice:not(:empty)::before {
+        content: "/ ";
+        color: var(--hairline);
+      }
+      button,
+      input,
+      select {
+        font: inherit;
+        color: inherit;
+      }
+      .ca-chip,
+      .ca-action,
+      #ca-toggle {
+        min-height: 28px;
+        padding: 4px 10px;
+        border: 1px solid var(--rule);
+        border-radius: 0;
+        background: transparent;
+        cursor: pointer;
+      }
+      #ca-toggle[aria-expanded="true"] {
+        background: var(--raised);
+        border-color: var(--text);
+      }
+      button:disabled {
+        cursor: default;
+        opacity: 0.45;
+      }
+      .ca-chip:not(:disabled):hover,
+      .ca-action:not(:disabled):hover,
+      #ca-toggle:not(:disabled):hover {
+        border-color: var(--text);
+      }
+
+      #ca-panel {
+        position: fixed;
+        top: var(--bar);
+        right: 0;
+        bottom: 0;
+        width: 320px;
+        box-sizing: border-box;
+        padding: 14px;
+        overflow-y: auto;
+        background: var(--surface);
+        border-left: 1px solid var(--hairline);
+        scrollbar-color: var(--rule) transparent;
+      }
+      #ca-panel[hidden],
+      #ca-panel [hidden] {
+        display: none;
+      }
+      @media (max-width: 759px) {
+        #ca-panel {
+          top: auto;
+          left: 0;
+          width: auto;
+          height: clamp(260px, 50vh, 430px);
+          border-left: 0;
+          border-top: 1px solid var(--hairline);
+        }
+      }
+      .ca-action {
+        width: 100%;
+        min-height: 40px;
+        margin-bottom: 16px;
+      }
+      .ca-group {
+        min-width: 0;
+        margin: 0 0 16px;
+        padding: 0;
+        border: 0;
+      }
+      .ca-group > legend,
+      .ca-group > summary {
+        padding: 0;
+        margin-bottom: 6px;
+        color: var(--subtle);
+      }
+      .ca-group > summary {
+        cursor: pointer;
+      }
+      fieldset:disabled .ca-chip {
+        cursor: default;
+        opacity: 0.45;
+      }
+      .ca-options {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 6px;
+      }
+      .ca-preset,
+      .ca-copies {
+        grid-template-columns: repeat(2, 1fr);
+      }
+      .ca-colour {
+        grid-template-columns: repeat(4, 1fr);
+      }
+      .ca-copies {
+        margin-top: 6px;
+      }
+      .ca-option {
+        position: relative;
+        display: flex;
+        align-items: center;
+        min-height: 28px;
+        padding: 4px 8px;
+        border: 1px solid var(--rule);
+        color: rgba(244, 243, 232, 0.78);
+        cursor: pointer;
+      }
+      .ca-option:has(input:checked) {
+        background: var(--raised);
+        border-color: var(--text);
+        color: var(--text);
+      }
+      .ca-option input {
+        position: absolute;
+        inset: 0;
+        margin: 0;
+        appearance: none;
+        cursor: pointer;
+      }
+      .ca-field,
+      .ca-switch {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        min-height: 28px;
+        margin-bottom: 6px;
+        color: var(--subtle);
+      }
+      .ca-switch {
+        justify-content: flex-start;
+        color: var(--text);
+      }
+      .ca-switch input {
+        margin: 0;
+        accent-color: var(--accent);
+      }
+      .ca-field input[type="number"] {
+        width: 84px;
+        padding: 4px 6px;
+        border: 1px solid var(--rule);
+        border-radius: 0;
+        background: var(--field);
+        color: var(--value);
+        text-align: right;
+      }
+      .ca-field input[type="color"] {
+        width: 84px;
+        height: 28px;
+        padding: 2px;
+        border: 1px solid var(--rule);
+        background: var(--field);
+      }
+      .ca-sub {
+        margin: 0 0 10px;
+        padding: 0;
+        border: 0;
+      }
+      .ca-sub > legend {
+        padding: 0;
+        margin-bottom: 6px;
+      }
+      .ca-wide {
+        width: 100%;
+      }
+      .ca-artifact {
+        margin: 0;
+        color: var(--subtle);
+      }
+      .ca-artifact a {
+        color: var(--accent);
+      }
     </style>
   </head>
   <body>
+    <header class="ca-bar">
+      <h1 class="ca-title">Cosmic Archive</h1>
+      <p id="ca-status" role="status" data-state="loading">
+        <span id="ca-state">Loading</span> <span id="ca-notice"></span>
+      </p>
+      <button id="ca-toggle" type="button" aria-expanded="false" aria-controls="ca-panel" disabled>
+        Controls
+      </button>
+    </header>
+    <!-- Before the canvas: the canvas keeps Tab for itself, so anything after it is unreachable by keyboard. -->
+    <section id="ca-panel" aria-label="Controls" hidden></section>
     <input
       id="still-input"
       type="file"
+      tabindex="-1"
+      aria-label="Still image"
       accept="image/*,.svg,.png,.jpg,.jpeg,.webp,.gif,.bmp,.tif,.tiff"
     />
-    <canvas id="the_canvas_id"></canvas>
+    <canvas id="the_canvas_id" aria-label="Archive preview"></canvas>
     <link data-trunk rel="rust" data-wasm-opt="0" />
   </body>
 </html>

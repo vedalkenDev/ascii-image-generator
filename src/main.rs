@@ -4,6 +4,7 @@ mod ascii;
 mod design_system;
 mod first_look;
 mod io;
+mod panel;
 mod specimen;
 
 use std::path::Path;
@@ -42,6 +43,8 @@ enum Job {
     Idle,
     Saved(String),
     Busy(&'static str),
+    /// A choice made on the page's semantic controls.
+    Command(panel::Command),
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -198,6 +201,8 @@ struct App {
     /// Specimen samples depend on the mark and Ink's finer sampling.
     thumb_samples: Option<(Mark, bool, ascii::Samples)>,
     notice: Option<String>,
+    /// The web build's last saved file, kept downloadable from the panel.
+    last_export: Option<panel::Export>,
 }
 
 /// The test still every look and preset card shows, built once.
@@ -223,7 +228,10 @@ impl App {
         apply_theme(&cc.egui_ctx);
         let app = Self::blank(reduced_motion(&cc.egui_ctx));
         #[cfg(target_arch = "wasm32")]
-        install_web_still_hooks(app.jobs_tx.clone(), cc.egui_ctx.clone());
+        {
+            install_web_still_hooks(app.jobs_tx.clone(), cc.egui_ctx.clone());
+            panel::web::install(app.jobs_tx.clone(), cc.egui_ctx.clone());
+        }
         app
     }
 
@@ -258,6 +266,7 @@ impl App {
             samples: None,
             thumb_samples: None,
             notice: None,
+            last_export: None,
         }
     }
 
@@ -382,6 +391,7 @@ impl App {
                     self.busy = Some(s);
                     self.error = None;
                 }
+                Job::Command(command) => self.run(command, ctx),
             }
         }
         if self.busy.is_some() {
@@ -509,9 +519,14 @@ impl App {
         {
             match io::encode(kind, cols, rows, &grid, mark) {
                 Ok(bytes) => match web_download(&name, kind.mime(), &bytes) {
-                    Ok(()) => {
+                    Ok(url) => {
                         self.notice = Some(format!("saved {name}"));
                         self.error = None;
+                        let detail = panel::describe(kind, &bytes, cols, rows);
+                        let previous = self.last_export.replace(panel::Export { name, detail, url });
+                        if let Some(previous) = previous {
+                            let _ = web_sys::Url::revoke_object_url(&previous.url);
+                        }
                     }
                     Err(e) => self.error = Some(e),
                 },
@@ -741,61 +756,33 @@ impl App {
     fn paint_tuning(&mut self, ui: &mut egui::Ui, reduced: bool) {
         let mut changed = false;
         ui.spacing_mut().item_spacing.y = space::CONTROL;
-        subhead(ui, self.look.name());
-        let (knob, range) = self.look.knob();
-        let analog = match self.look {
-            Look::Visor | Look::Blocks | Look::Dither | Look::Hatch => &mut self.settings.contrast,
-            Look::Crt | Look::Scan => &mut self.settings.brightness,
-            Look::Ansi => &mut self.settings.saturation,
-            Look::Stipple => &mut self.settings.stipple_shadow,
-            Look::InkPaper => &mut self.settings.ink_density,
-        };
-        changed |= archive_dial_f32(ui, knob, analog, range, 2);
-        if self.look == Look::Visor {
-            changed |= archive_dial_f32(ui, "texture", &mut self.settings.visor_texture, 0.0..=1.0, 2);
-        }
-        changed |= toggle_with_help(
-            ui,
-            "Invert",
-            &mut self.settings.invert,
-            "Swaps which image tones receive dense marks and palette colours.",
-            reduced,
-        );
-
-        match self.settings.color_kind {
-            ColorKind::Visor => {
-                subhead(ui, "Spectrum");
-                changed |= archive_dial_f32(ui, "shift", &mut self.settings.spectrum_shift, -0.5..=0.5, 2);
-                changed |= archive_dial_f32(ui, "range", &mut self.settings.spectrum_range, 0.0..=2.0, 2);
-                changed |= archive_dial_f32(ui, "image mix", &mut self.settings.spectrum_mix, 0.0..=1.0, 2);
+        let look = self.look;
+        for group in panel::tuning(&self.settings) {
+            subhead(ui, group.heading);
+            let mut duo = Vec::new();
+            for item in group.items {
+                match item {
+                    panel::Tune::Dial(dial) => {
+                        let value = dial.value(&mut self.settings);
+                        changed |= archive_dial_f32(ui, dial.label(look), value, dial.range(look), 2);
+                    }
+                    panel::Tune::Switch(switch) => {
+                        let value = switch.value(&mut self.settings);
+                        changed |= toggle_with_help(ui, switch.label(), value, switch.help(), reduced);
+                    }
+                    panel::Tune::Duo(side) => duo.push(side),
+                }
             }
-            ColorKind::Cream | ColorKind::Teal | ColorKind::Coral => {
-                subhead(ui, self.settings.color_kind.name());
-                changed |= archive_dial_f32(ui, "strength", &mut self.settings.filter_strength, 0.0..=1.0, 2);
-            }
-            ColorKind::Duo => {
-                subhead(ui, "Duo");
+            if !duo.is_empty() {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = space::ITEM;
                     let w = (ui.available_width() - space::ITEM) / 2.0;
-                    changed |= duo_picker(ui, w, "Ink", &mut self.settings.duo_ink, reduced);
-                    changed |= duo_picker(ui, w, "Paper", &mut self.settings.duo_paper, reduced);
+                    for side in duo {
+                        changed |= duo_picker(ui, w, side.label(), side.value(&mut self.settings), reduced);
+                    }
                 });
             }
-            _ => {}
         }
-
-        subhead(ui, "Image");
-        changed |= toggle_with_help(
-            ui,
-            "Auto levels",
-            &mut self.settings.auto_levels,
-            "Spreads the image's sampled tones while ignoring isolated extremes. Flat images stay unchanged.",
-            reduced,
-        );
-        changed |= archive_dial_f32(ui, "brightness", &mut self.settings.tone_brightness, -0.5..=0.5, 2);
-        changed |= archive_dial_f32(ui, "contrast", &mut self.settings.tone_contrast, 0.4..=2.0, 2);
-        changed |= archive_dial_f32(ui, "gamma", &mut self.settings.tone_gamma, 0.4..=2.5, 2);
 
         ui.add_space(space::SUBGROUP);
         if chip(ui, ui.available_width(), "Reset tuning", false, reduced).clicked() {
@@ -968,6 +955,8 @@ impl eframe::App for App {
                 paint_preview(ui, fit, self);
                 self.paint_alternatives(ui, strip.with_min_y(strip.min.y + 12.0), reduced);
             });
+        #[cfg(target_arch = "wasm32")]
+        panel::web::sync(self);
     }
 }
 
@@ -1549,7 +1538,9 @@ fn web_copy_png(bytes: &[u8], tx: Sender<Job>) -> Result<(), String> {
 }
 
 #[cfg(target_arch = "wasm32")]
-fn web_download(name: &str, mime: &str, bytes: &[u8]) -> Result<(), String> {
+/// Starts the download and returns the file's address, which stays valid so
+/// the controls panel can offer the same file again.
+fn web_download(name: &str, mime: &str, bytes: &[u8]) -> Result<String, String> {
     let window = web_sys::window().ok_or_else(|| "no window".to_string())?;
     let document = window.document().ok_or_else(|| "no document".to_string())?;
     let array = js_sys::Uint8Array::from(bytes);
@@ -1568,8 +1559,7 @@ fn web_download(name: &str, mime: &str, bytes: &[u8]) -> Result<(), String> {
     a.set_href(&url);
     a.set_download(name);
     a.click();
-    let _ = web_sys::Url::revoke_object_url(&url);
-    Ok(())
+    Ok(url)
 }
 
 fn archive_plate(

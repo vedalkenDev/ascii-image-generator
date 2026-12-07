@@ -11,7 +11,9 @@ use crate::ascii::{inked_px, Cell, Mark};
 pub const MAX_SIDE: u32 = 2048;
 /// Raster/SVG long side. Same grid as the theater; cell size grows so 32-col
 /// stills are not 8px stamps and 400-col stills are not hairline gaps.
-const EXPORT_SIDE: u32 = 1600;
+/// The theater fills a retina window at 1800-2800 device px, so the export
+/// is at least as sharp: 400-col Chars get 8x16 px glyphs, not 4x8.
+const EXPORT_SIDE: u32 = 3200;
 /// Refuse an in-process full decode above this (RGBA would exceed ~64 MiB).
 const MAX_DECODE_PIXELS: u64 = 16 * 1024 * 1024;
 
@@ -337,17 +339,34 @@ fn svg_rects(cols: u32, rows: u32, grid: &[Cell], cw: u32, ch: u32) -> String {
     out
 }
 
+/// Noto Sans Mono ascender and descender, in em (hhea, also OS/2 typo).
+/// egui sizes a font so ascent + descent is one row and puts the baseline
+/// at the ascent; the preview then stretches that box over the cell. The
+/// export lays glyphs out the same way so "█" fills its cell edge to edge
+/// and no glyph spills into the next row.
+const MONO_ASCENT: f32 = 1.069;
+const MONO_DESCENT: f32 = 0.293;
+
+/// `<g>` that sizes and stretches glyphs to fill `cw` x `ch` cells, and the
+/// horizontal stretch its tspan x positions must divide out.
+fn glyph_group(cw: u32, ch: u32) -> (String, f32, f32) {
+    let fs = ch as f32 / (MONO_ASCENT + MONO_DESCENT);
+    let stretch = cw as f32 / (fs * crate::ascii::MONO_ADVANCE);
+    let open = format!(
+        "<g font-family=\"Noto Sans Mono, ui-monospace, monospace\" font-size=\"{fs:.3}\" transform=\"scale({stretch:.5} 1)\">\n"
+    );
+    (open, stretch, MONO_ASCENT * fs)
+}
+
 fn svg_text_rows(cols: u32, rows: u32, grid: &[Cell], cw: u32, ch: u32) -> String {
     let w = cols * cw;
     let h = rows * ch;
-    let fs = ((cw as f32 / crate::ascii::MONO_ADVANCE).min(ch as f32)).max(1.0);
+    let (group, stretch, baseline) = glyph_group(cw, ch);
     let mut out = svg_open(w, h);
-    out.push_str(&format!(
-        "<g font-family=\"Noto Sans Mono, ui-monospace, monospace\" font-size=\"{fs:.3}\">\n"
-    ));
+    out.push_str(&group);
     for y in 0..rows {
         let row = (y * cols) as usize;
-        let py = (y as f32 + 1.0) * ch as f32 - ch as f32 * 0.12;
+        let py = y as f32 * ch as f32 + baseline;
         let mut line = format!("<text y=\"{py:.2}\" xml:space=\"preserve\">");
         let mut wrote = false;
         for x in 0..cols {
@@ -355,10 +374,10 @@ fn svg_text_rows(cols: u32, rows: u32, grid: &[Cell], cw: u32, ch: u32) -> Strin
             if cell.ch == ' ' {
                 continue;
             }
-            let px = x * cw;
+            let px = (x * cw) as f32 / stretch;
             let fill = fill_attr(cell.color);
             line.push_str(&format!(
-                "<tspan x=\"{px}\" fill=\"{fill}\">{}</tspan>",
+                "<tspan x=\"{px:.3}\" fill=\"{fill}\">{}</tspan>",
                 xml_escape(cell.ch)
             ));
             wrote = true;
@@ -421,7 +440,7 @@ pub fn mosaic_rgba(cols: u32, rows: u32, grid: &[Cell], mark: Mark) -> RgbaImage
         return rasterize_export_svg(cols, rows, grid, mark).expect("generated ink geometry is valid SVG");
     }
     match mark {
-        Mark::Chars => rasterize_export_svg(cols, rows, grid, mark)
+        Mark::Chars => stamp_glyphs(cols, rows, grid)
             .unwrap_or_else(|_| mosaic_cells(cols, rows, grid, mark)),
         Mark::Cells => mosaic_cells(cols, rows, grid, mark),
     }
@@ -499,13 +518,7 @@ fn rasterize_export_svg(
     mark: Mark,
 ) -> Result<RgbaImage, String> {
     let svg = to_svg(cols, rows, grid, mark);
-    let mut opt = usvg::Options::default();
-    if let Some(bytes) = mono_font_bytes() {
-        opt.fontdb_mut().load_font_data(bytes);
-        opt.fontdb_mut().set_monospace_family("Noto Sans Mono");
-        opt.fontdb_mut().set_sans_serif_family("Noto Sans Mono");
-    }
-    let tree = usvg::Tree::from_data(svg.as_bytes(), &opt)
+    let tree = usvg::Tree::from_data(svg.as_bytes(), &svg_options())
         .map_err(|e| format!("Could not render export: {e}"))?;
     let size = tree.size().to_int_size();
     let w = size.width();
@@ -517,6 +530,72 @@ fn rasterize_export_svg(
     pixmap.fill(tiny_skia::Color::from_rgba8(0x05, 0x05, 0x08, 255));
     resvg::render(&tree, tiny_skia::Transform::default(), &mut pixmap.as_mut());
     pixmap_to_rgba(pixmap)
+}
+
+fn svg_options() -> usvg::Options<'static> {
+    let mut opt = usvg::Options::default();
+    if let Some(bytes) = mono_font_bytes() {
+        opt.fontdb_mut().load_font_data(bytes);
+        opt.fontdb_mut().set_monospace_family("Noto Sans Mono");
+        opt.fontdb_mut().set_sans_serif_family("Noto Sans Mono");
+    }
+    opt
+}
+
+/// Chars raster. Each glyph is drawn once at cell size, with the same box
+/// as the SVG, and stamped into every cell that uses it. Coverage goes
+/// through egui's dark-theme text curve (2c - c^2) so shade glyphs carry
+/// the weight they have in the preview instead of looking dimmer.
+fn stamp_glyphs(cols: u32, rows: u32, grid: &[Cell]) -> Result<RgbaImage, String> {
+    let (cw, ch) = cell_px(cols, rows, Mark::Chars);
+    let opt = svg_options();
+    let (group, _, baseline) = glyph_group(cw, ch);
+    let mut stamps: Vec<(char, Vec<f32>)> = Vec::new();
+    let ground = [0x05u8, 0x05, 0x08];
+    let mut img = RgbaImage::from_pixel(cols * cw, rows * ch, image::Rgba([ground[0], ground[1], ground[2], 255]));
+    for (i, cell) in grid.iter().enumerate() {
+        if cell.ch == ' ' {
+            continue;
+        }
+        let k = match stamps.iter().position(|(c, _)| *c == cell.ch) {
+            Some(k) => k,
+            None => {
+                let svg = format!(
+                    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{cw}\" height=\"{ch}\" viewBox=\"0 0 {cw} {ch}\">\n{group}<text x=\"0\" y=\"{baseline:.3}\" fill=\"#ffffff\" xml:space=\"preserve\">{}</text>\n</g>\n</svg>\n",
+                    xml_escape(cell.ch)
+                );
+                let tree = usvg::Tree::from_data(svg.as_bytes(), &opt)
+                    .map_err(|e| format!("Could not render export: {e}"))?;
+                let mut pixmap = tiny_skia::Pixmap::new(cw, ch).ok_or("Could not render export.")?;
+                resvg::render(&tree, tiny_skia::Transform::default(), &mut pixmap.as_mut());
+                let alpha = pixmap
+                    .pixels()
+                    .iter()
+                    .map(|p| {
+                        let c = p.alpha() as f32 / 255.0;
+                        2.0 * c - c * c
+                    })
+                    .collect();
+                stamps.push((cell.ch, alpha));
+                stamps.len() - 1
+            }
+        };
+        let alpha = &stamps[k].1;
+        let (x0, y0) = ((i as u32 % cols) * cw, (i as u32 / cols) * ch);
+        for dy in 0..ch {
+            for dx in 0..cw {
+                let a = alpha[(dy * cw + dx) as usize];
+                if a <= 0.0 {
+                    continue;
+                }
+                let px = img.get_pixel_mut(x0 + dx, y0 + dy);
+                for c in 0..3 {
+                    px.0[c] = (cell.color[c] as f32 * a + ground[c] as f32 * (1.0 - a)).round() as u8;
+                }
+            }
+        }
+    }
+    Ok(img)
 }
 
 pub fn mono_font_bytes() -> Option<Vec<u8>> {

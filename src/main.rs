@@ -2941,6 +2941,9 @@ mod perf_bench {
 }
 
 #[cfg(test)]
+mod export_fidelity_tests;
+
+#[cfg(test)]
 mod glyph_mesh_tests {
     use super::*;
 

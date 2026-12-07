@@ -1,0 +1,232 @@
+//! Exports must look like the theater. These tests paint the real preview
+//! (the texture or glyph mesh `paint_preview` hands egui), rasterize it in
+//! software at the export's own pixel size, and compare it with the decoded
+//! PNG cell by cell.
+
+use super::*;
+
+/// What the GPU would draw for one preview frame, at `ppp` 1.
+fn preview_pixels(cols: u32, rows: u32, grid: &[Cell], mark: Mark, w: u32, h: u32) -> RgbaImage {
+    let ctx = egui::Context::default();
+    install_fonts(&ctx);
+    let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(w as f32, h as f32));
+    let mut mesh = None;
+    let mut texture = None;
+    let input = egui::RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(w as f32 + 32.0, h as f32 + 32.0))),
+        ..Default::default()
+    };
+    let frame = ctx.run(input, |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| match mark {
+            Mark::Cells => texture = Some(mosaic_texture(ui.ctx(), "fidelity", cols, rows, grid)),
+            Mark::Chars => mesh = Some(glyph_mesh(ui, rect, cols, rows, grid)),
+        });
+    });
+    let image_of = |id: egui::TextureId| {
+        let (_, delta) = frame.textures_delta.set.iter().find(|(key, _)| *key == id).unwrap();
+        assert!(delta.pos.is_none(), "expected a whole texture upload");
+        let egui::ImageData::Color(image) = &delta.image;
+        image.clone()
+    };
+    let mut out = RgbaImage::from_pixel(w, h, image::Rgba([GROUND.r(), GROUND.g(), GROUND.b(), 255]));
+    match mark {
+        Mark::Cells => {
+            let tex = texture.unwrap();
+            let image = image_of(tex.id());
+            let [tw, th] = image.size;
+            let linear = grid.first().is_some_and(|c| c.ink.is_some());
+            for y in 0..h {
+                for x in 0..w {
+                    let u = (x as f32 + 0.5) / w as f32 * tw as f32;
+                    let v = (y as f32 + 0.5) / h as f32 * th as f32;
+                    let px = if linear {
+                        bilinear(&image, u, v)
+                    } else {
+                        let c = image.pixels[(v as usize).min(th - 1) * tw + (u as usize).min(tw - 1)];
+                        [c.r() as f32, c.g() as f32, c.b() as f32]
+                    };
+                    out.put_pixel(x, y, image::Rgba([px[0] as u8, px[1] as u8, px[2] as u8, 255]));
+                }
+            }
+        }
+        Mark::Chars => {
+            let mesh = mesh.unwrap();
+            let atlas = image_of(mesh.texture_id);
+            for tri in mesh.indices.chunks_exact(3) {
+                let [a, b, c] = [0, 1, 2].map(|k| mesh.vertices[tri[k] as usize]);
+                fill_triangle(&mut out, &atlas, a, b, c);
+            }
+        }
+    }
+    out
+}
+
+fn bilinear(image: &egui::ColorImage, u: f32, v: f32) -> [f32; 3] {
+    let [w, h] = image.size;
+    let (fx, fy) = ((u - 0.5).max(0.0), (v - 0.5).max(0.0));
+    let (x0, y0) = ((fx as usize).min(w - 1), (fy as usize).min(h - 1));
+    let (x1, y1) = ((x0 + 1).min(w - 1), (y0 + 1).min(h - 1));
+    let (tx, ty) = (fx - x0 as f32, fy - y0 as f32);
+    let at = |x: usize, y: usize| {
+        let c = image.pixels[y * w + x];
+        [c.r() as f32, c.g() as f32, c.b() as f32]
+    };
+    let (p00, p10, p01, p11) = (at(x0, y0), at(x1, y0), at(x0, y1), at(x1, y1));
+    std::array::from_fn(|i| {
+        let top = p00[i] + (p10[i] - p00[i]) * tx;
+        let bottom = p01[i] + (p11[i] - p01[i]) * tx;
+        top + (bottom - top) * ty
+    })
+}
+
+/// Textured triangle over the ground: the atlas is premultiplied white, so
+/// its alpha is the glyph coverage (egui's text shader does the same blend).
+fn fill_triangle(
+    out: &mut RgbaImage,
+    atlas: &egui::ColorImage,
+    a: egui::epaint::Vertex,
+    b: egui::epaint::Vertex,
+    c: egui::epaint::Vertex,
+) {
+    let [aw, ah] = atlas.size;
+    let area = (b.pos - a.pos).x * (c.pos - a.pos).y - (b.pos - a.pos).y * (c.pos - a.pos).x;
+    if area.abs() < 1e-6 {
+        return;
+    }
+    let x0 = a.pos.x.min(b.pos.x).min(c.pos.x).floor().max(0.0) as u32;
+    let y0 = a.pos.y.min(b.pos.y).min(c.pos.y).floor().max(0.0) as u32;
+    let x1 = (a.pos.x.max(b.pos.x).max(c.pos.x).ceil() as u32).min(out.width());
+    let y1 = (a.pos.y.max(b.pos.y).max(c.pos.y).ceil() as u32).min(out.height());
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let p = Pos2::new(x as f32 + 0.5, y as f32 + 0.5);
+            let w0 = ((b.pos - p).x * (c.pos - p).y - (b.pos - p).y * (c.pos - p).x) / area;
+            let w1 = ((c.pos - p).x * (a.pos - p).y - (c.pos - p).y * (a.pos - p).x) / area;
+            let w2 = 1.0 - w0 - w1;
+            if w0 < 0.0 || w1 < 0.0 || w2 < 0.0 {
+                continue;
+            }
+            let u = a.uv.x * w0 + b.uv.x * w1 + c.uv.x * w2;
+            let v = a.uv.y * w0 + b.uv.y * w1 + c.uv.y * w2;
+            let tx = ((u * aw as f32) as usize).min(aw - 1);
+            let ty = ((v * ah as f32) as usize).min(ah - 1);
+            let cover = atlas.pixels[ty * aw + tx].a() as f32 / 255.0;
+            let dst = out.get_pixel_mut(x, y);
+            let src = a.color;
+            for (i, s) in [src.r(), src.g(), src.b()].into_iter().enumerate() {
+                dst.0[i] = (s as f32 * cover + dst.0[i] as f32 * (1.0 - cover)).round() as u8;
+            }
+        }
+    }
+}
+
+/// Mean colour of each 2x4 patch of every cell, so antialiasing details do
+/// not matter but a glyph drawn at the wrong height, size or row does.
+fn cell_means(img: &RgbaImage, cols: u32, rows: u32) -> Vec<[f32; 3]> {
+    let (cols, rows) = (cols * 2, rows * 4);
+    let (w, h) = img.dimensions();
+    let mut out = Vec::with_capacity((cols * rows) as usize);
+    for cy in 0..rows {
+        for cx in 0..cols {
+            let (x0, x1) = (cx * w / cols, (cx + 1) * w / cols);
+            let (y0, y1) = (cy * h / rows, (cy + 1) * h / rows);
+            let mut sum = [0.0f32; 3];
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let p = img.get_pixel(x, y).0;
+                    for i in 0..3 {
+                        sum[i] += p[i] as f32;
+                    }
+                }
+            }
+            let n = ((x1 - x0) * (y1 - y0)).max(1) as f32;
+            out.push(sum.map(|s| s / n));
+        }
+    }
+    out
+}
+
+/// (mean, worst) per-cell colour distance between preview and export.
+fn compare(cols: u32, rows: u32, grid: &[Cell], mark: Mark, tag: &str) -> (f32, f32, u32) {
+    let png = io::to_png(cols, rows, grid, mark).unwrap();
+    let export = image::load_from_memory(&png).unwrap().to_rgba8();
+    let preview = preview_pixels(cols, rows, grid, mark, export.width(), export.height());
+    if let Ok(dir) = std::env::var("FIDELITY_OUT") {
+        let dir = std::path::Path::new(&dir);
+        std::fs::create_dir_all(dir).unwrap();
+        preview.save(dir.join(format!("{tag}-preview.png"))).unwrap();
+        export.save(dir.join(format!("{tag}-export.png"))).unwrap();
+        std::fs::write(dir.join(format!("{tag}.svg")), io::to_svg(cols, rows, grid, mark)).unwrap();
+    }
+    let (a, b) = (cell_means(&preview, cols, rows), cell_means(&export, cols, rows));
+    let dists: Vec<f32> = a
+        .iter()
+        .zip(&b)
+        .map(|(p, e)| (0..3).map(|i| (p[i] - e[i]).abs()).sum::<f32>() / 3.0)
+        .collect();
+    let mean = dists.iter().sum::<f32>() / dists.len() as f32;
+    let worst = dists.iter().cloned().fold(0.0, f32::max);
+    println!("{tag}: export {}x{} cell diff mean {mean:.2} worst {worst:.2}", export.width(), export.height());
+    (mean, worst, export.width().max(export.height()))
+}
+
+/// Light and dark stripes a few rows tall: any glyph that bleeds into the
+/// next row shows up as a wrong cell mean.
+fn banded(w: u32, h: u32) -> RgbaImage {
+    RgbaImage::from_fn(w, h, |x, y| {
+        let band = (y / 6) % 2 == 0;
+        let ramp = (80 + x * 175 / w.max(1)) as u8;
+        if band {
+            image::Rgba([ramp, ramp, 255 - ramp / 2, 255])
+        } else {
+            image::Rgba([0, 0, 0, 255])
+        }
+    })
+}
+
+#[test]
+fn chars_export_matches_the_glyph_preview() {
+    let mut s = Settings::default();
+    Look::Blocks.apply(&mut s);
+    s.mark = Mark::Chars;
+    s.color_kind = ColorKind::Source;
+    s.cols = 120;
+    let (c, r, grid) = ascii::convert(&banded(480, 360), &s);
+    let (mean, worst, side) = compare(c, r, &grid, Mark::Chars, "chars-120");
+    assert!(mean < 2.5 && worst < 15.0, "Chars export drifts from the preview: mean {mean:.2} worst {worst:.2}");
+    assert!(side >= 3200, "Chars export only {side}px on its long side");
+}
+
+#[test]
+fn lead_cells_export_matches_the_preview_at_400_columns() {
+    let source = banded(800, 600);
+    let s = first_look::lead();
+    let (c, r, grid) = ascii::convert(&source, &s);
+    assert_eq!(c, 400);
+    let (mean, worst, side) = compare(c, r, &grid, Mark::Cells, "lead-400");
+    assert!(mean < 1.0 && worst < 4.0, "Cells export drifts from the preview: mean {mean:.2} worst {worst:.2}");
+    assert!(side >= 3200, "400-column export only {side}px on its long side");
+}
+
+#[test]
+fn stipple_export_matches_the_preview() {
+    let mut s = Settings::default();
+    Look::Stipple.apply(&mut s);
+    s.cols = 160;
+    let (c, r, grid) = ascii::convert(&banded(640, 480), &s);
+    assert!(s.mark == Mark::Cells);
+    let (mean, worst, _) = compare(c, r, &grid, Mark::Cells, "stipple-160");
+    // The preview draws each dot on a 3x3 texel grid; the export draws it at
+    // full resolution, so a cell's ink share differs by a few percent.
+    assert!(mean < 8.0 && worst < 30.0, "Stipple export drifts from the preview: mean {mean:.2} worst {worst:.2}");
+}
+
+#[test]
+fn ink_on_paper_export_matches_the_preview() {
+    let mut s = Preset::InkPaper.settings();
+    s.cols = 200;
+    let (c, r, grid) = ascii::convert(&banded(800, 600), &s);
+    let (mean, worst, side) = compare(c, r, &grid, s.mark, "ink-200");
+    assert!(mean < 1.0 && worst < 4.0, "Ink export drifts from the preview: mean {mean:.2} worst {worst:.2}");
+    assert!(side >= 3200, "Ink export only {side}px on its long side");
+}

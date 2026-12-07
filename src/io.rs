@@ -264,22 +264,6 @@ pub fn cell_px(cols: u32, rows: u32, mark: Mark) -> (u32, u32) {
     }
 }
 
-/// The export's cell when its raster fits `max_side` on both sides,
-/// otherwise the largest whole cell that does, so a scaled-down raster keeps
-/// the export's geometry at a fixed ratio.
-pub fn cell_px_within(cols: u32, rows: u32, mark: Mark, max_side: u32) -> (u32, u32) {
-    let (cols, rows) = (cols.max(1), rows.max(1));
-    let (mut cw, mut ch) = cell_px(cols, rows, mark);
-    while cw > 1 && (cols * cw > max_side || rows * ch > max_side) {
-        cw -= 1;
-        ch = match mark {
-            Mark::Cells => cw,
-            Mark::Chars => (cw as f32 / crate::ascii::CHAR_ASPECT).round().max(1.0) as u32,
-        };
-    }
-    (cw, ch)
-}
-
 pub fn to_svg(cols: u32, rows: u32, grid: &[Cell], mark: Mark) -> String {
     svg_at(cols, rows, grid, mark, cell_px(cols, rows, mark))
 }
@@ -299,14 +283,64 @@ fn paper_svg(cols: u32, rows: u32, grid: &[Cell], cw: u32, ch: u32) -> String {
     let (w, h) = (cols * cw, rows * ch);
     let mut out = format!("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}\" height=\"{h}\" viewBox=\"0 0 {w} {h}\">\n<rect width=\"{w}\" height=\"{h}\" fill=\"{}\"/>\n", fill_attr(paper));
     for (i, cell) in grid.iter().enumerate() {
-        let Some(ink) = cell.ink else { continue; };
-        if let Some((x, y, r)) = crate::ascii::paper_dot(i, cols, ink.deposit) {
-            out.push_str(&format!("<ellipse cx=\"{:.3}\" cy=\"{:.3}\" rx=\"{:.3}\" ry=\"{:.3}\" fill=\"{}\"/>\n",
-                x * cw as f32, y * ch as f32, r * cw as f32, r * ch as f32, fill_attr(cell.color)));
+        if let Some([x, y, rx, ry]) = paper_ellipse(i, cols, cell, cw, ch) {
+            out.push_str(&format!("<ellipse cx=\"{x:.3}\" cy=\"{y:.3}\" rx=\"{rx:.3}\" ry=\"{ry:.3}\" fill=\"{}\"/>\n",
+                fill_attr(cell.color)));
         }
     }
     out.push_str("</svg>\n");
     out
+}
+
+/// A cell's ink dot in raster pixels, rounded to the three decimals the SVG
+/// writes, so the SVG and the direct raster draw the same ellipse.
+fn paper_ellipse(i: usize, cols: u32, cell: &Cell, cw: u32, ch: u32) -> Option<[f32; 4]> {
+    let (x, y, r) = crate::ascii::paper_dot(i, cols, cell.ink?.deposit)?;
+    let milli = |v: f32| ((v as f64 * 1000.0).round() / 1000.0) as f32;
+    Some([milli(x * cw as f32), milli(y * ch as f32), milli(r * cw as f32), milli(r * ch as f32)])
+}
+
+/// Ink on paper drawn straight into a pixmap: the ellipses `paper_svg`
+/// writes, built into the same curves usvg builds and filled the way resvg
+/// fills them, without writing and parsing hundreds of thousands of elements.
+fn paper_raster(cols: u32, rows: u32, grid: &[Cell], (cw, ch): (u32, u32)) -> RgbaImage {
+    let paper = grid[0].ink.expect("an ink grid").paper;
+    let (w, h) = (cols * cw, rows * ch);
+    let mut pixmap = tiny_skia::Pixmap::new(w, h).expect("non-empty paper raster");
+    pixmap.fill(tiny_skia::Color::from_rgba8(paper[0], paper[1], paper[2], 255));
+    let mut paint = tiny_skia::Paint::default();
+    for (i, cell) in grid.iter().enumerate() {
+        let Some([x, y, rx, ry]) = paper_ellipse(i, cols, cell, cw, ch) else { continue; };
+        let mut path = tiny_skia::PathBuilder::new();
+        push_ellipse(&mut path, x, y, rx, ry);
+        let Some(path) = path.finish() else { continue; };
+        paint.set_color_rgba8(cell.color[0], cell.color[1], cell.color[2], 255);
+        pixmap.fill_path(&path, &paint, tiny_skia::FillRule::Winding, tiny_skia::Transform::identity(), None);
+    }
+    pixmap_to_rgba(pixmap).expect("pixmap sized to the raster")
+}
+
+/// usvg's `<ellipse>` outline: four SVG arcs as kurbo cubics at its tolerance.
+fn push_ellipse(path: &mut tiny_skia::PathBuilder, cx: f32, cy: f32, rx: f32, ry: f32) {
+    path.move_to(cx + rx, cy);
+    for to in [(cx, cy + ry), (cx - rx, cy), (cx, cy - ry), (cx + rx, cy)] {
+        let Some(from) = path.last_point() else { return; };
+        let arc = kurbo::SvgArc {
+            from: kurbo::Point::new(from.x as f64, from.y as f64),
+            to: kurbo::Point::new(to.0 as f64, to.1 as f64),
+            radii: kurbo::Vec2::new(rx as f64, ry as f64),
+            x_rotation: 0.0,
+            large_arc: false,
+            sweep: true,
+        };
+        match kurbo::Arc::from_svg_arc(&arc) {
+            Some(arc) => arc.to_cubic_beziers(0.1, |p1, p2, p| {
+                path.cubic_to(p1.x as f32, p1.y as f32, p2.x as f32, p2.y as f32, p.x as f32, p.y as f32)
+            }),
+            None => path.line_to(to.0, to.1),
+        }
+    }
+    path.close();
 }
 
 fn fill_attr(c: [u8; 3]) -> String {
@@ -456,7 +490,7 @@ pub fn to_ansi(cols: u32, rows: u32, grid: &[Cell]) -> String {
 
 pub fn mosaic_rgba(cols: u32, rows: u32, grid: &[Cell], mark: Mark) -> RgbaImage {
     if grid.first().is_some_and(|c| c.ink.is_some()) {
-        return paper_rgba(cols, rows, grid, mark, cell_px(cols, rows, mark));
+        return paper_raster(cols, rows, grid, cell_px(cols, rows, mark));
     }
     match mark {
         Mark::Chars => stamp_glyphs(cols, rows, grid)
@@ -465,14 +499,52 @@ pub fn mosaic_rgba(cols: u32, rows: u32, grid: &[Cell], mark: Mark) -> RgbaImage
     }
 }
 
-/// Ink on paper at the largest cell whose raster fits `max_side`: the same
-/// dots as the export, scaled by a whole-pixel cell, for a GPU texture.
-pub fn paper_rgba_within(cols: u32, rows: u32, grid: &[Cell], mark: Mark, max_side: u32) -> RgbaImage {
-    paper_rgba(cols, rows, grid, mark, cell_px_within(cols, rows, mark, max_side))
-}
-
-fn paper_rgba(cols: u32, rows: u32, grid: &[Cell], mark: Mark, cell: (u32, u32)) -> RgbaImage {
-    rasterize_svg_at(cols, rows, grid, mark, cell).expect("generated ink geometry is valid SVG")
+/// Ink on paper for the screen, `max_side` pixels on its long side: the
+/// export's dots at the same centres and radii, each spread over the pixels
+/// it covers by its distance to the edge and scaled so it lays down exactly
+/// its own area of ink. Linear in the dots, so a 400-column still redraws
+/// on every settings change instead of rasterizing the 3200 px export.
+pub fn paper_rgba_fit(cols: u32, rows: u32, grid: &[Cell], max_side: u32) -> RgbaImage {
+    let (cols, rows) = (cols.max(1), rows.max(1));
+    let scale = max_side.max(1) as f32 / cols.max(rows) as f32;
+    let (w, h) = ((cols as f32 * scale).round().max(1.0) as u32, (rows as f32 * scale).round().max(1.0) as u32);
+    let (sx, sy) = (w as f32 / cols as f32, h as f32 / rows as f32);
+    let paper = grid.first().and_then(|c| c.ink).map_or([0; 3], |ink| ink.paper);
+    let mut img = RgbaImage::from_pixel(w, h, image::Rgba([paper[0], paper[1], paper[2], 255]));
+    let mut cover: Vec<(usize, f32)> = Vec::new();
+    for (i, cell) in grid.iter().enumerate() {
+        let Some(ink) = cell.ink else { continue; };
+        let Some((x, y, r)) = crate::ascii::paper_dot(i, cols, ink.deposit) else { continue; };
+        let (cx, cy, rx, ry) = (x * sx, y * sy, r * sx, r * sy);
+        let (x0, x1) = ((cx - rx - 0.5).floor() as i64, (cx + rx + 0.5).ceil() as i64);
+        let (y0, y1) = ((cy - ry - 0.5).floor() as i64, (cy + ry + 0.5).ceil() as i64);
+        let edge = rx.min(ry);
+        cover.clear();
+        // The whole dot counts toward its ink, so a dot cut by the frame
+        // stays as dark as the export's instead of piling into what is left.
+        let mut total = 0.0;
+        for py in y0..y1 {
+            for px in x0..x1 {
+                let (dx, dy) = ((px as f32 + 0.5 - cx) / rx, (py as f32 + 0.5 - cy) / ry);
+                let c = (0.5 - ((dx * dx + dy * dy).sqrt() - 1.0) * edge).clamp(0.0, 1.0);
+                total += c;
+                if c > 0.0 && (0..w as i64).contains(&px) && (0..h as i64).contains(&py) {
+                    cover.push((py as usize * w as usize + px as usize, c));
+                }
+            }
+        }
+        if total <= 0.0 { continue; }
+        let gain = std::f32::consts::PI * rx * ry / total;
+        let pixels: &mut [u8] = img.as_mut();
+        for &(at, c) in &cover {
+            let a = (c * gain).min(1.0);
+            let dst = &mut pixels[at * 4..at * 4 + 3];
+            for (d, s) in dst.iter_mut().zip(cell.color) {
+                *d = (*d as f32 + (s as f32 - *d as f32) * a).round() as u8;
+            }
+        }
+    }
+    img
 }
 
 pub(crate) fn mosaic_cells(cols: u32, rows: u32, grid: &[Cell], mark: Mark) -> RgbaImage {
@@ -1327,5 +1399,63 @@ mod tests {
         assert_eq!(ExportKind::Png.mime(), "image/png");
         assert_eq!(ExportKind::Jpeg.mime(), "image/jpeg");
         assert_eq!(ExportKind::Webp.mime(), "image/webp");
+    }
+
+    /// Ink on paper, stage by stage, on a photo-like still at the default
+    /// 400 columns (800 samples across). Run with
+    /// `cargo test --release bench_ink_stages -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn bench_ink_stages() {
+        use std::time::Instant;
+        let ms = |t: Instant| t.elapsed().as_secs_f64() * 1000.0;
+        let img = crate::ascii::working_copy(RgbaImage::from_fn(4032, 3024, |x, y| {
+            let (u, v) = (x as f32 / 4032.0, y as f32 / 3024.0);
+            let r = ((u - 0.5).powi(2) + (v - 0.45).powi(2)).sqrt();
+            let n = ((x.wrapping_mul(2654435761) ^ y.wrapping_mul(40503)) % 48) as f32;
+            let l = (255.0 * (1.0 - r * 1.6).clamp(0.0, 1.0) * (0.5 + 0.5 * (u * 9.0).sin().abs()) + n) as u8;
+            Rgba([l, l.saturating_sub(20), (l / 2).saturating_add(40), 255])
+        }));
+        let mut s = crate::ascii::Settings::default();
+        crate::ascii::Look::InkPaper.apply(&mut s);
+        s.cols = 400;
+        for run in 0..3 {
+            let t = Instant::now();
+            let samples = crate::ascii::sample_image(&img, &s);
+            let sample = ms(t);
+            let t = Instant::now();
+            let (cols, rows, grid) = crate::ascii::convert_samples(&samples, &s);
+            let convert = ms(t);
+            let dots = grid.iter().filter(|c| c.ch != ' ').count();
+            let cell = cell_px(cols, rows, Mark::Cells);
+            let t = Instant::now();
+            let svg = svg_at(cols, rows, &grid, Mark::Cells, cell);
+            let build = ms(t);
+            let t = Instant::now();
+            let tree = usvg::Tree::from_data(svg.as_bytes(), &svg_options()).unwrap();
+            let parse = ms(t);
+            let size = tree.size().to_int_size();
+            let mut pixmap = tiny_skia::Pixmap::new(size.width(), size.height()).unwrap();
+            let t = Instant::now();
+            resvg::render(&tree, tiny_skia::Transform::default(), &mut pixmap.as_mut());
+            let render = ms(t);
+            let t = Instant::now();
+            let rgba = pixmap_to_rgba(pixmap).unwrap();
+            let unpremul = ms(t);
+            let t = Instant::now();
+            let via_svg = rasterize_svg_at(cols, rows, &grid, Mark::Cells, cell).unwrap();
+            let svg_total = ms(t);
+            let t = Instant::now();
+            let direct = paper_raster(cols, rows, &grid, cell);
+            let direct_total = ms(t);
+            let t = Instant::now();
+            let preview = paper_rgba_fit(cols, rows, &grid, 2400);
+            let preview_2048 = ms(t);
+            assert_eq!(via_svg.as_raw(), rgba.as_raw());
+            let differing = direct.as_raw().chunks(4).zip(via_svg.as_raw().chunks(4)).filter(|(a, b)| a != b).count();
+            println!("run {run} grid {cols}x{rows} dots {dots} raster {}x{} svg {:.1}MB | sample {sample:.1} convert {convert:.1} svg {build:.1} parse {parse:.1} render {render:.1} unpremul {unpremul:.1} | via svg {svg_total:.1} direct {direct_total:.1} (differing px {differing}) preview@2400 {preview_2048:.1} {}x{} ms",
+                rgba.width(), rgba.height(), svg.len() as f64 / 1e6, preview.width(), preview.height());
+            assert_eq!(differing, 0, "direct raster drifts from the SVG raster");
+        }
     }
 }

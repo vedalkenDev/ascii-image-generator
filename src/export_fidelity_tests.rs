@@ -20,7 +20,11 @@ fn preview_pixels(cols: u32, rows: u32, grid: &[Cell], mark: Mark, w: u32, h: u3
     };
     let frame = ctx.run(input, |ctx| {
         egui::CentralPanel::default().show(ctx, |ui| match mark {
-            Mark::Cells => texture = Some(mosaic_texture(ui.ctx(), "fidelity", cols, rows, grid, usize::MAX)),
+            Mark::Cells => {
+                // The app asks for paper at the preview's own size; flat cells ignore it.
+                let side = if grid.first().is_some_and(|c| c.ink.is_some()) { w.max(h) as usize } else { usize::MAX };
+                texture = Some(mosaic_texture(ui.ctx(), "fidelity", cols, rows, grid, side))
+            }
             Mark::Chars => mesh = Some(glyph_mesh(ui, rect, cols, rows, grid)),
         });
     });
@@ -240,8 +244,10 @@ fn ink_on_paper_export_matches_the_preview() {
     let mut s = Preset::InkPaper.settings();
     s.cols = 200;
     let (c, r, grid) = ascii::convert(&banded(800, 600), &s);
-    let (mean, worst, side) = compare(c, r, &grid, s.mark, "ink-200");
-    assert!(mean < 1.0 && worst < 4.0, "Ink export drifts from the preview: mean {mean:.2} worst {worst:.2}");
+    // The preview draws its own dots at screen size, so only their edges
+    // differ from the export's: whole cells must carry the same ink.
+    let (mean, worst, side) = compare_on(c, r, &grid, s.mark, "ink-200", 8192, (1, 1));
+    assert!(mean < 1.0 && worst < 6.0, "Ink export drifts from the preview: mean {mean:.2} worst {worst:.2}");
     assert!(side >= 3200, "Ink export only {side}px on its long side");
     // egui's default and WebGL's guaranteed minimum: the preview draws the
     // same dots from a smaller texture, so only dot edges soften. Whole

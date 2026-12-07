@@ -184,7 +184,8 @@ struct App {
     grid_gen: u64,
     source_gen: u64,
     preview: Option<(PreviewKey, Arc<egui::Mesh>)>,
-    mosaic: Option<(u64, egui::TextureHandle)>,
+    /// Keyed by grid and, for Ink, the long side in device pixels it was drawn at.
+    mosaic: Option<(u64, usize, egui::TextureHandle)>,
     /// One per look, in `Look::ALL` order, drawn from the fixed specimen so
     /// they exist before any upload and never depend on what was uploaded.
     thumbs: Option<(Settings, Arc<Vec<Thumb>>)>,
@@ -1806,11 +1807,18 @@ fn paint_preview(ui: &egui::Ui, rect: Rect, app: &mut App) {
         return;
     }
     if app.settings.mark == Mark::Cells {
-        if !app.mosaic.as_ref().is_some_and(|(gen, _)| *gen == app.grid_gen) {
-            let tex = mosaic_texture(ui.ctx(), "preview", app.cols, app.rows, &app.grid, usize::MAX);
-            app.mosaic = Some((app.grid_gen, tex));
+        // Ink draws its dots at the size they are shown; other cells are a
+        // texel each whatever the size.
+        let side = if app.grid.first().is_some_and(|c| c.ink.is_some()) {
+            (rect.width().max(rect.height()) * ui.ctx().pixels_per_point()).ceil() as usize
+        } else {
+            usize::MAX
+        };
+        if !app.mosaic.as_ref().is_some_and(|(gen, s, _)| (*gen, *s) == (app.grid_gen, side)) {
+            let tex = mosaic_texture(ui.ctx(), "preview", app.cols, app.rows, &app.grid, side);
+            app.mosaic = Some((app.grid_gen, side, tex));
         }
-        if let Some((_, tex)) = &app.mosaic {
+        if let Some((_, _, tex)) = &app.mosaic {
             paint_texture(ui, rect, tex);
         }
         return;
@@ -1847,12 +1855,12 @@ fn paint_preview(ui: &egui::Ui, rect: Rect, app: &mut App) {
 /// One texel per cell; nearest filtering keeps hard cell edges at any zoom.
 /// A grid with stipple dots gets 3x3 texels per cell so each dot keeps the
 /// gutter the exports draw, unless that would pass the GPU's texture limit.
-/// Ink on paper uploads the export's antialiased dots instead, at the
-/// largest whole cell that fits `max_side` and the GPU's texture limit.
+/// Ink on paper uploads the export's antialiased dots instead, drawn
+/// `max_side` pixels across, within the GPU's texture limit.
 fn mosaic_texture(ctx: &egui::Context, name: &str, cols: u32, rows: u32, grid: &[Cell], max_side: usize) -> egui::TextureHandle {
     let max_side = max_side.min(ctx.input(|i| i.max_texture_side));
     if grid.first().is_some_and(|c| c.ink.is_some()) {
-        let img = io::paper_rgba_within(cols, rows, grid, Mark::Cells, max_side as u32);
+        let img = io::paper_rgba_fit(cols, rows, grid, max_side as u32);
         return ctx.load_texture(name, egui::ColorImage::from_rgba_unmultiplied(
             [img.width() as usize, img.height() as usize], img.as_raw()), egui::TextureOptions::LINEAR);
     }
@@ -2967,26 +2975,21 @@ mod glyph_mesh_tests {
     }
 
     #[test]
-    fn paper_preview_uploads_export_pixels_within_the_texture_limit() {
+    fn paper_preview_is_drawn_at_the_requested_size_within_the_texture_limit() {
         let mut s = Preset::InkPaper.settings();
         s.cols = 320;
         let input = image::RgbaImage::from_fn(480, 320, |x, _| image::Rgba([(x / 2) as u8; 4]));
         let (c, r, grid) = ascii::convert(&input, &s);
-        let export = io::mosaic_rgba(c, r, &grid, s.mark);
-        assert!(export.width().max(export.height()) > 2048, "the export is bigger than egui's default limit");
-
-        // egui's default 2048 limit: the largest whole cell that fits, same dots.
         let ctx = egui::Context::default();
-        let small = uploaded(&ctx, egui::RawInput::default(), |ctx| mosaic_texture(ctx, "paper", c, r, &grid, usize::MAX));
-        assert!(small.size[0].max(small.size[1]) <= 2048, "paper texture {:?} passes the limit", small.size);
-        assert!(same_pixels(&small, &io::paper_rgba_within(c, r, &grid, s.mark, 2048)));
-        let (cw, _) = io::cell_px_within(c, r, s.mark, 2048);
-        assert_eq!(small.size[0], (c * cw) as usize);
 
-        // A GPU that holds the export gets the export's own pixels.
-        let input = egui::RawInput { max_texture_side: Some(16384), ..Default::default() };
-        let full = uploaded(&ctx, input, |ctx| mosaic_texture(ctx, "paper", c, r, &grid, usize::MAX));
-        assert!(same_pixels(&full, &export));
+        // The preview asks for its on-screen size and gets exactly that.
+        let view = uploaded(&ctx, egui::RawInput::default(), |ctx| mosaic_texture(ctx, "paper", c, r, &grid, 1500));
+        assert_eq!(view.size[0].max(view.size[1]), 1500);
+        assert!(same_pixels(&view, &io::paper_rgba_fit(c, r, &grid, 1500)));
+
+        // A larger request is capped by egui's default 2048 limit.
+        let big = uploaded(&ctx, egui::RawInput::default(), |ctx| mosaic_texture(ctx, "paper", c, r, &grid, 6000));
+        assert_eq!(big.size[0].max(big.size[1]), 2048, "paper texture {:?} passes the limit", big.size);
 
         // Cards ask for less than the GPU allows.
         let card = uploaded(&ctx, egui::RawInput::default(), |ctx| mosaic_texture(ctx, "card", c, r, &grid, THUMB_TEXTURE_SIDE));

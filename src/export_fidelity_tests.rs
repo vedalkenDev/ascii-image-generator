@@ -5,8 +5,9 @@
 
 use super::*;
 
-/// What the GPU would draw for one preview frame, at `ppp` 1.
-fn preview_pixels(cols: u32, rows: u32, grid: &[Cell], mark: Mark, w: u32, h: u32) -> RgbaImage {
+/// What the GPU would draw for one preview frame, at `ppp` 1, on a device
+/// whose largest texture side is `max_texture_side`.
+fn preview_pixels(cols: u32, rows: u32, grid: &[Cell], mark: Mark, w: u32, h: u32, max_texture_side: usize) -> RgbaImage {
     let ctx = egui::Context::default();
     install_fonts(&ctx);
     let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(w as f32, h as f32));
@@ -14,11 +15,12 @@ fn preview_pixels(cols: u32, rows: u32, grid: &[Cell], mark: Mark, w: u32, h: u3
     let mut texture = None;
     let input = egui::RawInput {
         screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(w as f32 + 32.0, h as f32 + 32.0))),
+        max_texture_side: Some(max_texture_side),
         ..Default::default()
     };
     let frame = ctx.run(input, |ctx| {
         egui::CentralPanel::default().show(ctx, |ui| match mark {
-            Mark::Cells => texture = Some(mosaic_texture(ui.ctx(), "fidelity", cols, rows, grid)),
+            Mark::Cells => texture = Some(mosaic_texture(ui.ctx(), "fidelity", cols, rows, grid, usize::MAX)),
             Mark::Chars => mesh = Some(glyph_mesh(ui, rect, cols, rows, grid)),
         });
     });
@@ -120,10 +122,10 @@ fn fill_triangle(
     }
 }
 
-/// Mean colour of each 2x4 patch of every cell, so antialiasing details do
-/// not matter but a glyph drawn at the wrong height, size or row does.
-fn cell_means(img: &RgbaImage, cols: u32, rows: u32) -> Vec<[f32; 3]> {
-    let (cols, rows) = (cols * 2, rows * 4);
+/// Mean colour of each `split` patch of every cell, so antialiasing details
+/// do not matter but a glyph drawn at the wrong height, size or row does.
+fn cell_means(img: &RgbaImage, cols: u32, rows: u32, split: (u32, u32)) -> Vec<[f32; 3]> {
+    let (cols, rows) = (cols * split.0, rows * split.1);
     let (w, h) = img.dimensions();
     let mut out = Vec::with_capacity((cols * rows) as usize);
     for cy in 0..rows {
@@ -148,9 +150,21 @@ fn cell_means(img: &RgbaImage, cols: u32, rows: u32) -> Vec<[f32; 3]> {
 
 /// (mean, worst) per-cell colour distance between preview and export.
 fn compare(cols: u32, rows: u32, grid: &[Cell], mark: Mark, tag: &str) -> (f32, f32, u32) {
+    compare_on(cols, rows, grid, mark, tag, 8192, (2, 4))
+}
+
+fn compare_on(
+    cols: u32,
+    rows: u32,
+    grid: &[Cell],
+    mark: Mark,
+    tag: &str,
+    max_texture_side: usize,
+    split: (u32, u32),
+) -> (f32, f32, u32) {
     let png = io::to_png(cols, rows, grid, mark).unwrap();
     let export = image::load_from_memory(&png).unwrap().to_rgba8();
-    let preview = preview_pixels(cols, rows, grid, mark, export.width(), export.height());
+    let preview = preview_pixels(cols, rows, grid, mark, export.width(), export.height(), max_texture_side);
     if let Ok(dir) = std::env::var("FIDELITY_OUT") {
         let dir = std::path::Path::new(&dir);
         std::fs::create_dir_all(dir).unwrap();
@@ -158,7 +172,7 @@ fn compare(cols: u32, rows: u32, grid: &[Cell], mark: Mark, tag: &str) -> (f32, 
         export.save(dir.join(format!("{tag}-export.png"))).unwrap();
         std::fs::write(dir.join(format!("{tag}.svg")), io::to_svg(cols, rows, grid, mark)).unwrap();
     }
-    let (a, b) = (cell_means(&preview, cols, rows), cell_means(&export, cols, rows));
+    let (a, b) = (cell_means(&preview, cols, rows, split), cell_means(&export, cols, rows, split));
     let dists: Vec<f32> = a
         .iter()
         .zip(&b)
@@ -229,4 +243,10 @@ fn ink_on_paper_export_matches_the_preview() {
     let (mean, worst, side) = compare(c, r, &grid, s.mark, "ink-200");
     assert!(mean < 1.0 && worst < 4.0, "Ink export drifts from the preview: mean {mean:.2} worst {worst:.2}");
     assert!(side >= 3200, "Ink export only {side}px on its long side");
+    // egui's default and WebGL's guaranteed minimum: the preview draws the
+    // same dots from a smaller texture, so only dot edges soften. Whole
+    // cells must still carry the export's ink; a dot moved or scaled by a
+    // cell would miss by ~100.
+    let (mean, worst, _) = compare_on(c, r, &grid, s.mark, "ink-200-2048", 2048, (1, 1));
+    assert!(mean < 2.0 && worst < 16.0, "Ink preview on a 2048 GPU drifts from the export: mean {mean:.2} worst {worst:.2}");
 }

@@ -124,6 +124,10 @@ const ALT_STRIP_H: f32 = 84.0;
 /// shows each cell's colour instead.
 const MIN_THUMB_GLYPH_W: f32 = 3.0;
 
+/// Cards are a few hundred points across, so a paper card's texture stays
+/// sharp on a 2x screen at this side without an export-sized upload.
+const THUMB_TEXTURE_SIDE: usize = 1024;
+
 #[derive(Clone)]
 struct Thumb {
     cols: u32,
@@ -137,7 +141,7 @@ struct Thumb {
 impl Thumb {
     fn new(ctx: &egui::Context, samples: &ascii::Samples, s: &Settings) -> Self {
         let (cols, rows, grid) = ascii::convert_samples(samples, s);
-        let mosaic = mosaic_texture(ctx, "thumb", cols, rows, &grid);
+        let mosaic = mosaic_texture(ctx, "thumb", cols, rows, &grid, THUMB_TEXTURE_SIDE);
         Self { cols, rows, mark: s.mark, grid, mosaic }
     }
 
@@ -1803,7 +1807,7 @@ fn paint_preview(ui: &egui::Ui, rect: Rect, app: &mut App) {
     }
     if app.settings.mark == Mark::Cells {
         if !app.mosaic.as_ref().is_some_and(|(gen, _)| *gen == app.grid_gen) {
-            let tex = mosaic_texture(ui.ctx(), "preview", app.cols, app.rows, &app.grid);
+            let tex = mosaic_texture(ui.ctx(), "preview", app.cols, app.rows, &app.grid, usize::MAX);
             app.mosaic = Some((app.grid_gen, tex));
         }
         if let Some((_, tex)) = &app.mosaic {
@@ -1843,14 +1847,15 @@ fn paint_preview(ui: &egui::Ui, rect: Rect, app: &mut App) {
 /// One texel per cell; nearest filtering keeps hard cell edges at any zoom.
 /// A grid with stipple dots gets 3x3 texels per cell so each dot keeps the
 /// gutter the exports draw, unless that would pass the GPU's texture limit.
-/// Ink on paper uploads the shared antialiased export raster instead.
-fn mosaic_texture(ctx: &egui::Context, name: &str, cols: u32, rows: u32, grid: &[Cell]) -> egui::TextureHandle {
+/// Ink on paper uploads the export's antialiased dots instead, at the
+/// largest whole cell that fits `max_side` and the GPU's texture limit.
+fn mosaic_texture(ctx: &egui::Context, name: &str, cols: u32, rows: u32, grid: &[Cell], max_side: usize) -> egui::TextureHandle {
+    let max_side = max_side.min(ctx.input(|i| i.max_texture_side));
     if grid.first().is_some_and(|c| c.ink.is_some()) {
-        let img = io::mosaic_rgba(cols, rows, grid, Mark::Cells);
+        let img = io::paper_rgba_within(cols, rows, grid, Mark::Cells, max_side as u32);
         return ctx.load_texture(name, egui::ColorImage::from_rgba_unmultiplied(
             [img.width() as usize, img.height() as usize], img.as_raw()), egui::TextureOptions::LINEAR);
     }
-    let max_side = ctx.input(|i| i.max_texture_side);
     let dotted = grid.iter().any(|cell| cell.ch == ascii::STIPPLE_DOT);
     let (cols, rows) = (cols.max(1) as usize, rows.max(1) as usize);
     let k = if dotted && cols.max(rows) * 3 <= max_side { 3 } else { 1 };
@@ -2922,7 +2927,7 @@ mod perf_bench {
                 let mut tex: Option<egui::TextureHandle> = None;
                 let mut draw = |ui: &egui::Ui, rect: Rect| {
                     if mark == Mark::Cells {
-                        let tex = tex.get_or_insert_with(|| mosaic_texture(ui.ctx(), "bench", c, r, &grid));
+                        let tex = tex.get_or_insert_with(|| mosaic_texture(ui.ctx(), "bench", c, r, &grid, usize::MAX));
                         paint_texture(ui, rect, tex);
                     } else {
                         let m = cache.get_or_insert_with(|| Arc::new(glyph_mesh(ui, rect, c, r, &grid)));
@@ -2947,23 +2952,58 @@ mod export_fidelity_tests;
 mod glyph_mesh_tests {
     use super::*;
 
-    #[test]
-    fn paper_preview_uploads_export_pixels() {
-        let ctx = egui::Context::default();
-        let mut s = Preset::InkPaper.settings();
-        s.cols = 32;
-        let input = image::RgbaImage::from_fn(48, 32, |x, _| image::Rgba([(x * 5) as u8; 4]));
-        let (c, r, grid) = ascii::convert(&input, &s);
-        let expected = io::mosaic_rgba(c, r, &grid, s.mark);
+    fn uploaded(ctx: &egui::Context, input: egui::RawInput, mut upload: impl FnMut(&egui::Context) -> egui::TextureHandle) -> egui::ColorImage {
         let mut texture = None;
-        let frame = ctx.run(egui::RawInput::default(), |ctx| {
-            texture = Some(mosaic_texture(ctx, "paper", c, r, &grid));
-        });
+        let frame = ctx.run(input, |ctx| texture = Some(upload(ctx)));
         let id = texture.unwrap().id();
         let (_, delta) = frame.textures_delta.set.iter().find(|(key, _)| *key == id).unwrap();
-        let egui::ImageData::Color(actual) = &delta.image;
-        assert_eq!(actual.size, [expected.width() as usize, expected.height() as usize]);
-        assert!(actual.pixels.iter().zip(expected.pixels()).all(|(a, b)| a.to_array() == b.0));
+        let egui::ImageData::Color(image) = &delta.image;
+        (**image).clone()
+    }
+
+    fn same_pixels(actual: &egui::ColorImage, expected: &RgbaImage) -> bool {
+        actual.size == [expected.width() as usize, expected.height() as usize]
+            && actual.pixels.iter().zip(expected.pixels()).all(|(a, b)| a.to_array() == b.0)
+    }
+
+    #[test]
+    fn paper_preview_uploads_export_pixels_within_the_texture_limit() {
+        let mut s = Preset::InkPaper.settings();
+        s.cols = 320;
+        let input = image::RgbaImage::from_fn(480, 320, |x, _| image::Rgba([(x / 2) as u8; 4]));
+        let (c, r, grid) = ascii::convert(&input, &s);
+        let export = io::mosaic_rgba(c, r, &grid, s.mark);
+        assert!(export.width().max(export.height()) > 2048, "the export is bigger than egui's default limit");
+
+        // egui's default 2048 limit: the largest whole cell that fits, same dots.
+        let ctx = egui::Context::default();
+        let small = uploaded(&ctx, egui::RawInput::default(), |ctx| mosaic_texture(ctx, "paper", c, r, &grid, usize::MAX));
+        assert!(small.size[0].max(small.size[1]) <= 2048, "paper texture {:?} passes the limit", small.size);
+        assert!(same_pixels(&small, &io::paper_rgba_within(c, r, &grid, s.mark, 2048)));
+        let (cw, _) = io::cell_px_within(c, r, s.mark, 2048);
+        assert_eq!(small.size[0], (c * cw) as usize);
+
+        // A GPU that holds the export gets the export's own pixels.
+        let input = egui::RawInput { max_texture_side: Some(16384), ..Default::default() };
+        let full = uploaded(&ctx, input, |ctx| mosaic_texture(ctx, "paper", c, r, &grid, usize::MAX));
+        assert!(same_pixels(&full, &export));
+
+        // Cards ask for less than the GPU allows.
+        let card = uploaded(&ctx, egui::RawInput::default(), |ctx| mosaic_texture(ctx, "card", c, r, &grid, THUMB_TEXTURE_SIDE));
+        assert!(card.size[0].max(card.size[1]) <= THUMB_TEXTURE_SIDE);
+    }
+
+    #[test]
+    fn every_card_texture_stays_card_sized() {
+        let ctx = egui::Context::default();
+        let mut app = App::blank(true);
+        app.ensure_thumbs(&ctx);
+        app.ensure_preset_thumbs(&ctx);
+        let looks = app.thumbs.as_ref().unwrap().1.clone();
+        for t in looks.iter().chain(app.preset_thumbs.as_ref().unwrap().iter()) {
+            let [w, h] = t.mosaic.size();
+            assert!(w.max(h) <= THUMB_TEXTURE_SIDE, "card texture {w}x{h}");
+        }
     }
 
     #[test]
@@ -2972,7 +3012,7 @@ mod glyph_mesh_tests {
         let grid = [Cell { ink: None, ch: ascii::STIPPLE_DOT, color: [240, 230, 210] }];
         let mut texture = None;
         let frame = ctx.run(egui::RawInput::default(), |ctx| {
-            texture = Some(mosaic_texture(ctx, "stipple", 1, 1, &grid));
+            texture = Some(mosaic_texture(ctx, "stipple", 1, 1, &grid, usize::MAX));
         });
         let id = texture.unwrap().id();
         let (_, delta) = frame.textures_delta.set.iter().find(|(key, _)| *key == id).unwrap();

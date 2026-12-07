@@ -264,8 +264,27 @@ pub fn cell_px(cols: u32, rows: u32, mark: Mark) -> (u32, u32) {
     }
 }
 
+/// The export's cell when its raster fits `max_side` on both sides,
+/// otherwise the largest whole cell that does, so a scaled-down raster keeps
+/// the export's geometry at a fixed ratio.
+pub fn cell_px_within(cols: u32, rows: u32, mark: Mark, max_side: u32) -> (u32, u32) {
+    let (cols, rows) = (cols.max(1), rows.max(1));
+    let (mut cw, mut ch) = cell_px(cols, rows, mark);
+    while cw > 1 && (cols * cw > max_side || rows * ch > max_side) {
+        cw -= 1;
+        ch = match mark {
+            Mark::Cells => cw,
+            Mark::Chars => (cw as f32 / crate::ascii::CHAR_ASPECT).round().max(1.0) as u32,
+        };
+    }
+    (cw, ch)
+}
+
 pub fn to_svg(cols: u32, rows: u32, grid: &[Cell], mark: Mark) -> String {
-    let (cw, ch) = cell_px(cols, rows, mark);
+    svg_at(cols, rows, grid, mark, cell_px(cols, rows, mark))
+}
+
+fn svg_at(cols: u32, rows: u32, grid: &[Cell], mark: Mark, (cw, ch): (u32, u32)) -> String {
     if grid.first().is_some_and(|c| c.ink.is_some()) {
         return paper_svg(cols, rows, grid, cw, ch);
     }
@@ -437,13 +456,23 @@ pub fn to_ansi(cols: u32, rows: u32, grid: &[Cell]) -> String {
 
 pub fn mosaic_rgba(cols: u32, rows: u32, grid: &[Cell], mark: Mark) -> RgbaImage {
     if grid.first().is_some_and(|c| c.ink.is_some()) {
-        return rasterize_export_svg(cols, rows, grid, mark).expect("generated ink geometry is valid SVG");
+        return paper_rgba(cols, rows, grid, mark, cell_px(cols, rows, mark));
     }
     match mark {
         Mark::Chars => stamp_glyphs(cols, rows, grid)
             .unwrap_or_else(|_| mosaic_cells(cols, rows, grid, mark)),
         Mark::Cells => mosaic_cells(cols, rows, grid, mark),
     }
+}
+
+/// Ink on paper at the largest cell whose raster fits `max_side`: the same
+/// dots as the export, scaled by a whole-pixel cell, for a GPU texture.
+pub fn paper_rgba_within(cols: u32, rows: u32, grid: &[Cell], mark: Mark, max_side: u32) -> RgbaImage {
+    paper_rgba(cols, rows, grid, mark, cell_px_within(cols, rows, mark, max_side))
+}
+
+fn paper_rgba(cols: u32, rows: u32, grid: &[Cell], mark: Mark, cell: (u32, u32)) -> RgbaImage {
+    rasterize_svg_at(cols, rows, grid, mark, cell).expect("generated ink geometry is valid SVG")
 }
 
 pub(crate) fn mosaic_cells(cols: u32, rows: u32, grid: &[Cell], mark: Mark) -> RgbaImage {
@@ -511,13 +540,14 @@ fn encode_image(img: RgbaImage, format: ImageFormat) -> Result<Vec<u8>, String> 
     Ok(buf.into_inner())
 }
 
-fn rasterize_export_svg(
+fn rasterize_svg_at(
     cols: u32,
     rows: u32,
     grid: &[Cell],
     mark: Mark,
+    cell: (u32, u32),
 ) -> Result<RgbaImage, String> {
-    let svg = to_svg(cols, rows, grid, mark);
+    let svg = svg_at(cols, rows, grid, mark, cell);
     let tree = usvg::Tree::from_data(svg.as_bytes(), &svg_options())
         .map_err(|e| format!("Could not render export: {e}"))?;
     let size = tree.size().to_int_size();
@@ -794,7 +824,7 @@ mod tests {
         let (cols, rows, grid) = crate::ascii::convert(&img, &s);
         assert!(grid.iter().any(|c| c.ch == crate::ascii::STIPPLE_DOT));
         let png = mosaic_cells(cols, rows, &grid, Mark::Cells);
-        let svg = rasterize_export_svg(cols, rows, &grid, Mark::Cells).unwrap();
+        let svg = rasterize_svg_at(cols, rows, &grid, Mark::Cells, cell_px(cols, rows, Mark::Cells)).unwrap();
         assert_eq!(png.dimensions(), svg.dimensions());
         assert!(png.as_raw() == svg.as_raw());
         let text = to_txt(cols, rows, &grid);
@@ -822,7 +852,7 @@ mod tests {
             let raster = image::load_from_memory(&to_png(c, r, &grid, s.mark).unwrap()).unwrap().to_rgba8();
             let ink = raster.pixels().filter(|p| p[0] < 150).count() as f32 / (raster.width() * raster.height()) as f32;
             shares.push(ink);
-            assert_eq!(raster.as_raw(), rasterize_export_svg(c, r, &grid, s.mark).unwrap().as_raw());
+            assert_eq!(raster.as_raw(), rasterize_svg_at(c, r, &grid, s.mark, cell_px(c, r, s.mark)).unwrap().as_raw());
             let (_, _, again) = crate::ascii::convert(&img, &s);
             assert_eq!(to_svg(c, r, &grid, s.mark), to_svg(c, r, &again, s.mark));
             if level == 255 { assert!(raster.pixels().all(|p| p.0 == [0xf1, 0xee, 0xe5, 255])); }

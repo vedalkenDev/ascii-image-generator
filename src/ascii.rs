@@ -193,18 +193,16 @@ pub enum Preset {
     InkPaper,
     Terminal,
     Newsprint,
-    Blueprint,
     AmberCrt,
 }
 
 impl Preset {
-    pub const ALL: [Preset; 6] = [
+    pub const ALL: [Preset; 5] = [
         Preset::StipplePortrait,
         Preset::InkPaper,
         Preset::Terminal,
-        Preset::Newsprint,
-        Preset::Blueprint,
         Preset::AmberCrt,
+        Preset::Newsprint,
     ];
 
     pub fn name(self) -> &'static str {
@@ -213,7 +211,6 @@ impl Preset {
             Self::InkPaper => "Ink on paper",
             Self::Terminal => "Terminal",
             Self::Newsprint => "Newsprint",
-            Self::Blueprint => "Blueprint",
             Self::AmberCrt => "Amber CRT",
         }
     }
@@ -225,7 +222,6 @@ impl Preset {
             Self::InkPaper => Look::InkPaper,
             Self::Terminal => Look::Ansi,
             Self::Newsprint => Look::Dither,
-            Self::Blueprint => Look::Blocks,
             Self::AmberCrt => Look::Crt,
         };
         look.apply(&mut s);
@@ -251,16 +247,6 @@ impl Preset {
                 s.color_kind = ColorKind::Duo;
                 s.duo_ink = [0xd8, 0xd2, 0xc0];
                 s.duo_paper = [0xee, 0xe9, 0xda];
-            }
-            // Lifting the darkest tone past the first ramp step inks every
-            // cell, so shadows show blue instead of the black ground.
-            Self::Blueprint => {
-                s.cols = 120;
-                s.color_kind = ColorKind::Duo;
-                s.duo_ink = [0x06, 0x22, 0x5a];
-                s.duo_paper = [0xdc, 0xe9, 0xf7];
-                s.tone_contrast = 0.78;
-                s.tone_brightness = 0.12;
             }
             Self::AmberCrt => {
                 s.mark = Mark::Chars;
@@ -1389,7 +1375,6 @@ mod tests {
 
     #[test]
     fn preset_output_matches_its_name() {
-        let solid = |v: u8| RgbaImage::from_pixel(40, 40, image::Rgba([v, v, v, 255]));
         let ramp = RgbaImage::from_fn(320, 200, |x, _| {
             let v = (x * 255 / 319) as u8;
             image::Rgba([v, v, v, 255])
@@ -1398,12 +1383,6 @@ mod tests {
         let inks = |cells: Vec<Cell>| {
             cells.into_iter().filter(|c| c.ch != ' ').map(|c| c.color).collect::<Vec<_>>()
         };
-
-        // Blueprint: shadows are blue cells, not bare ground, and highlights pale.
-        let shadow = cells(Preset::Blueprint, &solid(0));
-        assert!(shadow.iter().all(|c| c.ch != ' '));
-        assert!(shadow.iter().all(|c| c.color[2] > c.color[0] + 40 && c.color[2] > c.color[1] + 20));
-        assert!(inks(cells(Preset::Blueprint, &solid(255))).iter().all(|c| c.iter().all(|&v| v > 0xd0)));
 
         let terminal = inks(cells(Preset::Terminal, &ramp));
         assert!(!terminal.is_empty() && terminal.iter().all(|c| c[1] > c[0] && c[1] > c[2]));

@@ -4,6 +4,7 @@ mod ascii;
 mod design_system;
 mod first_look;
 mod io;
+mod specimen;
 
 use std::path::Path;
 #[cfg(not(target_arch = "wasm32"))]
@@ -96,10 +97,25 @@ struct PreviewKey {
 }
 
 /// Thumbnails sample this many columns, whatever the detail setting.
-const THUMB_COLS: u32 = 28;
+/// Look and preset cards render the fixed specimen at this width, coarse
+/// enough that each mark stays legible at card size.
+const THUMB_COLS: u32 = 22;
+/// Characters need more room than cells to read as characters, so their
+/// cards use fewer columns and clear `MIN_THUMB_GLYPH_W` on every card.
+const THUMB_CHAR_COLS: u32 = 16;
+
+fn thumb_cols(mark: Mark) -> u32 {
+    if mark == Mark::Chars { THUMB_CHAR_COLS } else { THUMB_COLS }
+}
 
 /// Alternative cards under the preview are larger, so they sample finer.
 const ALT_COLS: u32 = 64;
+/// Characters on an alternative card stay legible at this width.
+const ALT_CHAR_COLS: u32 = 30;
+
+fn alt_cols(mark: Mark) -> u32 {
+    if mark == Mark::Chars { ALT_CHAR_COLS } else { ALT_COLS }
+}
 
 /// Room under the preview for the alternatives row.
 const ALT_STRIP_H: f32 = 84.0;
@@ -165,17 +181,24 @@ struct App {
     source_gen: u64,
     preview: Option<(PreviewKey, Arc<egui::Mesh>)>,
     mosaic: Option<(u64, egui::TextureHandle)>,
-    /// One per look, in `Look::ALL` order.
-    thumbs: Option<((u64, Settings), Arc<Vec<Thumb>>)>,
-    /// One per preset, in `Preset::ALL` order. Presets are fixed, so only the
-    /// still changes them.
-    preset_thumbs: Option<(u64, Arc<Vec<Thumb>>)>,
+    /// One per look, in `Look::ALL` order, drawn from the fixed specimen so
+    /// they exist before any upload and never depend on what was uploaded.
+    thumbs: Option<(Settings, Arc<Vec<Thumb>>)>,
+    /// One per preset, in `Preset::ALL` order, also from the specimen. Built
+    /// once.
+    preset_thumbs: Option<Arc<Vec<Thumb>>>,
     /// One per `first_look::alternatives()` card under the preview.
     alt_thumbs: Option<(u64, Arc<Vec<Thumb>>)>,
     samples: Option<(u64, u32, Mark, ascii::Samples)>,
-    /// Thumbnail samples depend on the still, mark, and Ink's finer sampling.
-    thumb_samples: Option<(u64, Mark, bool, ascii::Samples)>,
+    /// Specimen samples depend on the mark and Ink's finer sampling.
+    thumb_samples: Option<(Mark, bool, ascii::Samples)>,
     notice: Option<String>,
+}
+
+/// The test still every look and preset card shows, built once.
+fn specimen() -> &'static RgbaImage {
+    static STILL: std::sync::OnceLock<RgbaImage> = std::sync::OnceLock::new();
+    STILL.get_or_init(specimen::still)
 }
 
 fn thumbnail_settings(current: &Settings, look: Look) -> Settings {
@@ -185,7 +208,7 @@ fn thumbnail_settings(current: &Settings, look: Look) -> Settings {
         look.apply(&mut settings);
         if look != Look::InkPaper { settings.color_kind = colour; }
     }
-    settings.cols = THUMB_COLS;
+    settings.cols = thumb_cols(settings.mark);
     settings
 }
 
@@ -239,7 +262,6 @@ impl App {
         self.error = None;
         self.notice = None;
         self.source_gen = self.source_gen.wrapping_add(1);
-        self.thumbs = None;
         self.dirty = true;
     }
 
@@ -267,18 +289,14 @@ impl App {
     }
 
     fn ensure_preset_thumbs(&mut self, ctx: &egui::Context) {
-        if self.preset_thumbs.as_ref().is_some_and(|(g, _)| *g == self.source_gen) {
-            return;
+        if self.preset_thumbs.is_none() {
+            let settings = Preset::ALL.map(|p| Settings { cols: thumb_cols(p.settings().mark), ..p.settings() });
+            let cards = fixed_thumbs(ctx, specimen(), settings);
+            self.preset_thumbs = Some(Arc::new(cards));
         }
-        let Some(img) = &self.source else {
-            self.preset_thumbs = None;
-            return;
-        };
-        let cards = fixed_thumbs(ctx, img, Preset::ALL.map(Preset::settings), THUMB_COLS);
-        self.preset_thumbs = Some((self.source_gen, Arc::new(cards)));
     }
 
-    /// Fixed treatments, so like presets only a new still rebuilds them.
+    /// Fixed treatments on the still itself, so only a new still rebuilds them.
     fn ensure_alt_thumbs(&mut self, ctx: &egui::Context) {
         if self.alt_thumbs.as_ref().is_some_and(|(g, _)| *g == self.source_gen) {
             return;
@@ -287,43 +305,34 @@ impl App {
             self.alt_thumbs = None;
             return;
         };
-        let cards = fixed_thumbs(ctx, img, first_look::alternatives().map(|(_, s)| s), ALT_COLS);
+        let cards = fixed_thumbs(ctx, img, first_look::alternatives().map(|(_, s)| Settings { cols: alt_cols(s.mark), ..s }));
         self.alt_thumbs = Some((self.source_gen, Arc::new(cards)));
     }
 
     fn ensure_thumbs(&mut self, ctx: &egui::Context) {
-        let mut thumbnail_state = self.settings;
-        thumbnail_state.cols = THUMB_COLS;
-        let key = (self.source_gen, thumbnail_state);
-        if self
-            .thumbs
-            .as_ref()
-            .is_some_and(|(k, _)| *k == key)
-        {
+        let mut state = self.settings;
+        state.cols = thumb_cols(state.mark);
+        if self.thumbs.as_ref().is_some_and(|(k, _)| *k == state) {
             return;
         }
-        let Some(img) = &self.source else {
-            self.thumbs = None;
-            return;
-        };
-        let skey = (self.source_gen, thumbnail_state.mark, thumbnail_state.look == Look::InkPaper);
-        if !self.thumb_samples.as_ref().is_some_and(|(g, m, ink, _)| (*g, *m, *ink) == skey) {
-            self.thumb_samples = Some((skey.0, skey.1, skey.2, ascii::sample_image(img, &thumbnail_state)));
+        let img = specimen();
+        let skey = (state.mark, state.look == Look::InkPaper);
+        if !self.thumb_samples.as_ref().is_some_and(|(m, ink, _)| (*m, *ink) == skey) {
+            self.thumb_samples = Some((skey.0, skey.1, ascii::sample_image(img, &state)));
         }
-        let samples = &self.thumb_samples.as_ref().unwrap().3;
+        let samples = &self.thumb_samples.as_ref().unwrap().2;
         let cards = Look::ALL
             .iter()
             .map(|look| {
-                let settings = thumbnail_settings(&thumbnail_state, *look);
-                if settings.mark != thumbnail_state.mark || (settings.look == Look::InkPaper) != (thumbnail_state.look == Look::InkPaper) {
-                    let own_samples = ascii::sample_image(img, &settings);
-                    Thumb::new(ctx, &own_samples, &settings)
+                let settings = thumbnail_settings(&state, *look);
+                if (settings.mark, settings.look == Look::InkPaper) != skey {
+                    Thumb::new(ctx, &ascii::sample_image(img, &settings), &settings)
                 } else {
                     Thumb::new(ctx, samples, &settings)
                 }
             })
             .collect();
-        self.thumbs = Some((key, Arc::new(cards)));
+        self.thumbs = Some((state, Arc::new(cards)));
     }
 
     fn rebuild(&mut self) {
@@ -572,19 +581,15 @@ impl App {
         // so a tweak afterwards clears the highlight instead of going stale.
         let active = Preset::matching(&self.settings);
         section(ui, "Preset", active.map(Preset::name));
-        // The two longest preset names get full rows; the rest pair up.
-        let mut first = 0;
-        for count in [1, 1, 2, 2] {
-            let row = first..first + count;
-            first += count;
-            let w = (full - gap * (count - 1) as f32) / count as f32;
+        // Two across; a lone last card spans the row, as in the Look grid.
+        for (r, row) in Preset::ALL.chunks(2).enumerate() {
+            let w = (full - gap * (row.len() - 1) as f32) / row.len() as f32;
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
-                for i in row {
-                    let preset = Preset::ALL[i];
-                    let thumb = preset_thumbs.map(|cards| &cards[i]);
-                    if preset_chip(ui, w, preset, active == Some(preset), thumb, reduced).clicked() {
-                        self.apply_preset(preset);
+                for (j, preset) in row.iter().enumerate() {
+                    let thumb = preset_thumbs.map(|cards| &cards[r * 2 + j]);
+                    if preset_chip(ui, w, *preset, active == Some(*preset), thumb, reduced).clicked() {
+                        self.apply_preset(*preset);
                     }
                 }
             });
@@ -612,11 +617,15 @@ impl App {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
                 let w = (ui.available_width() - gap * 2.0) / 3.0;
-                let marks = [("Cells", Mark::Cells, false), ("Shaded", Mark::Cells, true), ("Chars", Mark::Chars, false)];
-                for (label, mark, shaded) in marks {
+                let marks = [
+                    ("Cells", MarkSymbol::Cells, Mark::Cells, false),
+                    ("Shaded", MarkSymbol::Shaded, Mark::Cells, true),
+                    ("Chars", MarkSymbol::Chars, Mark::Chars, false),
+                ];
+                for (label, symbol, mark, shaded) in marks {
                     let on = self.settings.mark == mark
                         && (mark == Mark::Chars || self.settings.shade_cells == shaded);
-                    if chip(ui, w, label, on, reduced).clicked() && !on {
+                    if mark_chip(ui, w, label, symbol, on, reduced).clicked() && !on {
                         self.settings.mark = mark;
                         if mark == Mark::Cells {
                             self.settings.shade_cells = shaded;
@@ -855,7 +864,7 @@ impl eframe::App for App {
         self.ensure_preset_thumbs(ctx);
         self.ensure_alt_thumbs(ctx);
         let thumbs = self.thumbs.as_ref().map(|(_, cards)| cards.clone());
-        let preset_thumbs = self.preset_thumbs.as_ref().map(|(_, cards)| cards.clone());
+        let preset_thumbs = self.preset_thumbs.clone();
         let chrome = Frame::new()
             .fill(GROUND)
             .inner_margin(Margin::same(14))
@@ -1651,13 +1660,14 @@ fn archive_plate(
 }
 
 /// One card per settings at `cols`, sampling the still once per mark.
-fn fixed_thumbs<const N: usize>(ctx: &egui::Context, img: &RgbaImage, settings: [Settings; N], cols: u32) -> Vec<Thumb> {
-    let mut sampled: Vec<((Mark, bool), ascii::Samples)> = Vec::new();
+/// One card per settings, each at its own `cols`, sharing samples where
+/// the sampling matches.
+fn fixed_thumbs<const N: usize>(ctx: &egui::Context, img: &RgbaImage, settings: [Settings; N]) -> Vec<Thumb> {
+    let mut sampled: Vec<((u32, Mark, bool), ascii::Samples)> = Vec::new();
     settings
         .into_iter()
-        .map(|mut s| {
-            s.cols = cols;
-            let key = (s.mark, s.look == Look::InkPaper);
+        .map(|s| {
+            let key = (s.cols, s.mark, s.look == Look::InkPaper);
             if !sampled.iter().any(|(k, _)| *k == key) {
                 sampled.push((key, ascii::sample_image(img, &s)));
             }
@@ -1703,15 +1713,22 @@ fn alternative_card(
     // Narrow strips leave cards thinner than their names: shrink the label to
     // fit, then clip, so neighbouring names never run into one another.
     let color = lerp_c32(SAGE, CREAM, on_t.max(hover_t));
-    let natural = ui.painter().layout_no_wrap(name.to_owned(), FontId::monospace(11.0), color).size().x;
-    let size = if natural > r.width() { (11.0 * r.width() / natural).max(8.0) } else { 11.0 };
-    ui.painter().with_clip_rect(r).text(
+    // A few pixels short of the card, so adjacent names keep a visible gap.
+    let room = r.width() - 6.0;
+    // Glyphs snap to the pixel grid, so measure each size rather than scale.
+    let width = |size: f32| ui.painter().layout_no_wrap(name.to_owned(), FontId::monospace(size), color).size().x;
+    let mut size = 11.0;
+    while size > 7.0 && width(size) > room {
+        size -= 0.5;
+    }
+    ui.painter().with_clip_rect(r.with_max_x(r.min.x + room)).text(
         Pos2::new(preview.min.x, r.max.y - 7.0),
         egui::Align2::LEFT_CENTER,
         name,
         FontId::monospace(size),
         color,
     );
+    focus_ring(ui, &resp, r);
     resp
 }
 
@@ -1775,6 +1792,7 @@ fn look_card(
         FontId::monospace(11.0),
         lerp_c32(SAGE, CREAM, on_t),
     );
+    focus_ring(ui, &resp, r);
     resp
 }
 
@@ -1941,7 +1959,7 @@ fn glyph_mesh(ui: &egui::Ui, rect: Rect, cols: u32, rows: u32, grid: &[Cell]) ->
 
 fn help_icon(ui: &mut egui::Ui, help: &str) {
     ui.add(
-        egui::Label::new(RichText::new("(?)").family(FontFamily::Monospace).size(11.0).color(SAGE))
+        egui::Label::new(RichText::new("(?)").family(FontFamily::Monospace).size(11.0).color(SAGE.gamma_multiply(0.7)))
             .sense(Sense::hover()),
     )
     .on_hover_ui(|ui| {
@@ -2017,6 +2035,7 @@ fn swatch(ui: &mut egui::Ui, width: f32, s: &Settings, kind: ColorKind, on: bool
         Stroke::new(1.0 + 0.6 * on_t, stroke),
         egui::StrokeKind::Inside,
     );
+    focus_ring(ui, &resp, r);
     resp
 }
 
@@ -2025,11 +2044,15 @@ fn swatch(ui: &mut egui::Ui, width: f32, s: &Settings, kind: ColorKind, on: bool
 fn section(ui: &mut egui::Ui, name: &str, value: Option<&str>) {
     ui.add_space(space::SECTION);
     ui.horizontal(|ui| {
+        // The rule mark stays sage; the name sits a step above the sage
+        // labels on the cards beneath it.
+        ui.spacing_mut().item_spacing.x = 7.0;
+        ui.label(RichText::new("::").family(FontFamily::Monospace).size(11.0).color(SAGE));
         ui.label(
-            RichText::new(format!(":: {name}"))
+            RichText::new(name)
                 .family(FontFamily::Monospace)
                 .size(11.0)
-                .color(SAGE)
+                .color(CREAM.gamma_multiply(0.86))
                 .extra_letter_spacing(1.4),
         );
         if let Some(help) = section_help(name) { help_icon(ui, help); }
@@ -2117,6 +2140,7 @@ fn press_button(ui: &mut egui::Ui, label: &str, reduced: bool) -> egui::Response
         FontId::monospace(13.0),
         CREAM,
     );
+    focus_ring(ui, &resp, r);
     resp
 }
 
@@ -2127,6 +2151,14 @@ fn chip(
     on: bool,
     reduced: bool,
 ) -> egui::Response {
+    let (resp, r, ink) = chip_frame(ui, width, on, reduced);
+    ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, label, FontId::monospace(11.0), ink);
+    resp
+}
+
+/// The chip's box and its states; returns the drawn rect and the ink colour
+/// for whatever sits inside.
+fn chip_frame(ui: &mut egui::Ui, width: f32, on: bool, reduced: bool) -> (egui::Response, Rect, Color32) {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 26.0), Sense::click());
     let s = press_scale(ui, resp.id, resp.is_pointer_button_down_on(), reduced);
     let on_t = anim_bool(ui, resp.id.with("on"), on, 0.16, reduced, ease_out_ui);
@@ -2150,13 +2182,63 @@ fn chip(
         Stroke::new(1.0_f32, stroke),
         egui::StrokeKind::Middle,
     );
-    ui.painter().text(
-        r.center(),
-        egui::Align2::CENTER_CENTER,
-        label,
-        FontId::monospace(11.0),
-        lerp_c32(SAGE, CREAM, on_t),
-    );
+    focus_ring(ui, &resp, r);
+    (resp, r, lerp_c32(SAGE, CREAM, on_t))
+}
+
+/// Keyboard focus draws a teal ring just outside the control, distinct from
+/// the cream outline that marks the selected one.
+fn focus_ring(ui: &egui::Ui, resp: &egui::Response, r: Rect) {
+    if resp.has_focus() {
+        ui.painter().rect_stroke(r.expand(3.0), CornerRadius::same(3), Stroke::new(1.5_f32, TEAL), egui::StrokeKind::Middle);
+    }
+}
+
+#[derive(Clone, Copy)]
+enum MarkSymbol {
+    Cells,
+    Shaded,
+    Chars,
+}
+
+/// A mark chip: a symbol drawn on a 12 by 8 pixel grid, then the name, so
+/// the three marks differ at a glance and not only by word.
+fn mark_chip(ui: &mut egui::Ui, width: f32, label: &str, symbol: MarkSymbol, on: bool, reduced: bool) -> egui::Response {
+    let (resp, r, ink) = chip_frame(ui, width, on, reduced);
+    let name = ui.painter().layout_no_wrap(label.to_owned(), FontId::monospace(11.0), ink);
+    let (sym_w, gap) = (12.0, 6.0);
+    let left = (r.center().x - (sym_w + gap + name.size().x) / 2.0).round();
+    let top = (r.center().y - 4.0).round();
+    let painter = ui.painter();
+    let px = |x: f32, y: f32, w: f32, h: f32, c: Color32| {
+        painter.rect_filled(Rect::from_min_size(Pos2::new(left + x, top + y), Vec2::new(w, h)), 0, c);
+    };
+    match symbol {
+        // Three solid cells over three, one pixel apart.
+        MarkSymbol::Cells => {
+            for (x, y) in [(0., 0.), (4., 0.), (8., 0.), (0., 4.), (4., 4.), (8., 4.)] {
+                px(x, y, 3.0, 3.0, ink);
+            }
+        }
+        // The same cells stepping from dim to full.
+        MarkSymbol::Shaded => {
+            for (i, x) in [0., 4., 8.].into_iter().enumerate() {
+                let c = ink.gamma_multiply(0.3 + 0.35 * i as f32);
+                px(x, 0.0, 3.0, 3.0, c);
+                px(x, 4.0, 3.0, 3.0, c);
+            }
+        }
+        // Two set lines of type, the second one short.
+        MarkSymbol::Chars => {
+            for (x, w) in [(0., 3.), (4., 2.), (7., 5.)] {
+                px(x, 0.0, w, 3.0, ink);
+            }
+            for (x, w) in [(0., 4.), (5., 3.)] {
+                px(x, 5.0, w, 3.0, ink);
+            }
+        }
+    }
+    painter.galley(Pos2::new(left + sym_w + gap, r.center().y - name.size().y / 2.0), name, ink);
     resp
 }
 
@@ -2170,7 +2252,7 @@ fn preset_chip(
     thumb: Option<&Thumb>,
     reduced: bool,
 ) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 34.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 40.0), Sense::click());
     let s = press_scale(ui, resp.id, resp.is_pointer_button_down_on(), reduced);
     let on_t = anim_bool(ui, resp.id.with("on"), on, 0.16, reduced, ease_out_ui);
     let hover_t = anim_bool(
@@ -2193,33 +2275,22 @@ fn preset_chip(
         Stroke::new(1.0 + 0.6 * on_t, stroke),
         egui::StrokeKind::Middle,
     );
-    let preview = Rect::from_min_size(r.min + Vec2::splat(4.0), Vec2::new(40.0, r.height() - 8.0));
-    ui.painter().rect_filled(preview, 0, Color32::from_rgb(0x08, 0x09, 0x0c));
-    match thumb {
-        Some(thumb) => thumb.paint(ui, preview),
-        None => {
-            let s = preset.settings();
-            let bands = 5;
-            let band_w = preview.width() / bands as f32;
-            for i in 0..bands {
-                let t = (i as f32 + 0.5) / bands as f32;
-                let [cr, cg, cb] = ascii::palette_swatch(&s, s.color_kind, 0.1 + 0.9 * t);
-                let x0 = preview.min.x + band_w * i as f32;
-                ui.painter().rect_filled(
-                    Rect::from_min_max(Pos2::new(x0, preview.min.y), Pos2::new(x0 + band_w + 0.5, preview.max.y)),
-                    0,
-                    Color32::from_rgb(cr, cg, cb),
-                );
-            }
-        }
+    // A little narrower than the specimen, which keeps its sphere and its
+    // ramp and leaves the name room for a whole word per line.
+    let preview = Rect::from_min_size(r.min + Vec2::splat(4.0), Vec2::new(1.6 * (r.height() - 8.0), r.height() - 8.0));
+    ui.painter().rect_filled(preview, 0, GROUND);
+    if let Some(thumb) = thumb {
+        thumb.paint(ui, preview);
     }
-    ui.painter().text(
-        Pos2::new(preview.max.x + 8.0, r.center().y),
-        egui::Align2::LEFT_CENTER,
-        preset.name(),
-        FontId::monospace(11.0),
-        lerp_c32(SAGE, CREAM, on_t),
+    // Long names wrap to a second line rather than run past the card.
+    let wrap = r.max.x - preview.max.x - 14.0;
+    let name = ui.painter().layout(preset.name().to_owned(), FontId::monospace(11.0), lerp_c32(SAGE, CREAM, on_t), wrap);
+    ui.painter().galley(
+        Pos2::new(preview.max.x + 8.0, r.center().y - name.size().y / 2.0),
+        name,
+        CREAM,
     );
+    focus_ring(ui, &resp, r);
     resp
 }
 
@@ -2523,7 +2594,7 @@ mod drop_url_tests {
         assert!(other.color_kind == ColorKind::Teal);
         assert!(other.mark == Mark::Chars);
         assert_eq!(other.contrast, 1.0);
-        assert_eq!(other.cols, 28);
+        assert_eq!(other.cols, THUMB_CHAR_COLS, "characters get fewer, larger columns");
     }
 
     #[test]
@@ -2570,6 +2641,29 @@ mod drop_url_tests {
     }
 
     #[test]
+    fn look_and_preset_cards_show_the_specimen_before_and_after_an_upload() {
+        let ctx = egui::Context::default();
+        let mut app = App::blank(true);
+        app.ensure_thumbs(&ctx);
+        app.ensure_preset_thumbs(&ctx);
+        let looks = app.thumbs.as_ref().unwrap().1.clone();
+        let presets = app.preset_thumbs.clone().unwrap();
+        assert_eq!((looks.len(), presets.len()), (Look::ALL.len(), Preset::ALL.len()));
+        let print = |t: &Thumb| t.grid.iter().map(|c| (c.ch, c.color, c.ink.is_some())).collect::<Vec<_>>();
+        for (i, a) in looks.iter().enumerate() {
+            for b in &looks[i + 1..] {
+                assert!(print(a) != print(b), "every look card differs from the others");
+            }
+        }
+
+        app.set_source(RgbaImage::from_pixel(60, 40, image::Rgba([200, 30, 30, 255])), "red".into(), &ctx);
+        app.ensure_thumbs(&ctx);
+        app.ensure_preset_thumbs(&ctx);
+        assert!(Arc::ptr_eq(&looks, &app.thumbs.as_ref().unwrap().1), "an upload leaves look cards alone");
+        assert!(Arc::ptr_eq(&presets, app.preset_thumbs.as_ref().unwrap()));
+    }
+
+    #[test]
     fn alternative_cards_render_once_per_still_from_the_still_itself() {
         let ctx = egui::Context::default();
         let mut app = App::blank(true);
@@ -2584,8 +2678,8 @@ mod drop_url_tests {
         app.apply_settings(first_look::alternatives()[3].1);
         app.ensure_alt_thumbs(&ctx);
         assert!(Arc::ptr_eq(&first, &app.alt_thumbs.as_ref().unwrap().1));
-        for card in first.iter() {
-            assert_eq!(card.cols, ALT_COLS);
+        for (card, (_, s)) in first.iter().zip(first_look::alternatives()) {
+            assert_eq!(card.cols, alt_cols(s.mark));
             // The light half of the still inks; the dark half stays darker.
             let row = &card.grid[..card.cols as usize];
             let lum = |c: &Cell| c.color.iter().map(|&v| v as u32).sum::<u32>() * (c.ch != ' ') as u32;

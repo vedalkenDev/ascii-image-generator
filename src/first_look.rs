@@ -27,21 +27,21 @@ fn spectrum() -> Settings {
 
 /// Lead first, then treatments that differ from it and from each other in
 /// mark, palette and tone: colour mosaic, spectrum, cream dots, paper
-/// halftone, blue duotone. All Cells, so one sampling serves every card.
+/// halftone, green characters.
 pub fn alternatives() -> [(&'static str, Settings); 5] {
     [
         ("Colour", lead()),
         ("Spectrum", spectrum()),
         ("Stipple", Preset::StipplePortrait.settings()),
         ("Newsprint", Preset::Newsprint.settings()),
-        ("Blueprint", Preset::Blueprint.settings()),
+        ("Terminal", Preset::Terminal.settings()),
     ]
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ascii::{self, Mark};
+    use crate::ascii;
     use image::{Rgba, RgbaImage};
 
     /// A soft grey subject on a gradient ground, scaled into `lo..hi` of the tone range.
@@ -86,13 +86,16 @@ mod tests {
         let img = still(0.0, 1.0);
         // A common density, so only the treatment differs.
         let grids: Vec<_> = alts.iter().map(|(_, s)| { let mut s = *s; s.cols = 48; ascii::convert(&img, &s).2 }).collect();
-        for (i, (name, s)) in alts.iter().enumerate() {
-            assert!(s.mark == Mark::Cells, "{name} must share the strip's sampling");
+        for (i, (name, _)) in alts.iter().enumerate() {
             for j in i + 1..alts.len() {
                 let (sa, sb) = (&grids[i], &grids[j]);
-                let differ = sa.iter().zip(sb).filter(|(x, y)| {
-                    x.ch != y.ch || x.color.iter().zip(y.color).any(|(p, q)| p.abs_diff(q) > 24)
-                }).count() as f32 / sa.len() as f32;
+                // Characters are taller than cells, so a grid of another
+                // shape is a different mark outright.
+                let differ = if sa.len() != sb.len() { 1.0 } else {
+                    sa.iter().zip(sb).filter(|(x, y)| {
+                        x.ch != y.ch || x.color.iter().zip(y.color).any(|(p, q)| p.abs_diff(q) > 24)
+                    }).count() as f32 / sa.len() as f32
+                };
                 assert!(differ > 0.5, "{name} vs {}: {differ:.2}", alts[j].0);
             }
         }

@@ -282,29 +282,30 @@ fn patch_tones(img: &RgbaImage, cols: u32, rows: u32, block: u32, ink: u8) -> Ve
 #[test]
 fn even_cell_fields_preview_without_beat_patterns() {
     let cream = [0xf4, 0xf3, 0xe8];
-    let (cols, rows) = (400u32, 300u32);
-    let dots = vec![Cell { ink: None, ch: ascii::STIPPLE_DOT, color: cream }; (cols * rows) as usize];
-    let checker: Vec<Cell> = (0..cols * rows)
-        .map(|i| Cell { ink: None, ch: if (i % cols + i / cols) % 2 == 0 { '█' } else { ' ' }, color: cream })
-        .collect();
-    let solid = vec![Cell { ink: None, ch: '█', color: cream }; (cols * rows) as usize];
-    // Phone, laptop and 2x widths, shrinking and enlarging the grid.
-    for w in [333u32, 517, 790, 1013, 1580, 2390] {
-        let h = w * rows / cols;
-        for (name, grid, tone) in [("dots", &dots, 4.0 / 9.0), ("checker", &checker, 0.5)] {
-            let img = preview_pixels(cols, rows, grid, Mark::Cells, w, h, 8192);
-            let tones = patch_tones(&img, cols, rows, 10, cream[0]);
-            let (lo, hi) = tones.iter().fold((f32::MAX, f32::MIN), |(lo, hi), &t| (lo.min(t), hi.max(t)));
-            let mean = tones.iter().sum::<f32>() / tones.len() as f32;
-            assert!(
-                hi - lo < 0.06 && (mean - tone).abs() < 0.03,
-                "{name} at {w}x{h}: 10-cell patches range {lo:.3}..{hi:.3}, mean {mean:.3}, want an even {tone:.3}"
-            );
+    for (cols, rows) in [(400u32, 300u32), (700, 525)] {
+        let dots = vec![Cell { ink: None, ch: ascii::STIPPLE_DOT, color: cream }; (cols * rows) as usize];
+        let checker: Vec<Cell> = (0..cols * rows)
+            .map(|i| Cell { ink: None, ch: if (i % cols + i / cols) % 2 == 0 { '█' } else { ' ' }, color: cream })
+            .collect();
+        let solid = vec![Cell { ink: None, ch: '█', color: cream }; (cols * rows) as usize];
+        // Phone, laptop and 2x widths, shrinking and enlarging the grid.
+        for w in [333u32, 517, 790, 1013, 1580, 2390] {
+            let h = w * rows / cols;
+            for (name, grid, tone) in [("dots", &dots, 4.0 / 9.0), ("checker", &checker, 0.5)] {
+                let img = preview_pixels(cols, rows, grid, Mark::Cells, w, h, 8192);
+                let tones = patch_tones(&img, cols, rows, 10, cream[0]);
+                let (lo, hi) = tones.iter().fold((f32::MAX, f32::MIN), |(lo, hi), &t| (lo.min(t), hi.max(t)));
+                let mean = tones.iter().sum::<f32>() / tones.len() as f32;
+                assert!(
+                    hi - lo < 0.06 && (mean - tone).abs() < 0.03,
+                    "{name} at {cols} cols, {w}x{h}: 10-cell patches range {lo:.3}..{hi:.3}, mean {mean:.3}, want an even {tone:.3}"
+                );
+            }
+            // Abutting cells of one colour leave no seam of ground between them.
+            let img = preview_pixels(cols, rows, &solid, Mark::Cells, w, h, 8192);
+            let seams = img.pixels().filter(|p| p.0[..3] != cream).count();
+            assert_eq!(seams, 0, "solid cells at {cols} cols, {w}x{h} show {seams} off-colour pixels");
         }
-        // Abutting cells of one colour leave no seam of ground between them.
-        let img = preview_pixels(cols, rows, &solid, Mark::Cells, w, h, 8192);
-        let seams = img.pixels().filter(|p| p.0[..3] != cream).count();
-        assert_eq!(seams, 0, "solid cells at {w}x{h} show {seams} off-colour pixels");
     }
 }
 
@@ -326,3 +327,26 @@ fn solid_glyph_fields_preview_without_seams() {
         assert!(hi - lo < 0.04, "█ at {w}x{h}: 5-cell patches range {lo:.3}..{hi:.3}, want an even tone");
     }
 }
+
+/// Stipple dots finer than two device pixels cannot be drawn as dots. Area
+/// coverage alone leaves the dot grid's frequency aliased into slow bands,
+/// so a field of them has to fade to its even tone, as the downscaled export does.
+#[test]
+fn unresolvable_dots_preview_as_an_even_tone() {
+    let cream = [0xf4, 0xf3, 0xe8];
+    let (cols, rows) = (700u32, 525u32);
+    let dots = vec![Cell { ink: None, ch: ascii::STIPPLE_DOT, color: cream }; (cols * rows) as usize];
+    let tone = |v: f32| (v - GROUND.r() as f32) / (cream[0] as f32 - GROUND.r() as f32);
+    for w in [517u32, 660, 790, 1013, 1300, 1400] {
+        let h = w * rows / cols;
+        let img = preview_pixels(cols, rows, &dots, Mark::Cells, w, h, 8192);
+        let column = (0..w).map(|x| (0..h).map(|y| img.get_pixel(x, y).0[0] as f32).sum::<f32>() / h as f32);
+        let row = (0..h).map(|y| (0..w).map(|x| img.get_pixel(x, y).0[0] as f32).sum::<f32>() / w as f32);
+        for (axis, means) in [("column", column.collect::<Vec<_>>()), ("row", row.collect())] {
+            let bands: Vec<f32> = means.windows(4).map(|m| tone(m.iter().sum::<f32>() / 4.0)).collect();
+            let (lo, hi) = bands.iter().fold((f32::MAX, f32::MIN), |(lo, hi), &t| (lo.min(t), hi.max(t)));
+            assert!(hi - lo < 0.03, "dots at {w}x{h}: 4px {axis} bands range {lo:.3}..{hi:.3}");
+        }
+    }
+}
+

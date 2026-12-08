@@ -109,6 +109,68 @@ On the web build, downloads go straight to the browser **Downloads** folder. Sag
 
 **SVG** uses the theater grid: CELLS as merged `<rect>` runs, CHARS as one `<text>` row of per-cell `<tspan>`s. Fills are the same 8-bit RGB as the preview. Raster export tiles the same cells (long side about 1600px) so high columns stay abutting instead of an 8px stamp.
 
+## Send images from other sites
+
+**Send to ASCII** is a small browser extension. Right-click an image on any page, choose **Send to ASCII**, and it opens in the generator tab (an open one is reused). Where a site replaces the right-click menu or covers its images with an overlay, click the toolbar button, or press **Alt+Shift+A** (**Option+Shift+A** on Mac), then click the image.
+
+It is not in the Chrome Web Store or on addons.mozilla.org yet, so both installs are manual. The **Send images** button in the generator walks through them and has the downloads. The files are in [`downloads/`](downloads/), with [`SHA256SUMS`](downloads/SHA256SUMS):
+
+| File | SHA-256 |
+| --- | --- |
+| `send-to-ascii-chromium.zip` | `a324e1f2eb12fe5d44cc8f804eb251d0b8b3505c532c8d34dff53c6cdaa27718` |
+| `send-to-ascii-firefox.zip` | `034224db4eabcd1af6e414e383fe615f51bb5ae18ff278c811d924e99af16110` |
+
+### Chrome, Edge, Brave, Arc (Chromium 121 or later)
+
+1. Download `send-to-ascii-chromium.zip` and unzip it somewhere it can stay. The browser loads it from that folder.
+2. Open `chrome://extensions` (paste it; pages cannot link to it).
+3. Turn on **Developer mode**.
+4. **Load unpacked**, then select the unzipped folder.
+
+It stays installed across restarts. Chrome may remind you that developer extensions are on.
+
+### Firefox, Zen (Firefox 140 or later)
+
+1. Download `send-to-ascii-firefox.zip`. Leave it zipped.
+2. Open `about:debugging#/runtime/this-firefox`.
+3. **Load Temporary Add-on**, then select the ZIP.
+
+Firefox removes unsigned add-ons when it restarts, so this install is **temporary**. A permanent install needs a copy signed by Mozilla, which this one is not yet. Developer Edition, Nightly and ESR can keep it after `xpinstall.signatures.required` is set to `false` in `about:config`; release Firefox cannot.
+
+To sign it (needs AMO API credentials, which this repo does not have):
+
+```bash
+npx web-ext sign --channel=unlisted --source-dir extension/build/firefox \
+  --api-key="$AMO_JWT_ISSUER" --api-secret="$AMO_JWT_SECRET"
+```
+
+The signed `.xpi` can then be linked from the site, and Firefox shows its normal install prompt.
+
+### What it can and cannot read
+
+- It sends the image the page actually shows: the chosen `srcset` candidate, a CSS background, or a `blob:` image (read inside the page). It does not guess at larger originals a site does not serve.
+- Images up to 25 MB. Larger ones, and addresses that return a web page instead of an image, are refused with a message in the toolbar popup.
+- Permissions: `activeTab` for the page you act on, only for that action, plus the generator site. When a site refuses to share an image (hotlink protection), the extension sends a screen capture of it, labelled `(screen)`, and the popup offers to ask for access to that one host and send the original.
+- Nothing is uploaded. Images go from the page to the generator tab.
+
+### Troubleshooting
+
+- **No Send to ASCII item.** The site replaces the right-click menu. Use the toolbar button or the shortcut.
+- **The generator does not pick the image up.** In Firefox, open the toolbar popup. If it asks for access to the generator site, allow it.
+- **Shortcut does nothing.** Another extension may own it. Change it at `chrome://extensions/shortcuts`, or in Firefox under **Manage Extension Shortcuts** in `about:addons`.
+- **Not sent: the site answered 403.** Choose **Allow (host) and retry** in the popup.
+
+### Tested
+
+Chrome for Testing (headless) runs `extension/test/e2e.mjs` against local fixtures: a plain image, an image under an overlay, a CSS background, a site with its own right-click menu, a `blob:` image, a hotlink-protected image, and refusals (junk addresses, oversized files, wrong senders, cross-origin frames, malformed posts). Live sites such as Cosmos, and Zen and other Chromium or Firefox forks, have not been tested end to end.
+
+```bash
+node scripts/build-extension.mjs     # extension/build/ and downloads/
+trunk build --release --dist /tmp/dist
+node extension/test/e2e.mjs --dist /tmp/dist \
+  --chrome "<Chrome for Testing executable>" --playwright <dir with node_modules/playwright-core>
+```
+
 ## License
 
 Personal project for Cosmic Archive. All rights reserved unless a license file is added later.

@@ -19,6 +19,7 @@
         --rule: rgba(244, 243, 232, 0.38);
         --hairline: rgba(244, 243, 232, 0.14);
         --bar: 36px;
+        --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
         color-scheme: dark;
       }
       html,
@@ -258,6 +259,389 @@
       .ca-artifact a {
         color: var(--accent);
       }
+
+      /* Send images: the extension install dialog. */
+      .ca-actions {
+        flex: none;
+        display: flex;
+        gap: 8px;
+      }
+      #ca-send {
+        min-height: 28px;
+        padding: 4px 10px;
+        border: 1px solid var(--rule);
+        border-radius: 0;
+        background: transparent;
+        cursor: pointer;
+      }
+      #ca-send,
+      #ca-toggle,
+      .sx-copy,
+      .sx-close,
+      .sx-download {
+        transition:
+          transform 160ms var(--ease-out),
+          border-color 160ms var(--ease-out),
+          background-color 160ms var(--ease-out);
+      }
+      #ca-send:active,
+      #ca-toggle:not(:disabled):active,
+      .sx-copy:active,
+      .sx-close:active,
+      .sx-download:active {
+        transform: scale(0.97);
+      }
+      @media (hover: hover) and (pointer: fine) {
+        #ca-send:hover,
+        .sx-copy:hover,
+        .sx-close:hover {
+          border-color: var(--text);
+        }
+        .sx-download:hover {
+          background: #f4f3e8;
+        }
+        .sx-seg label:hover {
+          color: var(--text);
+        }
+      }
+      @media (max-width: 479px) {
+        .ca-bar {
+          gap: 10px;
+          padding: 0 10px;
+        }
+        .ca-title {
+          display: none;
+        }
+      }
+
+      .sx {
+        --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+        box-sizing: border-box;
+        width: min(560px, calc(100vw - 32px));
+        max-height: calc(100dvh - 32px);
+        margin: auto;
+        padding: 0;
+        overflow: auto;
+        border: 1px solid var(--rule);
+        background: var(--surface);
+        color: var(--text);
+        scrollbar-color: var(--rule) transparent;
+        opacity: 1;
+        transform: none;
+        transition:
+          opacity 240ms var(--ease-out),
+          transform 240ms var(--ease-out),
+          overlay 240ms allow-discrete,
+          display 240ms allow-discrete;
+      }
+      .sx:not([open]) {
+        opacity: 0;
+        transform: translateY(6px);
+        transition-duration: 160ms;
+      }
+      @starting-style {
+        .sx[open] {
+          opacity: 0;
+          transform: translateY(10px) scale(0.985);
+        }
+      }
+      .sx::backdrop {
+        background: rgba(5, 5, 8, 0.72);
+        opacity: 1;
+        transition:
+          opacity 240ms var(--ease-out),
+          overlay 240ms allow-discrete,
+          display 240ms allow-discrete;
+      }
+      .sx:not([open])::backdrop {
+        opacity: 0;
+      }
+      @starting-style {
+        .sx[open]::backdrop {
+          opacity: 0;
+        }
+      }
+      .sx-head {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 14px 14px 0 18px;
+      }
+      .sx-head svg {
+        flex: none;
+        width: 20px;
+        height: 20px;
+      }
+      .sx-head h2 {
+        flex: 1;
+        margin: 0;
+        font: inherit;
+        font-size: 13px;
+      }
+      .sx-close {
+        width: 32px;
+        height: 32px;
+        padding: 0;
+        border: 1px solid var(--hairline);
+        background: transparent;
+        cursor: pointer;
+        display: grid;
+        place-items: center;
+      }
+      .sx-close svg {
+        width: 10px;
+        height: 10px;
+      }
+      .sx-body {
+        padding: 10px 18px 18px;
+      }
+      .sx-lede {
+        margin: 0 0 16px;
+        max-width: 64ch;
+        color: rgba(244, 243, 232, 0.78);
+      }
+      .sx-label {
+        margin: 0 0 6px;
+        color: var(--subtle);
+      }
+      .sx-seg {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        margin: 0 0 14px;
+        padding: 0;
+        border: 0;
+      }
+      .sx-seg label {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        padding: 8px 10px;
+        border: 1px solid var(--rule);
+        color: rgba(244, 243, 232, 0.66);
+        cursor: pointer;
+        transition: color 160ms var(--ease-out), background-color 160ms var(--ease-out);
+      }
+      .sx-seg label + label {
+        border-left: 0;
+      }
+      .sx-seg label:has(input:checked) {
+        background: var(--raised);
+        border-color: var(--text);
+        color: var(--text);
+      }
+      .sx-seg label:has(input:checked) + label {
+        border-left: 0;
+      }
+      .sx-seg label:has(input:focus-visible) {
+        outline: 1.5px solid var(--accent);
+        outline-offset: 2px;
+      }
+      .sx-seg input {
+        position: absolute;
+        inset: 0;
+        margin: 0;
+        appearance: none;
+        cursor: pointer;
+      }
+      .sx-seg small {
+        font: inherit;
+        color: var(--subtle);
+      }
+      .sx-state {
+        display: grid;
+        grid-template-columns: 8px 1fr;
+        gap: 4px 10px;
+        align-items: baseline;
+        margin: 0 0 16px;
+        padding: 10px 12px;
+        border: 1px solid var(--hairline);
+        background: var(--field);
+      }
+      .sx-state::before {
+        content: "";
+        width: 8px;
+        height: 8px;
+        background: var(--value);
+        transform: translateY(1px);
+      }
+      .sx-state[data-tone="ok"]::before {
+        background: var(--accent);
+      }
+      .sx-state[data-tone="info"]::before {
+        background: var(--subtle);
+      }
+      .sx-state strong {
+        font-weight: inherit;
+      }
+      .sx-state span {
+        grid-column: 2;
+        color: rgba(244, 243, 232, 0.72);
+      }
+      .sx-steps {
+        margin: 0 0 18px;
+        padding: 0;
+        list-style: none;
+        counter-reset: step;
+      }
+      .sx-steps li {
+        counter-increment: step;
+        display: grid;
+        grid-template-columns: 28px 1fr;
+        gap: 0 6px;
+        padding: 7px 0;
+        border-top: 1px solid var(--hairline);
+      }
+      .sx-steps li:last-child {
+        border-bottom: 1px solid var(--hairline);
+      }
+      .sx-steps li::before {
+        content: counter(step, decimal-leading-zero);
+        color: var(--value);
+      }
+      .sx-steps li {
+        color: rgba(244, 243, 232, 0.78);
+      }
+      .sx-steps p {
+        margin: 0;
+      }
+      .sx-steps strong,
+      .sx-note strong {
+        font-weight: inherit;
+        color: var(--text);
+      }
+      .sx-steps code,
+      .sx-note code {
+        font: inherit;
+        color: var(--value);
+      }
+      .sx-steps em {
+        font-style: normal;
+        color: var(--subtle);
+      }
+      .sx-url {
+        grid-column: 2;
+        display: flex;
+        align-items: stretch;
+        gap: 6px;
+        margin-top: 6px;
+      }
+      .sx-url code {
+        flex: 1;
+        min-width: 0;
+        padding: 5px 8px;
+        overflow-x: auto;
+        white-space: nowrap;
+        border: 1px solid var(--hairline);
+        background: var(--field);
+        color: var(--value);
+        font: inherit;
+        user-select: all;
+        scrollbar-width: none;
+      }
+      .sx-copy {
+        flex: none;
+        min-width: 64px;
+        min-height: 28px;
+        padding: 4px 10px;
+        border: 1px solid var(--rule);
+        background: transparent;
+        cursor: pointer;
+      }
+      .sx-copy[data-done] {
+        border-color: var(--accent);
+        color: var(--accent);
+      }
+      .sx-download {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        min-height: 44px;
+        padding: 0 14px;
+        background: var(--text);
+        color: var(--surface);
+        text-decoration: none;
+      }
+      .sx-download svg {
+        flex: none;
+        width: 12px;
+        height: 12px;
+      }
+      .sx-download span:last-child {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        opacity: 0.66;
+      }
+      .sx-note {
+        margin: 12px 0 0;
+        color: var(--subtle);
+      }
+      .sx-note a,
+      .sx-foot a {
+        color: var(--accent);
+      }
+      .sx-foot {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px 14px;
+        margin: 0;
+        padding: 10px 18px 14px;
+        border-top: 1px solid var(--hairline);
+        color: var(--subtle);
+      }
+      .sx-foot code {
+        font: inherit;
+        color: rgba(244, 243, 232, 0.72);
+      }
+      .sx [data-for]:not([data-for~="all"]) {
+        display: none;
+      }
+      .sx[data-browser="chromium"] [data-for~="chromium"],
+      .sx[data-browser="firefox"] [data-for~="firefox"] {
+        display: revert;
+      }
+      .sx-steps li[data-for] {
+        display: none;
+      }
+      .sx[data-browser="chromium"] li[data-for~="chromium"],
+      .sx[data-browser="firefox"] li[data-for~="firefox"] {
+        display: grid;
+      }
+      @media (max-width: 479px) {
+        .sx {
+          width: calc(100vw - 16px);
+          max-height: calc(100dvh - 16px);
+        }
+        .sx-head {
+          padding-left: 14px;
+        }
+        .sx-body {
+          padding: 10px 14px 14px;
+        }
+        .sx-foot {
+          padding: 10px 14px 14px;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .sx,
+        .sx:not([open]) {
+          transform: none;
+        }
+        @starting-style {
+          .sx[open] {
+            transform: none;
+          }
+        }
+        #ca-send:active,
+        #ca-toggle:not(:disabled):active,
+        .sx-copy:active,
+        .sx-close:active,
+        .sx-download:active {
+          transform: none;
+        }
+      }
     </style>
   </head>
   <body>
@@ -266,10 +650,84 @@
       <p id="ca-status" role="status" data-state="loading">
         <span id="ca-state">Loading</span> <span id="ca-notice"></span>
       </p>
-      <button id="ca-toggle" type="button" aria-expanded="false" aria-controls="ca-panel" disabled>
-        Controls
-      </button>
+      <div class="ca-actions">
+        <button id="ca-send" type="button" aria-haspopup="dialog" aria-controls="sx">Send images</button>
+        <button id="ca-toggle" type="button" aria-expanded="false" aria-controls="ca-panel" disabled>
+          Controls
+        </button>
+      </div>
     </header>
+    <dialog id="sx" class="sx" aria-labelledby="sx-title" data-browser="chromium">
+      <div class="sx-head">
+        <svg viewBox="0 0 16 16" aria-hidden="true" shape-rendering="crispEdges">
+          <rect width="16" height="16" fill="#101114" />
+          <rect x="2" y="11" width="3" height="3" fill="#939e7a" opacity=".55" />
+          <rect x="2" y="7" width="3" height="3" fill="#939e7a" opacity=".35" />
+          <rect x="6" y="11" width="3" height="3" fill="#939e7a" opacity=".35" />
+          <path d="M7 3h6v6h-2V6.4L5.7 11.7 4.3 10.3 9.6 5H7z" fill="#f4f3e8" />
+          <rect x="11" y="11" width="3" height="3" fill="#3fb6af" />
+        </svg>
+        <h2 id="sx-title">Send images from other sites</h2>
+        <button class="sx-close" type="button" data-close aria-label="Close">
+          <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1 1l8 8M9 1L1 9" stroke="currentColor" stroke-width="1.5" /></svg>
+        </button>
+      </div>
+      <div class="sx-body">
+        <p class="sx-lede">
+          The Send to ASCII extension adds a right-click item to images on any page. Where a site blocks that menu,
+          click its toolbar button and pick the image instead. It opens here, in this tab.
+        </p>
+
+        <p class="sx-label" id="sx-browser-label">Your browser</p>
+        <fieldset class="sx-seg" aria-labelledby="sx-browser-label">
+          <label><input type="radio" name="sx-browser" value="chromium" checked />Chrome, Edge, Brave, Arc<small>Chromium 121 or later</small></label>
+          <label><input type="radio" name="sx-browser" value="firefox" />Firefox, Zen<small>Firefox 140 or later</small></label>
+        </fieldset>
+
+        <p class="sx-state" id="sx-state" role="status" data-tone="warn">
+          <strong id="sx-state-title"></strong>
+          <span id="sx-state-body"></span>
+        </p>
+
+        <ol class="sx-steps">
+          <li data-for="chromium"><p>Download the ZIP below and unzip it. Keep the folder somewhere it will stay; the browser loads it from there.</p></li>
+          <li data-for="chromium">
+            <p>Open the extensions page in a new tab. <em>Browsers block links to it, so paste it.</em></p>
+            <div class="sx-url"><code>chrome://extensions</code><button class="sx-copy" type="button" data-copy="chrome://extensions">Copy</button></div>
+          </li>
+          <li data-for="chromium"><p>Turn on <strong>Developer mode</strong>, top right.</p></li>
+          <li data-for="chromium"><p>Choose <strong>Load unpacked</strong> and select the unzipped <code>send-to-ascii-chromium</code> folder.</p></li>
+          <li data-for="firefox"><p>Download the ZIP below. Leave it zipped.</p></li>
+          <li data-for="firefox">
+            <p>Open the debugging page in a new tab. <em>Firefox blocks links to it, so paste it.</em></p>
+            <div class="sx-url"><code>about:debugging#/runtime/this-firefox</code><button class="sx-copy" type="button" data-copy="about:debugging#/runtime/this-firefox">Copy</button></div>
+          </li>
+          <li data-for="firefox"><p>Choose <strong>Load Temporary Add-on</strong> and select the ZIP.</p></li>
+          <li data-for="firefox"><p>Allow it on this site if Firefox asks. Its toolbar menu has the button.</p></li>
+          <li data-for="chromium firefox"><p>Right-click an image anywhere and choose <strong>Send to ASCII</strong>. Or press <code id="sx-keys">Alt+Shift+A</code> and click one.</p></li>
+        </ol>
+
+        <a class="sx-download" id="sx-download" href="downloads/send-to-ascii-chromium.zip" download>
+          <span id="sx-download-label">Download for Chrome</span>
+          <span><span id="sx-download-size">21 KB</span><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v8M2.5 5.5 6 9l3.5-3.5M1 11h10" fill="none" stroke="currentColor" stroke-width="1.5" /></svg></span>
+        </a>
+        <p class="sx-note" data-for="firefox">
+          A permanent Firefox install needs a copy signed by Mozilla, which this one is not yet. Developer Edition,
+          Nightly and ESR can keep it after setting <code>xpinstall.signatures.required</code> to false in
+          <code>about:config</code>. Zen is built on Firefox but has not been tested here.
+        </p>
+        <p class="sx-note" data-for="chromium">
+          Chrome may remind you that developer extensions are on. That is expected for a build from outside the store.
+        </p>
+      </div>
+      <p class="sx-foot">
+        <span>v<span id="sx-version">1.0.0</span></span>
+        <span>sha256 <code id="sx-hash" title="">f43a388c…1a20</code></span>
+        <a href="downloads/SHA256SUMS">Checksums</a>
+        <a href="https://github.com/vedalkenDev/ascii-image-generator/tree/main/extension">Source</a>
+        <span>Nothing is uploaded. Images go from the page straight to this tab.</span>
+      </p>
+    </dialog>
     <!-- Before the canvas: the canvas keeps Tab for itself, so anything after it is unreachable by keyboard. -->
     <section id="ca-panel" aria-label="Controls" hidden></section>
     <input
@@ -280,6 +738,109 @@
       accept="image/*,.svg,.png,.jpg,.jpeg,.webp,.gif,.bmp,.tif,.tiff"
     />
     <canvas id="the_canvas_id" aria-label="Archive preview"></canvas>
+    <link data-trunk rel="copy-dir" href="downloads" />
+    <script>
+      // Send images dialog. Plain script: it works before the app has loaded.
+      (() => {
+        const dialog = document.getElementById("sx");
+        const opener = document.getElementById("ca-send");
+        const $ = (id) => document.getElementById(id);
+        const NAMES = { chromium: "Chrome", firefox: "Firefox" };
+        let listing = null;
+
+        const kb = (n) => `${Math.max(1, Math.round(n / 1024))} KB`;
+
+        function render() {
+          const browser = dialog.dataset.browser;
+          const file = listing?.files.find((f) => f.browser === browser);
+          const name = `send-to-ascii-${browser}.zip`;
+          $("sx-download").href = `downloads/${name}`;
+          $("sx-download-label").textContent = `Download for ${NAMES[browser]}`;
+          $("sx-download-size").textContent = file ? kb(file.bytes) : "ZIP";
+          if (listing) $("sx-version").textContent = listing.version;
+          if (file) {
+            $("sx-hash").textContent = `${file.sha256.slice(0, 8)}…${file.sha256.slice(-4)}`;
+            $("sx-hash").title = file.sha256;
+          }
+
+          const installed = document.documentElement.dataset.sendToAsciiExtension;
+          const phone = /Android|iPhone|iPad|Mobi/i.test(navigator.userAgent);
+          let tone, title, body;
+          if (installed) {
+            tone = "ok";
+            title = `Installed, v${installed}`;
+            body = "Right-click an image on any site, or pick one from the toolbar button.";
+          } else if (phone) {
+            tone = "info";
+            title = "Needs a desktop browser";
+            body = "Phone browsers do not run this extension. Open this page on a computer.";
+          } else if (browser === "firefox") {
+            tone = "warn";
+            title = "Temporary install";
+            body = "Firefox removes unsigned add-ons when it restarts, so you load it again after each restart.";
+          } else {
+            tone = "warn";
+            title = "Developer install";
+            body = "Not in the Chrome Web Store yet. Loaded unpacked, it stays installed across restarts.";
+          }
+          $("sx-state").dataset.tone = tone;
+          $("sx-state-title").textContent = title;
+          $("sx-state-body").textContent = body;
+        }
+
+        const firefox = /\bFirefox\//.test(navigator.userAgent);
+        dialog.dataset.browser = firefox ? "firefox" : "chromium";
+        dialog.querySelector(`input[value="${dialog.dataset.browser}"]`).checked = true;
+        if (/Mac/.test(navigator.platform)) $("sx-keys").textContent = "Option+Shift+A";
+
+        dialog.addEventListener("change", (e) => {
+          if (e.target.name !== "sx-browser") return;
+          dialog.dataset.browser = e.target.value;
+          render();
+        });
+
+        dialog.addEventListener("click", async (e) => {
+          // A click on the dialog box itself, not its content, is the backdrop.
+          if (e.target === dialog || e.target.closest("[data-close]")) {
+            dialog.close();
+            return;
+          }
+          const copy = e.target.closest("[data-copy]");
+          if (!copy) return;
+          let ok = false;
+          try {
+            await navigator.clipboard.writeText(copy.dataset.copy);
+            ok = true;
+          } catch {
+            const code = copy.previousElementSibling;
+            getSelection().selectAllChildren(code);
+          }
+          copy.textContent = ok ? "Copied" : "Press copy";
+          copy.toggleAttribute("data-done", ok);
+          clearTimeout(copy._t);
+          copy._t = setTimeout(() => {
+            copy.textContent = "Copy";
+            copy.removeAttribute("data-done");
+          }, 1600);
+        });
+
+        dialog.addEventListener("close", () => opener.focus());
+
+        opener.addEventListener("click", () => {
+          render();
+          dialog.showModal();
+          if (!listing) {
+            fetch("downloads/send-to-ascii.json")
+              .then((r) => (r.ok ? r.json() : null))
+              .then((data) => {
+                listing = data;
+                render();
+              })
+              .catch(() => {});
+          }
+        });
+      })();
+    </script>
     <link data-trunk rel="rust" data-wasm-opt="0" />
   </body>
 </html>

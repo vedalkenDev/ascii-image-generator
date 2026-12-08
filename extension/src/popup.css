@@ -1,0 +1,137 @@
+:root {
+  --surface: #050508;
+  --raised: #16191d;
+  --press: #242a30;
+  --text: #f4f3e8;
+  --subtle: #a4ae8c;
+  --accent: #3fb6af;
+  --value: #c18d5d;
+  --error: #e0705e;
+  --rule: rgba(244, 243, 232, 0.38);
+  --hairline: rgba(244, 243, 232, 0.14);
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--surface); }
+body {
+  width: 320px;
+  color: var(--text);
+  font: 12px/1.45 ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  -webkit-font-smoothing: antialiased;
+}
+::selection { background: var(--accent); color: var(--surface); }
+:focus-visible { outline: 1.5px solid var(--accent); outline-offset: 2px; }
+h1, p { margin: 0; font: inherit; }
+[hidden] { display: none !important; }
+
+.head {
+  display: grid;
+  grid-template-columns: 16px 1fr auto;
+  align-items: center;
+  gap: 10px;
+  height: 40px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--hairline);
+}
+.glyph { width: 16px; height: 16px; display: block; }
+.version { color: var(--subtle); font-variant-numeric: tabular-nums; }
+
+main { padding: 14px; display: grid; gap: 12px; }
+
+button {
+  font: inherit;
+  color: var(--text);
+  background: transparent;
+  border: 1px solid var(--rule);
+  border-radius: 0;
+  min-height: 28px;
+  padding: 4px 10px;
+  cursor: pointer;
+  text-align: left;
+  transition: transform 160ms var(--ease-out), background-color 120ms ease, border-color 120ms ease;
+}
+button:active:not(:disabled) { transform: scale(0.97); }
+button:disabled { cursor: default; opacity: 0.45; }
+@media (hover: hover) and (pointer: fine) {
+  button:hover:not(:disabled) { border-color: var(--text); }
+  .primary:hover:not(:disabled) { background: var(--press); }
+}
+
+.primary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 40px;
+  padding: 0 12px;
+  background: var(--raised);
+  border-color: var(--text);
+}
+kbd {
+  font: inherit;
+  color: var(--subtle);
+  padding: 1px 5px;
+  border: 1px solid var(--hairline);
+  font-variant-numeric: tabular-nums;
+}
+.hint { color: var(--subtle); text-wrap: pretty; }
+
+.status {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--hairline);
+  background: #0b0c0f;
+}
+.status-head { display: grid; grid-template-columns: 8px 1fr; align-items: center; gap: 10px; }
+.mark { width: 8px; height: 8px; background: var(--subtle); }
+.status[data-state="pending"] .mark { background: var(--value); animation: blink 640ms steps(2, jump-none) infinite; }
+.status[data-state="sent"] .mark { background: var(--accent); }
+.status[data-state="error"] .mark { background: var(--error); }
+@keyframes blink { from { opacity: 1; } to { opacity: 0.25; } }
+.status-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.status-body { color: var(--subtle); padding-left: 18px; text-wrap: pretty; overflow-wrap: anywhere; }
+.status-body:empty { display: none; }
+.status[data-state="error"] .status-body { color: #f0b2a6; }
+.status-body b { color: var(--value); font-weight: 400; }
+.status-actions { display: flex; flex-wrap: wrap; gap: 6px; padding-left: 18px; }
+.status-actions:empty { display: none; }
+.status-actions button { margin-top: 4px; }
+
+/* The status block settles in rather than popping. */
+.status { transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out); }
+@starting-style { .status { opacity: 0; transform: translateY(4px); } }
+
+.access { display: grid; gap: 8px; padding: 10px 12px 12px; border: 1px solid var(--value); }
+.access p { color: var(--text); }
+.access button { justify-self: start; border-color: var(--value); }
+
+.foot {
+  display: grid;
+  gap: 6px;
+  padding: 12px 14px 14px;
+  border-top: 1px solid var(--hairline);
+  color: var(--subtle);
+}
+.link {
+  justify-self: start;
+  border: 0;
+  padding: 0;
+  min-height: 24px;
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .link:hover:not(:disabled) { color: var(--text); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button:active:not(:disabled) { transform: none; }
+  .status { transition-property: opacity; }
+  @starting-style { .status { transform: none; } }
+  .status[data-state="pending"] .mark { animation: none; opacity: 0.6; }
+}

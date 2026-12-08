@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="color-scheme" content="dark" />
+    <title>Send to ASCII</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header class="head">
+      <svg class="glyph" viewBox="0 0 16 16" aria-hidden="true"><use href="#glyph" /></svg>
+      <h1>Send to ASCII</h1>
+      <span class="version" id="version"></span>
+    </header>
+
+    <main>
+      <button class="primary" id="pick" type="button">
+        <span>Pick an image on this page</span>
+        <kbd id="shortcut" hidden></kbd>
+      </button>
+      <p class="hint" id="hint">Or right-click any image and choose Send to ASCII. Pick works where a site replaces the right-click menu.</p>
+
+      <section class="status" id="status" data-state="idle" aria-live="polite" hidden>
+        <div class="status-head">
+          <span class="mark" aria-hidden="true"></span>
+          <p class="status-title" id="status-title"></p>
+        </div>
+        <p class="status-body" id="status-body"></p>
+        <div class="status-actions" id="status-actions"></div>
+      </section>
+
+      <section class="access" id="access" hidden>
+        <p>The extension needs access to the generator site to hand images over.</p>
+        <button type="button" id="grant">Allow access to the generator</button>
+      </section>
+    </main>
+
+    <footer class="foot">
+      <button type="button" class="link" id="open">Open the generator</button>
+      <span>Images go straight to your generator tab. Nothing is uploaded.</span>
+    </footer>
+
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+      <symbol id="glyph" viewBox="0 0 16 16">
+        <rect width="16" height="16" fill="#050508" />
+        <g fill="#939e7a" opacity=".55">
+          <rect x="1" y="7" width="2" height="2" /><rect x="1" y="10" width="2" height="2" /><rect x="1" y="13" width="2" height="2" />
+          <rect x="4" y="13" width="2" height="2" /><rect x="7" y="13" width="2" height="2" /><rect x="4" y="10" width="2" height="2" />
+        </g>
+        <g fill="#f4f3e8">
+          <rect x="7" y="1" width="2" height="2" /><rect x="10" y="1" width="2" height="2" /><rect x="13" y="1" width="2" height="2" />
+          <rect x="13" y="4" width="2" height="2" /><rect x="13" y="7" width="2" height="2" />
+          <rect x="10" y="4" width="2" height="2" /><rect x="7" y="7" width="2" height="2" />
+        </g>
+        <rect x="4" y="10" width="2" height="2" fill="#3fb6af" />
+      </symbol>
+    </svg>
+    <script src="popup.js"></script>
+  </body>
+</html>

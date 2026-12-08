@@ -3,6 +3,7 @@
 mod ascii;
 mod design_system;
 mod first_look;
+mod inbox;
 mod io;
 mod panel;
 mod specimen;
@@ -1052,6 +1053,7 @@ fn install_web_still_hooks(tx: Sender<Job>, ctx: egui::Context) {
     let Some(document) = window.document() else {
         return;
     };
+    inbox::listen(tx.clone(), ctx.clone());
 
     if let Some(el) = document.get_element_by_id("still-input") {
         if let Ok(input) = el.dyn_into::<HtmlInputElement>() {

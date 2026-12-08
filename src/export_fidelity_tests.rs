@@ -256,3 +256,59 @@ fn ink_on_paper_export_matches_the_preview() {
     let (mean, worst, _) = compare_on(c, r, &grid, s.mark, "ink-200-2048", 2048, (1, 1));
     assert!(mean < 2.0 && worst < 16.0, "Ink preview on a 2048 GPU drifts from the export: mean {mean:.2} worst {worst:.2}");
 }
+
+/// Mean tone of each `block` x `block` cell patch, from 0 (ground) to 1
+/// (`ink`), measured on the red channel over whole pixels.
+fn patch_tones(img: &RgbaImage, cols: u32, rows: u32, block: u32, ink: u8) -> Vec<f32> {
+    let (w, h) = img.dimensions();
+    let mut out = Vec::new();
+    for by in 0..rows / block {
+        for bx in 0..cols / block {
+            let (x0, x1) = (bx * block * w / cols, (bx + 1) * block * w / cols);
+            let (y0, y1) = (by * block * h / rows, (by + 1) * block * h / rows);
+            let mut sum = 0.0;
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    sum += img.get_pixel(x, y).0[0] as f32;
+                }
+            }
+            let mean = sum / ((x1 - x0) * (y1 - y0)) as f32;
+            out.push((mean - GROUND.r() as f32) / (ink as f32 - GROUND.r() as f32));
+        }
+    }
+    out
+}
+
+/// An even field of marks has to read as an even tone at any preview size.
+/// A one-texel-per-mark texture stretched with nearest filtering drops or
+/// doubles whole texel rows and columns in slow bands, so a field of stipple
+/// dots turned into a plaid of solid, striped and dotted tiles.
+#[test]
+fn even_cell_fields_preview_without_beat_patterns() {
+    let cream = [0xf4, 0xf3, 0xe8];
+    let (cols, rows) = (400u32, 300u32);
+    let dots = vec![Cell { ink: None, ch: ascii::STIPPLE_DOT, color: cream }; (cols * rows) as usize];
+    let checker: Vec<Cell> = (0..cols * rows)
+        .map(|i| Cell { ink: None, ch: if (i % cols + i / cols) % 2 == 0 { '█' } else { ' ' }, color: cream })
+        .collect();
+    let solid = vec![Cell { ink: None, ch: '█', color: cream }; (cols * rows) as usize];
+    // Phone, laptop and 2x widths, shrinking and enlarging the grid.
+    for w in [333u32, 517, 790, 1013, 1580, 2390] {
+        let h = w * rows / cols;
+        for (name, grid, tone) in [("dots", &dots, 4.0 / 9.0), ("checker", &checker, 0.5)] {
+            let img = preview_pixels(cols, rows, grid, Mark::Cells, w, h, 8192);
+            let tones = patch_tones(&img, cols, rows, 10, cream[0]);
+            let (lo, hi) = tones.iter().fold((f32::MAX, f32::MIN), |(lo, hi), &t| (lo.min(t), hi.max(t)));
+            let mean = tones.iter().sum::<f32>() / tones.len() as f32;
+            assert!(
+                hi - lo < 0.06 && (mean - tone).abs() < 0.03,
+                "{name} at {w}x{h}: 10-cell patches range {lo:.3}..{hi:.3}, mean {mean:.3}, want an even {tone:.3}"
+            );
+        }
+        // Abutting cells of one colour leave no seam of ground between them.
+        let img = preview_pixels(cols, rows, &solid, Mark::Cells, w, h, 8192);
+        let seams = img.pixels().filter(|p| p.0[..3] != cream).count();
+        assert_eq!(seams, 0, "solid cells at {w}x{h} show {seams} off-colour pixels");
+    }
+}
+

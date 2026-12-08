@@ -2925,7 +2925,7 @@ mod perf_bench {
         let img = ascii::working_copy(photo(4000, 3000));
         let ctx = egui::Context::default();
         install_fonts(&ctx);
-        for cols in [80u32, 200, 400] {
+        for cols in [80u32, 150, 400, 700] {
             for mark in [Mark::Cells, Mark::Chars] {
                 let mut s = Settings::default();
                 Look::Visor.apply(&mut s);
@@ -2942,7 +2942,8 @@ mod perf_bench {
                 let mut tex: Option<egui::TextureHandle> = None;
                 let mut draw = |ui: &egui::Ui, rect: Rect| {
                     if mark == Mark::Cells {
-                        let tex = tex.get_or_insert_with(|| mosaic_texture(ui.ctx(), "bench", c, r, &grid, usize::MAX));
+                        let size = [rect.width() as usize, rect.height() as usize];
+                        let tex = tex.get_or_insert_with(|| preview_texture(ui.ctx(), c, r, &grid, size));
                         paint_texture(ui, rect, tex);
                     } else {
                         let m = cache.get_or_insert_with(|| Arc::new(glyph_mesh(ui, rect, c, r, &grid)));
@@ -2951,6 +2952,12 @@ mod perf_bench {
                 };
                 let first = frame_ms(&ctx, &mut draw);
                 let steady = (0..5).map(|_| frame_ms(&ctx, &mut draw)).sum::<f64>() / 5.0;
+                if mark == Mark::Cells {
+                    // The same 1200x900 preview on a 2x display.
+                    let t = Instant::now();
+                    let _ = io::cells_rgba_at(c, r, &grid, 2400, 1800);
+                    println!("cols {cols:>3} cells at 2400x1800: {:7.2}ms", t.elapsed().as_secs_f64() * 1000.0);
+                }
                 println!(
                     "cols {cols:>3} {:>5}: {}x{} sample {sample_ms:6.2}ms convert {convert_ms:6.2}ms frame1 {first:7.2}ms steady {steady:7.2}ms",
                     if mark == Mark::Cells { "cells" } else { "chars" }, c, r

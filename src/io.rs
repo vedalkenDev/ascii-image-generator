@@ -553,26 +553,45 @@ pub fn paper_rgba_fit(cols: u32, rows: u32, grid: &[Cell], max_side: u32) -> Rgb
 /// not a whole number of pixels per cell, and those slow bands beat against
 /// dots and dither as a plaid.
 pub fn cells_rgba_at(cols: u32, rows: u32, grid: &[Cell], w: u32, h: u32) -> RgbaImage {
-    let (cols, w, h) = (cols.max(1), w.max(1), h.max(1));
-    let (xs, ys) = (coverage(cols, w), coverage(rows.max(1), h));
+    let (cols, rows, w, h) = (cols.max(1), rows.max(1), w.max(1), h.max(1));
+    let (xs, ys) = (coverage(cols, w), coverage(rows, h));
     let ground = [0x05, 0x05, 0x08].map(|v: u8| v as f32);
     let mut img = RgbaImage::new(w, h);
-    for (px, (y, x)) in img.pixels_mut().zip((0..h as usize).flat_map(|y| (0..w as usize).map(move |x| (y, x)))) {
-        let mut acc = ground;
+    let stride = w as usize * 4;
+    // Coverage is separable: blend each pixel row's cell rows per column, once
+    // for full cells and once for dots, then blend those across each pixel.
+    let (mut full, mut dots) = (vec![[0f32; 3]; cols as usize], vec![[0f32; 3]; cols as usize]);
+    for y in 0..h as usize {
+        if y > 0 && ys[y] == ys[y - 1] {
+            img.as_mut().copy_within((y - 1) * stride..y * stride, y * stride);
+            continue;
+        }
+        full.fill([0.0; 3]);
+        dots.fill([0.0; 3]);
         for &(row, fy, dot_y) in &ys[y] {
-            for &(col, fx, dot_x) in &xs[x] {
-                let cell = &grid[(row * cols + col) as usize];
-                let a = match cell.ch {
+            let cells = &grid[(row * cols) as usize..][..cols as usize];
+            for (c, cell) in cells.iter().enumerate() {
+                let (acc, a) = match cell.ch {
                     ' ' => continue,
-                    crate::ascii::STIPPLE_DOT => dot_x * dot_y,
-                    _ => fx * fy,
+                    crate::ascii::STIPPLE_DOT => (&mut dots[c], dot_y),
+                    _ => (&mut full[c], fy),
                 };
-                for c in 0..3 {
-                    acc[c] += (cell.color[c] as f32 - ground[c]) * a;
+                for k in 0..3 {
+                    acc[k] += (cell.color[k] as f32 - ground[k]) * a;
                 }
             }
         }
-        *px = image::Rgba([acc[0].round() as u8, acc[1].round() as u8, acc[2].round() as u8, 255]);
+        let line = &mut img.as_mut()[y * stride..][..stride];
+        for (px, xs) in line.chunks_exact_mut(4).zip(&xs) {
+            let mut acc = ground;
+            for &(col, fx, dot_x) in xs {
+                let (f, d) = (full[col as usize], dots[col as usize]);
+                for k in 0..3 {
+                    acc[k] += f[k] * fx + d[k] * dot_x;
+                }
+            }
+            px.copy_from_slice(&[acc[0].round() as u8, acc[1].round() as u8, acc[2].round() as u8, 255]);
+        }
     }
     img
 }

@@ -294,7 +294,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            cols: 80,
+            cols: 150,
             charset: Charset::Blocks,
             mark: Mark::Cells,
             shade_cells: false,
@@ -383,9 +383,12 @@ fn paper_deposits(cols: usize, coverage: &[f32]) -> Vec<f32> {
     deposits
 }
 
+/// Detail the controls offer and sampling honours, in columns.
+pub const COLUMNS: std::ops::RangeInclusive<u32> = 16..=700;
+
 /// Ink uses twice the detail grid on each axis, independently of glyph limits.
 pub fn sampling_cols(s: &Settings) -> u32 {
-    s.cols.clamp(8, 400) * if s.look == Look::InkPaper { 2 } else { 1 }
+    s.cols.clamp(*COLUMNS.start(), *COLUMNS.end()) * if s.look == Look::InkPaper { 2 } else { 1 }
 }
 
 pub struct Samples {
@@ -1227,14 +1230,14 @@ mod tests {
     fn paper_detail_is_finer_and_bounded_without_changing_glyph_sampling() {
         let img = RgbaImage::from_pixel(24, 18, image::Rgba([128; 4]));
         let mut s = Preset::InkPaper.settings();
-        for (detail, expected) in [(8, 16), (320, 640), (400, 800), (1000, 800)] {
+        for (detail, expected) in [(8, 32), (320, 640), (700, 1400), (1000, 1400)] {
             s.cols = detail;
             let samples = sample_image(&img, &s);
             assert_eq!(samples.cols, expected);
             assert_eq!(samples.rgb.len(), (samples.cols * samples.rows) as usize);
         }
         Look::Stipple.apply(&mut s);
-        assert_eq!(sample_image(&img, &s).cols, 400);
+        assert_eq!(sample_image(&img, &s).cols, 700);
     }
 
     #[test]

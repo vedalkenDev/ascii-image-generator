@@ -6,14 +6,12 @@
 
 use std::ops::RangeInclusive;
 
-use crate::ascii::{ColorKind, Look, Mark, Preset, Settings};
+use crate::ascii::{ColorKind, Look, Mark, Preset, Settings, COLUMNS};
 use crate::io::ExportKind;
 use crate::{reset_tuning, App, COLOURS};
 
 #[cfg(target_arch = "wasm32")]
 pub mod web;
-
-pub const COLUMNS: RangeInclusive<u32> = 16..=400;
 
 /// Save formats in the order both surfaces list them.
 pub const SAVES: [ExportKind; 6] = [

@@ -47,7 +47,7 @@ The sidebar asks four things in order: **Look**, **Colour**, **Detail**, **Save*
 
 - **Look**: pick a pattern from the thumbnails, then **Cells** (square mosaic, the default), **Shaded** (cells that show glyph density) or **Chars** (glyphs).
 - **Colour**: one row of palette swatches (**Source**, **Spectrum**, **Amber**, **Sage**, **Cream**, **Teal**, **Coral**, **Duo**). Hover a swatch for its name. Colour stays put when you switch looks.
-- **Detail**: columns, **16–400**, default **80**.
+- **Detail**: columns, **16–700**, default **150**.
 - **Save**: PNG, SVG, TXT, JPEG, WEBP, ANSI, plus copy text or image.
 
 ## Looks and colour

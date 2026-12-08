@@ -674,7 +674,7 @@ impl App {
 
         }
         section(ui, "Detail", None);
-        if archive_dial_u32(ui, "columns", &mut self.settings.cols, 16..=400) {
+        if archive_dial_u32(ui, "columns", &mut self.settings.cols, ascii::COLUMNS) {
             self.dirty = true;
         }
 

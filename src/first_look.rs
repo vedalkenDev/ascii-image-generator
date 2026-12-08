@@ -4,16 +4,14 @@
 use crate::ascii::{Look, Preset, Settings};
 
 /// The opening treatment: block glyphs in the still's own colour, shaded by
-/// glyph density, at the full 400 columns so the mosaic reads as fine grain
-/// rather than coarse tiles. Auto levels stretch each still to its own range,
-/// so dark and flat photos open as readable as well-exposed ones without a
-/// tone pass of their own.
+/// glyph density, at the default detail. Auto levels stretch each still to
+/// its own range, so dark and flat photos open as readable as well-exposed
+/// ones without a tone pass of their own.
 pub fn lead() -> Settings {
     let mut s = Settings::default();
     Look::Blocks.apply(&mut s);
     s.shade_cells = true;
     s.auto_levels = true;
-    s.cols = 400;
     s
 }
 

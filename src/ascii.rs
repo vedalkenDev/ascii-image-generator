@@ -24,7 +24,7 @@ const AMBER_RGB: [u8; 3] = [0xc1, 0x8d, 0x5d];
 pub const STIPPLE_DOT: char = '•';
 /// Share of a cell's width and height a stipple dot covers. The gutter keeps
 /// dense highlights reading as separate dots rather than a solid field.
-const DOT_SPAN: f32 = 2.0 / 3.0;
+pub const DOT_SPAN: f32 = 2.0 / 3.0;
 const STIPPLE_SHADOW: f32 = 0.2;
 /// Exponent on the tone above the shadow floor before diffusion. Below 1 it
 /// lifts mid-tones, which a dot covering under half its cell otherwise leaves

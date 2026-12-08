@@ -20,11 +20,7 @@ fn preview_pixels(cols: u32, rows: u32, grid: &[Cell], mark: Mark, w: u32, h: u3
     };
     let frame = ctx.run(input, |ctx| {
         egui::CentralPanel::default().show(ctx, |ui| match mark {
-            Mark::Cells => {
-                // The app asks for paper at the preview's own size; flat cells ignore it.
-                let side = if grid.first().is_some_and(|c| c.ink.is_some()) { w.max(h) as usize } else { usize::MAX };
-                texture = Some(mosaic_texture(ui.ctx(), "fidelity", cols, rows, grid, side))
-            }
+            Mark::Cells => texture = Some(preview_texture(ui.ctx(), cols, rows, grid, [w as usize, h as usize])),
             Mark::Chars => mesh = Some(glyph_mesh(ui, rect, cols, rows, grid)),
         });
     });
@@ -40,7 +36,7 @@ fn preview_pixels(cols: u32, rows: u32, grid: &[Cell], mark: Mark, w: u32, h: u3
             let tex = texture.unwrap();
             let image = image_of(tex.id());
             let [tw, th] = image.size;
-            let linear = grid.first().is_some_and(|c| c.ink.is_some());
+            let linear = grid.first().is_some_and(|c| c.ink.is_some()) || [tw, th] != [w as usize, h as usize];
             for y in 0..h {
                 for x in 0..w {
                     let u = (x as f32 + 0.5) / w as f32 * tw as f32;

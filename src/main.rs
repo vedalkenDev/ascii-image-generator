@@ -188,8 +188,8 @@ struct App {
     grid_gen: u64,
     source_gen: u64,
     preview: Option<(PreviewKey, Arc<egui::Mesh>)>,
-    /// Keyed by grid and, for Ink, the long side in device pixels it was drawn at.
-    mosaic: Option<(u64, usize, egui::TextureHandle)>,
+    /// Keyed by grid and the device pixels it was drawn at.
+    mosaic: Option<(u64, [usize; 2], egui::TextureHandle)>,
     /// One per look, in `Look::ALL` order, drawn from the fixed specimen so
     /// they exist before any upload and never depend on what was uploaded.
     thumbs: Option<(Settings, Arc<Vec<Thumb>>)>,
@@ -1799,16 +1799,14 @@ fn paint_preview(ui: &egui::Ui, rect: Rect, app: &mut App) {
         return;
     }
     if app.settings.mark == Mark::Cells {
-        // Ink draws its dots at the size they are shown; other cells are a
-        // texel each whatever the size.
-        let side = if app.grid.first().is_some_and(|c| c.ink.is_some()) {
-            (rect.width().max(rect.height()) * ui.ctx().pixels_per_point()).ceil() as usize
-        } else {
-            usize::MAX
-        };
-        if !app.mosaic.as_ref().is_some_and(|(gen, s, _)| (*gen, *s) == (app.grid_gen, side)) {
-            let tex = mosaic_texture(ui.ctx(), "preview", app.cols, app.rows, &app.grid, side);
-            app.mosaic = Some((app.grid_gen, side, tex));
+        // Drawn at the device pixels it covers, so the GPU shows it 1:1.
+        let ppp = ui.ctx().pixels_per_point();
+        let snap = |p: Pos2| Pos2::new((p.x * ppp).round() / ppp, (p.y * ppp).round() / ppp);
+        let rect = Rect::from_min_max(snap(rect.min), snap(rect.max));
+        let size = [(rect.width() * ppp).round().max(1.0) as usize, (rect.height() * ppp).round().max(1.0) as usize];
+        if !app.mosaic.as_ref().is_some_and(|(gen, s, _)| (*gen, *s) == (app.grid_gen, size)) {
+            let tex = preview_texture(ui.ctx(), app.cols, app.rows, &app.grid, size);
+            app.mosaic = Some((app.grid_gen, size, tex));
         }
         if let Some((_, _, tex)) = &app.mosaic {
             paint_texture(ui, rect, tex);
@@ -1842,6 +1840,21 @@ fn paint_preview(ui: &egui::Ui, rect: Rect, app: &mut App) {
     if let Some((_, mesh)) = &app.preview {
         ui.painter_at(rect).add(egui::Shape::Mesh(mesh.clone()));
     }
+}
+
+/// The Cells preview at `w` x `h` device pixels. Ink draws its own dots at
+/// that size and flat cells blend by area, so neither beats against the
+/// pixel grid. Past the GPU's texture limit it is drawn smaller and filtered up.
+fn preview_texture(ctx: &egui::Context, cols: u32, rows: u32, grid: &[Cell], [w, h]: [usize; 2]) -> egui::TextureHandle {
+    if grid.first().is_some_and(|c| c.ink.is_some()) {
+        return mosaic_texture(ctx, "preview", cols, rows, grid, w.max(h));
+    }
+    let fit = (ctx.input(|i| i.max_texture_side) as f32 / w.max(h) as f32).min(1.0);
+    let side = |v: usize| ((v as f32 * fit).round() as u32).max(1);
+    let img = io::cells_rgba_at(cols, rows, grid, side(w), side(h));
+    let filter = if fit < 1.0 { egui::TextureOptions::LINEAR } else { egui::TextureOptions::NEAREST };
+    let size = [img.width() as usize, img.height() as usize];
+    ctx.load_texture("preview", egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw()), filter)
 }
 
 /// One texel per cell; nearest filtering keeps hard cell edges at any zoom.

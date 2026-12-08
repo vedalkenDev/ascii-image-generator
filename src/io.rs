@@ -547,6 +547,59 @@ pub fn paper_rgba_fit(cols: u32, rows: u32, grid: &[Cell], max_side: u32) -> Rgb
     img
 }
 
+/// Flat Cells drawn at exactly `w` x `h` pixels, each pixel blending every
+/// mark it overlaps by the area it covers. Stretching a texel-per-cell
+/// texture instead drops or doubles whole texel rows wherever the size is
+/// not a whole number of pixels per cell, and those slow bands beat against
+/// dots and dither as a plaid.
+pub fn cells_rgba_at(cols: u32, rows: u32, grid: &[Cell], w: u32, h: u32) -> RgbaImage {
+    let (cols, w, h) = (cols.max(1), w.max(1), h.max(1));
+    let (xs, ys) = (coverage(cols, w), coverage(rows.max(1), h));
+    let ground = [0x05, 0x05, 0x08].map(|v: u8| v as f32);
+    let mut img = RgbaImage::new(w, h);
+    for (px, (y, x)) in img.pixels_mut().zip((0..h as usize).flat_map(|y| (0..w as usize).map(move |x| (y, x)))) {
+        let mut acc = ground;
+        for &(row, fy, dot_y) in &ys[y] {
+            for &(col, fx, dot_x) in &xs[x] {
+                let cell = &grid[(row * cols + col) as usize];
+                let a = match cell.ch {
+                    ' ' => continue,
+                    crate::ascii::STIPPLE_DOT => dot_x * dot_y,
+                    _ => fx * fy,
+                };
+                for c in 0..3 {
+                    acc[c] += (cell.color[c] as f32 - ground[c]) * a;
+                }
+            }
+        }
+        *px = image::Rgba([acc[0].round() as u8, acc[1].round() as u8, acc[2].round() as u8, 255]);
+    }
+    img
+}
+
+/// For each of `px` pixels along an axis of `cells` cells: the cells it
+/// overlaps, the share of the pixel each cell covers, and the share its
+/// stipple dot covers (a dot spans `DOT_SPAN` of its cell from the leading
+/// edge, as `inked_px` draws it).
+fn coverage(cells: u32, px: u32) -> Vec<Vec<(u32, f32, f32)>> {
+    let size = px as f64 / cells as f64;
+    let overlap = |a: f64, b: f64, p: f64| (b.min(p + 1.0) - a.max(p)).max(0.0) as f32;
+    (0..px)
+        .map(|p| {
+            let p = p as f64;
+            let first = ((p / size) as u32).min(cells - 1);
+            let last = (((p + 1.0) / size).ceil() as u32).clamp(first + 1, cells);
+            (first..last)
+                .map(|c| {
+                    let start = c as f64 * size;
+                    let dot = start + size * crate::ascii::DOT_SPAN as f64;
+                    (c, overlap(start, start + size, p), overlap(start, dot, p))
+                })
+                .collect()
+        })
+        .collect()
+}
+
 pub(crate) fn mosaic_cells(cols: u32, rows: u32, grid: &[Cell], mark: Mark) -> RgbaImage {
     let (cw, ch) = cell_px(cols, rows, mark);
     let mut img = RgbaImage::from_pixel(cols * cw, rows * ch, image::Rgba([0x05, 0x05, 0x08, 255]));

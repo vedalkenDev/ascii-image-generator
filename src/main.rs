@@ -1919,16 +1919,17 @@ fn glyph_mesh(ui: &egui::Ui, rect: Rect, cols: u32, rows: u32, grid: &[Cell]) ->
     // Stretch each glyph box to its cell so the art fills `rect` whatever its
     // aspect (a wide thumbnail would otherwise squeeze glyphs to the left).
     let natural = painter.layout_no_wrap("█".to_owned(), font.clone(), Color32::WHITE).size();
-    let scale = Vec2::new(
-        if natural.x > 0.0 { gw / natural.x } else { 1.0 },
-        if natural.y > 0.0 { gh / natural.y } else { 1.0 },
-    );
+    // Each cell spans from its snapped edge to the next one, so cells abut
+    // on device pixels with no sliver of ground between them.
+    let edges = |start: f32, step: f32, n: u32| (0..=n).map(|i| snap(start + i as f32 * step)).collect::<Vec<_>>();
+    let (xs, ys) = (edges(rect.left(), gw, cols), edges(rect.top(), gh, rows));
+    let per = |v: f32| if v > 0.0 { 1.0 / v } else { 1.0 };
+    let unit = Vec2::new(per(natural.x), per(natural.y));
     // Per glyph: its mesh relative to the cell origin, laid out once.
     let mut stamps: Vec<(char, egui::Mesh)> = Vec::new();
     let mut mesh = egui::Mesh::default();
-    let left = snap(rect.left());
     for y in 0..rows {
-        let top = snap(rect.top() + y as f32 * gh);
+        let (top, cell_h) = (ys[y as usize], ys[y as usize + 1] - ys[y as usize]);
         let row = (y * cols) as usize;
         for x in 0..cols as usize {
             let Some(cell) = grid.get(row + x) else { break };
@@ -1954,7 +1955,8 @@ fn glyph_mesh(ui: &egui::Ui, rect: Rect, cols: u32, rows: u32, grid: &[Cell]) ->
                 continue;
             }
             mesh.texture_id = stamp.texture_id;
-            let origin = Vec2::new(left + snap(x as f32 * gw), top);
+            let origin = Vec2::new(xs[x], top);
+            let scale = Vec2::new((xs[x + 1] - xs[x]) * unit.x, cell_h * unit.y);
             let color = Color32::from_rgb(cell.color[0], cell.color[1], cell.color[2]);
             let base = mesh.vertices.len() as u32;
             mesh.vertices.extend(stamp.vertices.iter().map(|v| egui::epaint::Vertex {

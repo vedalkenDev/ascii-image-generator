@@ -603,6 +603,12 @@ pub fn cells_rgba_at(cols: u32, rows: u32, grid: &[Cell], w: u32, h: u32) -> Rgb
 fn coverage(cells: u32, px: u32) -> Vec<Vec<(u32, f32, f32)>> {
     let size = px as f64 / cells as f64;
     let overlap = |a: f64, b: f64, p: f64| (b.min(p + 1.0) - a.max(p)).max(0.0) as f32;
+    // At two pixels a cell or less, the dot and its gutter cannot both show:
+    // area coverage folds their pitch into slow bands. Draw the dot at its
+    // mean share of the cell there, and blend back to the drawn dot by three
+    // pixels a cell, as a mipmap would.
+    let fade = (3.0 - size as f32).clamp(0.0, 1.0);
+    let span = crate::ascii::DOT_SPAN;
     (0..px)
         .map(|p| {
             let p = p as f64;
@@ -611,8 +617,9 @@ fn coverage(cells: u32, px: u32) -> Vec<Vec<(u32, f32, f32)>> {
             (first..last)
                 .map(|c| {
                     let start = c as f64 * size;
-                    let dot = start + size * crate::ascii::DOT_SPAN as f64;
-                    (c, overlap(start, start + size, p), overlap(start, dot, p))
+                    let full = overlap(start, start + size, p);
+                    let dot = overlap(start, start + size * span as f64, p);
+                    (c, full, dot + (full * span - dot) * fade)
                 })
                 .collect()
         })

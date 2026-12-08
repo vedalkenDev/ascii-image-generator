@@ -308,3 +308,21 @@ fn even_cell_fields_preview_without_beat_patterns() {
     }
 }
 
+
+/// Glyphs in Chars mode tile the preview: an even field of one glyph reads as
+/// an even tone at any size. Cells snapped to device pixels but drawn at their
+/// fractional size left a sliver of ground wherever the rounding opened a gap,
+/// a dark line across solid areas every dozen or so rows and columns.
+#[test]
+fn solid_glyph_fields_preview_without_seams() {
+    let cream = [0xf4, 0xf3, 0xe8];
+    let (cols, rows) = (400u32, 150u32);
+    let grid = vec![Cell { ink: None, ch: '█', color: cream }; (cols * rows) as usize];
+    for w in [517u32, 790, 1013, 1580] {
+        let h = (w as f32 * rows as f32 / (cols as f32 * ascii::CHAR_ASPECT)).round() as u32;
+        let img = preview_pixels(cols, rows, &grid, Mark::Chars, w, h, 8192);
+        let tones = patch_tones(&img, cols, rows, 5, cream[0]);
+        let (lo, hi) = tones.iter().fold((f32::MAX, f32::MIN), |(lo, hi), &t| (lo.min(t), hi.max(t)));
+        assert!(hi - lo < 0.04, "█ at {w}x{h}: 5-cell patches range {lo:.3}..{hi:.3}, want an even tone");
+    }
+}

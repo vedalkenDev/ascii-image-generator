@@ -752,42 +752,45 @@ impl eframe::App for App {
             }
         }
 
+        // On the web the controls float over the stage, so the artwork keeps
+        // clear of them; the stage is a shade darker than the artwork's ground.
+        #[cfg(target_arch = "wasm32")]
+        let (stage, margin): (Color32, Margin) = (Color32::from_rgb(0x0a, 0x0b, 0x0a), panel::web::insets());
+        #[cfg(not(target_arch = "wasm32"))]
+        let (stage, margin) = (GROUND, Margin::same(16));
         egui::CentralPanel::default()
-            .frame(Frame::new().fill(GROUND).inner_margin(Margin::same(16)))
+            .frame(Frame::new().fill(stage).inner_margin(margin))
             .show(ctx, |ui| {
                 let avail = ui.available_rect_before_wrap();
                 if self.source.is_none() {
                     let (resp, painter) = ui.allocate_painter(avail.size(), Sense::click());
-                    painter.rect_filled(
-                        resp.rect,
-                        CornerRadius::same(4),
-                        Color32::from_rgb(0x10, 0x11, 0x14),
+                    // A dashed drop zone, at most 640 × 360, centred.
+                    let zone = egui::Rect::from_center_size(
+                        resp.rect.center(),
+                        resp.rect.size().min(Vec2::new(640.0, 360.0)),
                     );
-                    painter.rect_stroke(
-                        resp.rect.shrink(10.0),
-                        CornerRadius::ZERO,
-                        Stroke::new(1.0_f32, CREAM.gamma_multiply(0.35)),
-                        egui::StrokeKind::Inside,
-                    );
-                    let c = resp.rect.center();
+                    let dash = Stroke::new(1.0_f32, Color32::from_rgb(0x2b, 0x2e, 0x2a));
+                    let corners = [zone.left_top(), zone.right_top(), zone.right_bottom(), zone.left_bottom(), zone.left_top()];
+                    painter.extend(egui::Shape::dashed_line(&corners, dash, 4.0, 4.0));
+                    let c = zone.center();
                     let (title, sub) = if busy.is_some() {
-                        ("Reading still", "the archive is decoding")
+                        ("Reading image", "decoding in your browser")
                     } else {
-                        ("No still loaded", "drop a photo here, or click to choose")
+                        ("Drop an image to begin", "or click to choose · paste with ⌘V")
                     };
                     painter.text(
                         c - Vec2::new(0.0, 14.0),
                         egui::Align2::CENTER_CENTER,
                         title,
-                        FontId::monospace(16.0),
-                        CREAM,
+                        FontId::monospace(18.0),
+                        Color32::from_rgb(0xec, 0xe4, 0xcf),
                     );
                     painter.text(
                         c + Vec2::new(0.0, 12.0),
                         egui::Align2::CENTER_CENTER,
                         sub,
-                        FontId::monospace(13.0),
-                        CREAM.gamma_multiply(0.55),
+                        FontId::monospace(12.0),
+                        Color32::from_rgb(0x8f, 0x9d, 0x86),
                     );
                     if resp.clicked() {
                         self.open_dialog();

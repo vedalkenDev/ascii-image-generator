@@ -1,6 +1,6 @@
-//! The controls, as one registry both surfaces draw: Style, then Adjust,
-//! then Export. On the web they are real form controls in the page's
-//! sidebar, so keyboards, screen readers and browser agents use the same
+//! The controls, as one registry both surfaces draw. On the web they are
+//! real form controls over the artwork, so keyboards, screen readers and
+//! browser agents use the same
 //! interface as everyone else; natively egui paints them. Both send
 //! `Command`s to the one `App` and read it back through `View`; nothing
 //! here keeps state of its own.
@@ -16,13 +16,14 @@ use crate::{App, COLOURS};
 pub mod web;
 
 /// Export formats in the order the format list offers them.
-pub const FORMATS: [ExportKind; 6] = [
+pub const FORMATS: [ExportKind; 7] = [
     ExportKind::Png,
     ExportKind::Jpeg,
     ExportKind::Webp,
     ExportKind::Svg,
     ExportKind::Txt,
     ExportKind::Ansi,
+    ExportKind::Html,
 ];
 
 /// What each format is, as the format list names it.
@@ -448,6 +449,18 @@ pub fn output_size(kind: ExportKind, cols: u32, rows: u32, mark: Mark) -> String
     }
 }
 
+/// The same measure in the few characters the Export button has room for.
+pub fn output_short(kind: ExportKind, cols: u32, rows: u32, mark: Mark) -> String {
+    match kind {
+        ExportKind::Png | ExportKind::Jpeg | ExportKind::Webp => {
+            let (w, h) = io::output_px(cols, rows, mark);
+            format!("{w}×{h}")
+        }
+        ExportKind::Txt | ExportKind::Ansi | ExportKind::Html => format!("{cols}×{rows} chars"),
+        ExportKind::Svg => format!("{cols}×{rows} cells"),
+    }
+}
+
 /// The written file: its measure read back from the bytes, then its size.
 pub fn describe(kind: ExportKind, bytes: &[u8], cols: u32, rows: u32) -> String {
     let shape = match kind {
@@ -509,8 +522,8 @@ pub struct Clipboard {
     pub image: bool,
 }
 
-/// The line under the Export button: a copy that landed, or what failed.
-/// Saved files show as the download link instead.
+/// The toast over the artwork: a copy that landed, or what failed. Saved
+/// files show as their download link instead.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Feedback {
     Copied(Copied),
@@ -558,9 +571,13 @@ pub struct View {
     pub format: ExportKind,
     /// What the chosen format will measure, once there is a grid.
     pub output: Option<String>,
+    /// The same, short enough for the Export button.
+    pub output_short: Option<String>,
     pub exporting: bool,
     pub export: Option<Export>,
     pub feedback: Option<Feedback>,
+    /// The last thing that finished was a save, so its link is news.
+    pub saved: bool,
     pub clipboard: Clipboard,
 }
 
@@ -579,15 +596,15 @@ impl View {
         } else if let Some(err) = &app.error {
             (Readiness::Error, err.clone())
         } else if !has_still {
-            (Readiness::Empty, "No still loaded".to_string())
+            (Readiness::Empty, "No image loaded".to_string())
         } else {
             let parts = [app.source_name.clone(), format!("{} × {} cells", app.grid.cols, app.grid.rows), style_name];
             (Readiness::Ready, parts.join(" · "))
         };
         let open_label = match app.busy {
             Some(label @ ("Opening…" | "Decoding…" | "Fetching…")) => label,
-            _ if app.source.is_none() => "Choose still",
-            _ => "Change still",
+            _ if app.source.is_none() => "Choose image",
+            _ => "Replace",
         };
         Self {
             readiness,
@@ -608,6 +625,7 @@ impl View {
             has_still,
             format: app.format,
             output: has_still.then(|| output_size(app.format, app.grid.cols, app.grid.rows, s.mark)),
+            output_short: has_still.then(|| output_short(app.format, app.grid.cols, app.grid.rows, s.mark)),
             exporting: app.busy == Some("Exporting…"),
             export: app.last_export.clone(),
             feedback: match (&app.error, &app.notice) {
@@ -615,6 +633,7 @@ impl View {
                 (None, Some(Notice::Copied(what))) => Some(Feedback::Copied(*what)),
                 _ => None,
             },
+            saved: app.error.is_none() && matches!(app.notice, Some(Notice::Saved(_))),
             clipboard: crate::clipboard_support(),
         }
     }
@@ -696,7 +715,7 @@ fn radio_options(name: &str, labels: impl IntoIterator<Item = &'static str>) -> 
         .enumerate()
         .map(|(i, label)| {
             format!(
-                "<label class=\"ca-option\"><input type=\"radio\" name=\"{name}\" value=\"{i}\"><span>{}</span></label>",
+                "<label class=\"ca-seg-item\"><input type=\"radio\" name=\"{name}\" value=\"{i}\"><span>{}</span></label>",
                 escape(label)
             )
         })
@@ -740,67 +759,116 @@ fn tune_markup(item: Tune) -> String {
     }
 }
 
-/// The sidebar's controls, built from the same registries as the canvas.
-pub fn markup() -> String {
+/// The two characters a style's dock entry shows, drawn in its own colours
+/// by the page's CSS.
+fn glyph(style: Style) -> &'static str {
+    match style {
+        Style::Colour => "▓▒",
+        Style::Spectrum => "█▇",
+        Style::Terminal => ">_",
+        Style::AmberCrt => "▒▒",
+        Style::Newsprint => "•·",
+        Style::Hatch => "//",
+        Style::Scan => "≡≡",
+        Style::Stipple => ":.",
+        Style::Ink => "█▄",
+    }
+}
+
+/// The header's Export button and its drawer.
+pub fn head_markup() -> String {
+    let formats: String = FORMATS
+        .iter()
+        .map(|k| {
+            format!(
+                "<label class=\"ca-seg-item\"><input type=\"radio\" name=\"format\" value=\"{}\"><span>{}</span></label>",
+                k.ext(),
+                format_short(*k)
+            )
+        })
+        .collect();
+    format!(
+        "<div class=\"ca-split\" role=\"group\" aria-label=\"Export\">\
+           <button type=\"button\" class=\"ca-export\" id=\"ca-export\" name=\"export\" aria-describedby=\"ca-output\" disabled>\
+             <span id=\"ca-export-label\"><span aria-hidden=\"true\">↓ </span><span class=\"ca-wide\">Export </span>PNG</span>\
+             <span class=\"ca-dims\" id=\"ca-dims\">—</span></button>\
+           <button type=\"button\" class=\"ca-caret\" popovertarget=\"ca-export-menu\" aria-label=\"Export options\">\
+             <span aria-hidden=\"true\">▾</span></button>\
+         </div>\
+         <div class=\"ca-drawer ca-export-menu\" id=\"ca-export-menu\" popover aria-labelledby=\"ca-export-title\">\
+           <h2 class=\"ca-drawer-head\" id=\"ca-export-title\">Export</h2>\
+           <fieldset class=\"ca-group\" aria-describedby=\"ca-format-note\"><legend>Format</legend>\
+             <div class=\"ca-seg\">{formats}</div></fieldset>\
+           <p class=\"ca-help\" id=\"ca-format-note\">{note}</p>\
+           <p class=\"ca-output\" id=\"ca-output\">Load an image to see the output size.</p>\
+           <button type=\"button\" class=\"ca-download\" id=\"ca-download\" name=\"export\" disabled>Download PNG</button>\
+           <div class=\"ca-copies\"><button type=\"button\" class=\"ca-secondary\" name=\"copy\" value=\"text\" disabled>Copy text</button>\
+             <button type=\"button\" class=\"ca-secondary\" name=\"copy\" value=\"image\" disabled>Copy image</button></div>\
+           <p class=\"ca-help\" id=\"ca-copy-note\" hidden></p>\
+           <p class=\"ca-artifact\" id=\"ca-artifact\" hidden></p>\
+           <p class=\"ca-foot\">Files save to your browser's downloads folder.</p>\
+         </div>",
+        note = format_note(FORMATS[0]),
+    )
+}
+
+/// The controls over the artwork: the adjust strip, the style's options
+/// drawer, the style dock and the toast. Built from the same registries as
+/// the canvas.
+pub fn panel_markup() -> String {
     let styles: String = Style::ALL
         .iter()
         .enumerate()
         .map(|(i, style)| {
             format!(
-                "<label class=\"ca-style\"><input type=\"radio\" name=\"style\" value=\"{i}\">\
-                 <img src=\"styles/{}.png\" alt=\"\" width=\"192\" height=\"96\" decoding=\"async\">\
-                 <span>{}</span></label>",
-                style.slug(),
-                escape(style.name())
+                "<label class=\"ca-style\" data-glyph=\"{slug}\"><input type=\"radio\" name=\"style\" value=\"{i}\" \
+                 aria-keyshortcuts=\"{n}\"><span class=\"ca-key\" aria-hidden=\"true\">{n}</span>\
+                 <span class=\"ca-glyph\" aria-hidden=\"true\">{glyph}</span><span class=\"ca-name\">{name}</span></label>",
+                slug = style.slug(),
+                n = i + 1,
+                glyph = escape(glyph(*style)),
+                name = escape(style.name()),
             )
         })
         .collect();
     let group = |range: std::ops::Range<usize>| -> String { TUNES[range].iter().map(|&t| tune_markup(t)).collect() };
-    let (tone, palette, advanced) = (group(TONE), group(PALETTE), group(ADVANCED));
-    let formats: String = FORMATS
-        .iter()
-        .map(|k| format!("<option value=\"{}\">{}</option>", k.ext(), format_name(*k)))
-        .collect();
+    // Brightness and contrast sit in the strip; the style's own knob goes
+    // in its options drawer with the rest of what the style offers.
+    let (tone, knob) = (group(TONE.start..TONE.end - 1), group(TONE.end - 1..TONE.end));
+    let (palette, advanced) = (group(PALETTE), group(ADVANCED));
     format!(
-        "<button type=\"button\" class=\"ca-primary\" id=\"ca-open\" name=\"open\">Choose still</button>\
-         <section class=\"ca-section\" aria-labelledby=\"ca-style-title\">\
-           <div class=\"ca-head\"><h2 id=\"ca-style-title\">Style</h2><span id=\"ca-style-state\"></span></div>\
-           <fieldset class=\"ca-styles\"><legend class=\"ca-sr\">Style</legend>{styles}</fieldset>\
-           <p class=\"ca-help\" id=\"ca-style-note\"></p>\
-         </section>\
-         <section class=\"ca-section\" aria-labelledby=\"ca-adjust-title\">\
-           <div class=\"ca-head\"><h2 id=\"ca-adjust-title\">Adjust</h2>\
-             <button type=\"button\" class=\"ca-link\" id=\"ca-reset\" name=\"reset\" aria-disabled=\"true\">Reset</button></div>\
-           <div class=\"ca-dial\"><div class=\"ca-dial-head\"><label for=\"ca-columns\">Detail</label>\
-             <span class=\"ca-columns\"><input type=\"number\" id=\"ca-columns-number\" name=\"columns\" min=\"{lo}\" max=\"{hi}\" step=\"1\" \
-             inputmode=\"numeric\" aria-label=\"Detail in columns\"><span aria-hidden=\"true\">cols</span></span></div>\
-             <input type=\"range\" id=\"ca-columns\" name=\"columns\" min=\"{lo}\" max=\"{hi}\" step=\"1\" aria-describedby=\"ca-help-columns\">\
-             <p class=\"ca-help\" id=\"ca-help-columns\">Columns across the still, {lo} to {hi}. More columns, finer detail. Kept when you change style.</p></div>\
+        "<div class=\"ca-tune\" role=\"group\" aria-label=\"Adjust\">\
+           <div class=\"ca-cols\">\
+             <label class=\"ca-cols-label\" for=\"ca-columns-number\">Columns<small>{lo} – {hi}</small></label>\
+             <button type=\"button\" class=\"ca-step\" id=\"ca-cols-down\" name=\"columns\" aria-label=\"Fewer columns\">−</button>\
+             <input type=\"number\" id=\"ca-columns-number\" name=\"columns\" min=\"{lo}\" max=\"{hi}\" step=\"1\" \
+               inputmode=\"numeric\" aria-describedby=\"ca-columns-hint\">\
+             <button type=\"button\" class=\"ca-step\" id=\"ca-cols-up\" name=\"columns\" aria-label=\"More columns\">+</button>\
+             <p class=\"ca-hint\" id=\"ca-columns-hint\" aria-live=\"polite\"></p>\
+           </div>\
            {tone}\
+           <div class=\"ca-edited\" id=\"ca-edited\"><span class=\"ca-dot\" aria-hidden=\"true\"></span>\
+             <span id=\"ca-style-state\"></span>\
+             <button type=\"button\" class=\"ca-link\" id=\"ca-reset\" name=\"reset\" aria-disabled=\"true\">Reset</button></div>\
+           <button type=\"button\" class=\"ca-more\" popovertarget=\"ca-options\">\
+             <span id=\"ca-options-label\">Options</span><span class=\"ca-chev\" aria-hidden=\"true\"></span></button>\
+         </div>\
+         <div class=\"ca-drawer ca-options\" id=\"ca-options\" popover aria-labelledby=\"ca-options-title\">\
+           <h2 class=\"ca-drawer-head\" id=\"ca-options-title\">Options</h2>\
+           <p class=\"ca-help\" id=\"ca-style-note\"></p>\
+           {knob}\
            <fieldset class=\"ca-group\" data-when=\"choosing\"><legend>Mark</legend>\
-             <div class=\"ca-options ca-mark\">{marks}</div></fieldset>\
+             <div class=\"ca-seg\">{marks}</div></fieldset>\
            <fieldset class=\"ca-group\" data-when=\"choosing\"><legend>Palette</legend>\
-             <div class=\"ca-options ca-colour\">{colours}</div></fieldset>\
+             <div class=\"ca-seg ca-wrap\">{colours}</div></fieldset>\
            {palette}\
            <details class=\"ca-advanced\" id=\"ca-advanced\"><summary>Advanced<span id=\"ca-advanced-changed\"></span></summary>\
              <div>{advanced}</div></details>\
-         </section>\
-         <section class=\"ca-section\" aria-labelledby=\"ca-export-title\">\
-           <div class=\"ca-head\"><h2 id=\"ca-export-title\">Export</h2></div>\
-           <label class=\"ca-select\" for=\"ca-format\"><span>Format</span>\
-             <select id=\"ca-format\" name=\"format\" aria-describedby=\"ca-format-note\">{formats}</select></label>\
-           <p class=\"ca-help\" id=\"ca-format-note\">{note}</p>\
-           <div class=\"ca-copies\"><button type=\"button\" class=\"ca-secondary\" name=\"copy\" value=\"text\" disabled>Copy text</button>\
-             <button type=\"button\" class=\"ca-secondary\" name=\"copy\" value=\"image\" disabled>Copy image</button></div>\
-           <p class=\"ca-help\" id=\"ca-copy-note\" hidden></p>\
-         </section>\
-         <div class=\"ca-dock\" role=\"group\" aria-labelledby=\"ca-export-title\">\
-           <p class=\"ca-output\" id=\"ca-output\">Load a still to see the output size.</p>\
-           <button type=\"button\" class=\"ca-primary\" id=\"ca-export\" name=\"export\" aria-describedby=\"ca-output\" disabled>Export PNG</button>\
-           <p class=\"ca-feedback\" id=\"ca-feedback\" hidden></p>\
-           <p class=\"ca-artifact\" id=\"ca-artifact\" hidden></p>\
-         </div>",
-        note = format_note(FORMATS[0]),
+         </div>\
+         <fieldset class=\"ca-dock\"><legend class=\"ca-sr\">Style</legend>{styles}</fieldset>\
+         <div class=\"ca-toast\" id=\"ca-toast\" hidden><span class=\"ca-toast-mark\" aria-hidden=\"true\"></span>\
+           <p id=\"ca-toast-text\"></p>\
+           <button type=\"button\" class=\"ca-toast-close\" data-dismiss aria-label=\"Dismiss\">×</button></div>",
         lo = COLUMNS.start(),
         hi = COLUMNS.end(),
         marks = radio_options("mark", MarkChoice::ALL.map(MarkChoice::name)),
@@ -836,21 +904,26 @@ mod tests {
         style.index().to_string()
     }
 
+    /// Everything the page is given: the header's actions and the panel.
+    fn markup() -> String {
+        head_markup() + &panel_markup()
+    }
+
     #[test]
-    fn sidebar_lists_every_style_once_and_nothing_retired() {
+    fn dock_lists_every_style_once_and_nothing_retired() {
         let html = markup();
         for style in Style::ALL {
-            let card = format!("decoding=\"async\"><span>{}</span>", escape(style.name()));
-            assert_eq!(html.matches(&card).count(), 1, "{}", style.name());
-            assert!(html.contains(&format!("styles/{}.png", style.slug())));
+            let entry = format!("<span class=\"ca-name\">{}</span>", escape(style.name()));
+            assert_eq!(html.matches(&entry).count(), 1, "{}", style.name());
+            assert_eq!(html.matches(&format!("data-glyph=\"{}\"", style.slug())).count(), 1, "{}", style.name());
         }
         let lower = html.to_lowercase();
         for retired in ["blueprint", "preset", "name=\"look\"", "tuning", "name=\"save\""] {
             assert!(!lower.contains(retired), "{retired} should be gone");
         }
         assert_eq!(html.matches("name=\"style\"").count(), Style::ALL.len());
-        assert_eq!(html.matches("<option").count(), FORMATS.len());
-        assert_eq!(html.matches("name=\"export\"").count(), 1, "one export action");
+        assert_eq!(html.matches("name=\"format\"").count(), FORMATS.len());
+        assert_eq!(html.matches("name=\"export\"").count(), 2, "the header button and the drawer's Download");
         for item in TUNES {
             assert_eq!(html.matches(&format!("data-tune=\"{}\"", item.key())).count(), 1, "{}", item.key());
         }
@@ -864,7 +937,7 @@ mod tests {
         for kind in FORMATS {
             assert_eq!(parse("format", kind.ext()), Some(Command::Format(kind)));
         }
-        assert!(parse("format", "html").is_none() && parse("advanced", "maybe").is_none());
+        assert!(parse("format", "unknown").is_none() && parse("advanced", "maybe").is_none());
     }
 
     #[test]
@@ -957,7 +1030,7 @@ mod tests {
             assert!(html.contains(&format!("type=\"number\" class=\"ca-exact\" id=\"ca-{key}-number\" name=\"{key}\"")), "{key}");
             assert!(html.contains(&format!("type=\"range\" id=\"ca-{key}\" name=\"{key}\"")), "{key}");
         }
-        assert!(html.contains("id=\"ca-reset\" name=\"reset\" aria-disabled=\"true\""), "Reset is never hidden from focus");
+        assert!(html.contains("id=\"ca-reset\" name=\"reset\" aria-disabled=\"true\""), "Reset stays mounted across updates");
         assert!(!html.contains("inputmode=\"decimal\""), "phone keyboards keep the minus sign");
     }
 
@@ -1004,8 +1077,8 @@ mod tests {
     fn readiness_and_export_follow_the_still() {
         let mut app = App::blank(true);
         let empty = View::of(&app);
-        assert_eq!((empty.readiness, empty.status.as_str(), empty.open_label), (Readiness::Empty, "No still loaded", "Choose still"));
-        assert!(!empty.can_export() && empty.output.is_none());
+        assert_eq!((empty.readiness, empty.status.as_str(), empty.open_label), (Readiness::Empty, "No image loaded", "Choose image"));
+        assert!(!empty.can_export() && empty.output.is_none() && empty.output_short.is_none());
         let ctx = egui::Context::default();
         app.run(Command::Export, &ctx);
         assert!(app.error.is_some() && app.busy.is_none(), "export with no still says why instead of starting");
@@ -1017,12 +1090,16 @@ mod tests {
 
         let (mut app, ctx) = loaded();
         let ready = View::of(&app);
-        assert_eq!((ready.readiness, ready.open_label), (Readiness::Ready, "Change still"));
+        assert_eq!((ready.readiness, ready.open_label), (Readiness::Ready, "Replace"));
         assert!(ready.status.starts_with(&format!("photo.jpg · 150 × {} cells · Colour", app.grid.rows)), "{}", ready.status);
         assert!(ready.can_export());
         assert_eq!(ready.output.as_deref(), Some(output_size(ExportKind::Png, app.grid.cols, app.grid.rows, Mark::Cells).as_str()));
+        let (w, h) = io::output_px(app.grid.cols, app.grid.rows, Mark::Cells);
+        assert_eq!(ready.output_short, Some(format!("{w}×{h}")));
         post(&mut app, &ctx, "format", "txt");
-        assert_eq!(View::of(&app).output, Some(format!("{} × {} characters", app.grid.cols, app.grid.rows)));
+        let text = View::of(&app);
+        assert_eq!(text.output, Some(format!("{} × {} characters", app.grid.cols, app.grid.rows)));
+        assert_eq!(text.output_short, Some(format!("{}×{} chars", app.grid.cols, app.grid.rows)));
     }
 
     #[test]
@@ -1051,16 +1128,19 @@ mod tests {
         let view = View::of(&app);
         assert_eq!(view.notice, "saved photo.png");
         assert_eq!(view.feedback, None, "a saved file shows as its link, not a copy line");
+        assert!(view.saved);
         app.error = Some("Could not copy image.".into());
         let view = View::of(&app);
         assert!(view.notice.is_empty() && view.feedback == Some(Feedback::Error("Could not copy image.".into())));
+        assert!(!view.saved, "an error outranks the last save");
         for kind in FORMATS {
             assert!(!format_note(kind).to_lowercase().contains("transparen"), "mosaics are opaque");
         }
-        let html = markup();
-        let dock = html.find("class=\"ca-dock\"").unwrap();
-        assert!(html.rfind("</section>").unwrap() < dock, "the export action docks after every section");
-        assert!(html[dock..].contains("id=\"ca-export\""));
+        // Export is one click in the header; its drawer holds the copies.
+        let head = head_markup();
+        let drawer = head.find("id=\"ca-export-menu\"").unwrap();
+        assert!(head[..drawer].contains("id=\"ca-export\" name=\"export\""));
+        assert_eq!(head[drawer..].matches("name=\"copy\"").count(), 2);
     }
 
     #[test]

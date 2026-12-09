@@ -1,6 +1,6 @@
-//! Mounts the sidebar into the page and keeps it in step with the app.
+//! Mounts the controls into the page and keeps them in step with the app.
 //! Controls post commands into the app's job inbox; after each frame `sync`
-//! writes back whatever the app now says, so the sidebar never holds state.
+//! writes back whatever the app now says, so the page never holds state.
 //! The markup is written once. `sync` only changes attributes, values and
 //! text, so a focused control is never replaced under the keyboard.
 
@@ -11,10 +11,17 @@ use std::sync::mpsc::Sender;
 use eframe::egui;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
-use web_sys::{Document, Element, Event, HtmlInputElement, HtmlSelectElement};
+use web_sys::{Document, Element, Event, HtmlElement, HtmlInputElement};
 
-use super::{dial_step, escape, format_note, format_short, markup, parse, Feedback, Readiness, Tune, View, TUNES};
+use super::{
+    dial_step, escape, format_note, format_short, head_markup, panel_markup, parse, Feedback, Readiness, Tune, View,
+    TUNES,
+};
+use crate::ascii::COLUMNS;
 use crate::{App, Job};
+
+/// How far the Columns stepper moves.
+const COLUMN_STEP: u32 = 10;
 
 thread_local! {
     /// The view last written to the page.
@@ -57,13 +64,18 @@ fn set_attr(el: &Element, attr: &str, value: &str) {
     }
 }
 
-/// Builds the sidebar and wires its events. Does nothing on a page without one.
+/// Builds the controls and wires their events. Does nothing on a page
+/// without a panel.
 pub fn install(tx: Sender<Job>, ctx: egui::Context) {
     let Some(doc) = document() else { return };
     let Some(panel) = doc.get_element_by_id("ca-panel") else { return };
-    load_font(&doc);
-    panel.set_inner_html(&markup());
+    panel.set_inner_html(&panel_markup());
     let _ = panel.remove_attribute("aria-busy");
+    if let Some(head) = doc.get_element_by_id("ca-head") {
+        head.set_inner_html(&head_markup());
+    }
+    // One set of listeners hears the header's actions and the panel's.
+    let root = doc.get_element_by_id("ca-app").unwrap_or(panel);
 
     let send = Rc::new(move |name: &str, value: &str| {
         if let Some(command) = parse(name, value) {
@@ -75,7 +87,7 @@ pub fn install(tx: Sender<Job>, ctx: egui::Context) {
     // Ranges post as they move; typed numbers wait for `change`, so a
     // half-typed value is not clamped while the person is still typing.
     let post = send.clone();
-    listen(&panel, "input", move |event| {
+    listen(&root, "input", move |event| {
         let Some(input) = event.target().and_then(|t| t.dyn_into::<HtmlInputElement>().ok()) else { return };
         if input.type_() == "range" {
             post(&input.name(), &input.value());
@@ -83,23 +95,24 @@ pub fn install(tx: Sender<Job>, ctx: egui::Context) {
     });
 
     let post = send.clone();
-    listen(&panel, "change", move |event| {
-        let Some(target) = event.target() else { return };
-        if let Some(select) = target.dyn_ref::<HtmlSelectElement>() {
-            post(&select.name(), &select.value());
-            return;
-        }
-        let Some(input) = target.dyn_ref::<HtmlInputElement>() else { return };
+    let hint = doc.get_element_by_id("ca-columns-hint");
+    listen(&root, "change", move |event| {
+        let Some(input) = event.target().and_then(|t| t.dyn_into::<HtmlInputElement>().ok()) else { return };
         let name = input.name();
         let value = if input.type_() == "checkbox" { input.checked().to_string() } else { input.value() };
         if matches!(input.type_().as_str(), "number" | "range") {
             EDITED.with(|e| e.borrow_mut().push(name.clone()));
         }
+        if let (Some(hint), "columns") = (&hint, name.as_str()) {
+            set_text(hint, &columns_hint(&value));
+        }
         post(&name, &value);
     });
 
     let post = send.clone();
-    listen(&panel, "click", move |event| {
+    // The stepper lands inside the range, so it clears a typed value's hint.
+    let hint = doc.get_element_by_id("ca-columns-hint");
+    listen(&root, "click", move |event| {
         let Some(target) = event.target().and_then(|t| t.dyn_into::<Element>().ok()) else { return };
         let Ok(Some(button)) = target.closest("button[name]") else { return };
         // Reset stays focusable while there is nothing to reset, so it says
@@ -108,6 +121,9 @@ pub fn install(tx: Sender<Job>, ctx: egui::Context) {
             return;
         }
         let name = button.get_attribute("name").unwrap_or_default();
+        if let (Some(hint), "columns") = (&hint, name.as_str()) {
+            set_text(hint, "");
+        }
         if name == "open" {
             // Opened here, inside the click, or the browser blocks the picker.
             crate::click_still_input();
@@ -124,22 +140,39 @@ pub fn install(tx: Sender<Job>, ctx: egui::Context) {
     }
 }
 
-/// Lets the sidebar's CSS use the app's own face from the bytes already
-/// compiled in, instead of a second download.
-fn load_font(doc: &Document) {
-    let Some(bytes) = crate::io::mono_font_bytes() else { return };
-    let array = js_sys::Uint8Array::from(bytes.as_slice());
-    let props = web_sys::BlobPropertyBag::new();
-    props.set_type("font/ttf");
-    let Ok(blob) = web_sys::Blob::new_with_u8_array_sequence_and_options(&js_sys::Array::of1(&array), &props) else {
-        return;
+/// Says where a typed Columns value outside the range landed.
+fn columns_hint(value: &str) -> String {
+    let (lo, hi) = (*COLUMNS.start(), *COLUMNS.end());
+    match value.trim().parse::<f32>() {
+        Ok(v) if v.round() > hi as f32 => format!("Set to {hi}, the most"),
+        Ok(v) if v.round() < lo as f32 => format!("Set to {lo}, the least"),
+        _ => String::new(),
+    }
+}
+
+/// Room the canvas keeps clear for the controls floating over it, so the
+/// artwork never sits under the strip or the dock. Nothing on a phone,
+/// where they sit below the canvas, or with the controls hidden.
+pub fn insets() -> egui::Margin {
+    let side = 16;
+    let none = egui::Margin { left: side, right: side, top: side, bottom: side };
+    let Some(doc) = document() else { return none };
+    if doc.get_element_by_id("ca-app").is_some_and(|a| a.has_attribute("data-immersive")) {
+        return none;
+    }
+    let get = |selector: &str| doc.query_selector(selector).ok().flatten()?.dyn_into::<HtmlElement>().ok();
+    let (Some(canvas), Some(tune), Some(dock)) = (get("canvas"), get(".ca-tune"), get(".ca-dock")) else {
+        return none;
     };
-    let Ok(url) = web_sys::Url::create_object_url_with_blob(&blob) else { return };
-    let (Ok(style), Ok(Some(head))) = (doc.create_element("style"), doc.query_selector("head")) else { return };
-    style.set_text_content(Some(&format!(
-        "@font-face{{font-family:\"Archive Mono\";src:url({url}) format(\"truetype\");font-display:swap}}"
-    )));
-    let _ = head.append_child(&style);
+    let (top, bottom) = (canvas.offset_top(), canvas.offset_top() + canvas.offset_height());
+    let gap = 12;
+    let clear = |n: i32| n.clamp(side as i32, i8::MAX as i32) as i8;
+    let over = |el: &HtmlElement| el.offset_height() > 0 && el.offset_top() < bottom && el.offset_top() + el.offset_height() > top;
+    egui::Margin {
+        top: if over(&tune) { clear(tune.offset_top() + tune.offset_height() + gap - top) } else { side },
+        bottom: if over(&dock) { clear(bottom - dock.offset_top() + gap) } else { side },
+        ..none
+    }
 }
 
 /// Writes the app's current state into the page when it changed.
@@ -203,7 +236,16 @@ fn write(doc: &Document, old: Option<&View>, view: &View, edited: &[String]) {
         radio.set_checked(radio.value() == style);
     }
     if let Some(el) = by_id("ca-style-state") {
-        set_text(&el, if view.custom { "Custom" } else { "" });
+        set_text(&el, if view.custom { "Edited" } else { "" });
+    }
+    if let Some(el) = by_id("ca-edited") {
+        set_flag(&el, "data-custom", view.custom);
+    }
+    let options = format!("{} options", view.style.name());
+    for id in ["ca-options-label", "ca-options-title"] {
+        if let Some(el) = by_id(id) {
+            set_text(&el, &options);
+        }
     }
     if let Some(el) = by_id("ca-style-note") {
         let note = if view.custom {
@@ -229,9 +271,17 @@ fn write(doc: &Document, old: Option<&View>, view: &View, edited: &[String]) {
 
     let cols = view.settings.cols.to_string();
     let cols_changed = old.is_none_or(|o| o.settings.cols != view.settings.cols);
-    for field in all("input[name=\"columns\"]").into_iter().filter_map(|e| e.dyn_into::<HtmlInputElement>().ok()) {
+    if let Some(field) = by_id("ca-columns-number").and_then(|e| e.dyn_into::<HtmlInputElement>().ok()) {
         if writes(&field, "columns", cols_changed) {
             field.set_value(&cols);
+        }
+    }
+    // The stepper's buttons carry the value they post.
+    let (lo, hi, now) = (*COLUMNS.start(), *COLUMNS.end(), view.settings.cols);
+    for (id, to) in [("ca-cols-down", now.saturating_sub(COLUMN_STEP).max(lo)), ("ca-cols-up", (now + COLUMN_STEP).min(hi))] {
+        if let Some(button) = by_id(id) {
+            set_attr(&button, "value", &to.to_string());
+            set_flag(&button, "disabled", to == now);
         }
     }
 
@@ -264,6 +314,9 @@ fn write(doc: &Document, old: Option<&View>, view: &View, edited: &[String]) {
                 Tune::Switch(_) => field.set_checked(value == "true"),
                 _ => field.set_value(&value),
             }
+            if field.type_() == "range" {
+                fill(&field);
+            }
         }
         if let (Tune::Dial(dial), true) = (item, look_changed) {
             if let Some(label) = doc.query_selector(&format!("label[for=\"ca-{key}\"]")).ok().flatten() {
@@ -290,10 +343,8 @@ fn write(doc: &Document, old: Option<&View>, view: &View, edited: &[String]) {
     }
 
     // Export: one action for the chosen format, with what it will measure.
-    if let Some(select) = by_id("ca-format").and_then(|e| e.dyn_into::<HtmlSelectElement>().ok()) {
-        if select.value() != view.format.ext() {
-            select.set_value(view.format.ext());
-        }
+    for radio in all("input[name=\"format\"]").into_iter().filter_map(|e| e.dyn_into::<HtmlInputElement>().ok()) {
+        radio.set_checked(radio.value() == view.format.ext());
     }
     if let Some(el) = by_id("ca-format-note") {
         set_text(&el, format_note(view.format));
@@ -301,16 +352,32 @@ fn write(doc: &Document, old: Option<&View>, view: &View, edited: &[String]) {
     if let Some(el) = by_id("ca-output") {
         let text = match &view.output {
             Some(size) => format!("Output {size}"),
-            None => "Load a still to see the output size.".to_string(),
+            None => "Load an image to see the output size.".to_string(),
         };
         set_text(&el, &text);
     }
     let can = view.can_export();
-    if let Some(export) = by_id("ca-export") {
-        let label = if view.exporting { "Exporting…".to_string() } else { format!("Export {}", format_short(view.format)) };
-        set_text(&export, &label);
-        set_flag(&export, "disabled", !can);
-        set_attr(&export, "aria-busy", if view.exporting { "true" } else { "false" });
+    let short = format_short(view.format);
+    if old.is_none_or(|o| o.format != view.format || o.exporting != view.exporting) {
+        if let Some(label) = by_id("ca-export-label") {
+            label.set_inner_html(&if view.exporting {
+                "Exporting…".to_string()
+            } else {
+                format!("<span aria-hidden=\"true\">↓ </span><span class=\"ca-wide\">Export </span>{short}")
+            });
+        }
+    }
+    if let Some(el) = by_id("ca-dims") {
+        set_text(&el, view.output_short.as_deref().unwrap_or("—"));
+    }
+    if let Some(el) = by_id("ca-download") {
+        set_text(&el, &if view.exporting { "Exporting…".to_string() } else { format!("Download {short}") });
+    }
+    for id in ["ca-export", "ca-download"] {
+        if let Some(button) = by_id(id) {
+            set_flag(&button, "disabled", !can);
+            set_attr(&button, "aria-busy", if view.exporting { "true" } else { "false" });
+        }
     }
     // A copy this browser cannot make stays visible but off, with the reason.
     for copy in all("button[name=\"copy\"]") {
@@ -330,30 +397,56 @@ fn write(doc: &Document, old: Option<&View>, view: &View, edited: &[String]) {
         set_text(&el, note);
         set_flag(&el, "hidden", note.is_empty());
     }
-    // What the last copy or failure did, beside the action that caused it.
-    if let Some(el) = by_id("ca-feedback") {
-        let tone = match &view.feedback {
-            Some(Feedback::Error(_)) => "error",
-            _ => "done",
-        };
-        set_attr(&el, "data-tone", tone);
-        set_text(&el, &view.feedback.as_ref().map(Feedback::text).unwrap_or_default());
-        set_flag(&el, "hidden", view.feedback.is_none());
-    }
     if old.is_none_or(|o| o.export != view.export) {
         if let Some(artifact) = by_id("ca-artifact") {
             match &view.export {
                 Some(export) => {
-                    let name = escape(&export.name);
-                    artifact.set_inner_html(&format!(
-                        "Saved <a href=\"{}\" download=\"{name}\">{name}</a> <span>{}</span>",
-                        escape(&export.url),
-                        escape(&export.detail)
-                    ));
+                    artifact.set_inner_html(&format!("Last saved {}", saved_link(export)));
                     set_flag(&artifact, "hidden", false);
                 }
                 None => set_flag(&artifact, "hidden", true),
             }
         }
+    }
+    // The toast says what just finished. The page's script times it out;
+    // a new key brings it back.
+    let (key, toast) = toast(view);
+    if old.is_none_or(|o| toast_key(o) != key) {
+        if let (Some(el), Some(text)) = (by_id("ca-toast"), by_id("ca-toast-text")) {
+            if let Some((tone, html)) = toast {
+                text.set_inner_html(&html);
+                set_attr(&el, "data-tone", tone);
+                set_attr(&el, "data-key", &key);
+            }
+            set_flag(&el, "hidden", key.is_empty());
+        }
+    }
+}
+
+/// How far along its track a slider sits, for the CSS that colours the
+/// travelled part of the track.
+fn fill(range: &HtmlInputElement) {
+    let num = |v: String| v.parse::<f64>().ok();
+    let (Some(lo), Some(hi), Some(v)) = (num(range.min()), num(range.max()), num(range.value())) else { return };
+    let share = if hi > lo { ((v - lo) / (hi - lo)).clamp(0.0, 1.0) } else { 0.0 };
+    set_attr(range, "style", &format!("--fill:{:.1}%", share * 100.0));
+}
+
+fn saved_link(export: &super::Export) -> String {
+    let name = escape(&export.name);
+    format!("<a href=\"{}\" download=\"{name}\">{name}</a> <span>{}</span>", escape(&export.url), escape(&export.detail))
+}
+
+fn toast_key(view: &View) -> String {
+    toast(view).0
+}
+
+/// What the toast shows, keyed so the same news is not shown twice.
+fn toast(view: &View) -> (String, Option<(&'static str, String)>) {
+    match (&view.feedback, &view.export) {
+        (Some(feedback @ Feedback::Error(_)), _) => (feedback.text(), Some(("error", escape(&feedback.text())))),
+        (Some(feedback), _) => (feedback.text(), Some(("done", escape(&feedback.text())))),
+        (None, Some(export)) if view.saved => (export.url.clone(), Some(("done", format!("Saved {}", saved_link(export))))),
+        _ => (String::new(), None),
     }
 }

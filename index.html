@@ -4,21 +4,48 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="dark" />
-    <meta name="theme-color" content="#050508" />
+    <meta name="theme-color" content="#121311" />
     <title>Cosmic Archive - Ascii</title>
+    <link data-trunk rel="copy-file" href="assets/IBMPlexMono-Regular.ttf" />
+    <link data-trunk rel="copy-file" href="assets/IBMPlexMono-SemiBold.ttf" />
+    <link data-trunk rel="copy-file" href="assets/IBMPlexMono-OFL.txt" />
     <style>
+      @font-face {
+        font-family: "IBM Plex Mono";
+        src: url("IBMPlexMono-Regular.ttf") format("truetype");
+        font-weight: 400;
+        font-display: swap;
+      }
+      @font-face {
+        font-family: "IBM Plex Mono";
+        src: url("IBMPlexMono-SemiBold.ttf") format("truetype");
+        font-weight: 600;
+        font-display: swap;
+      }
       :root {
-        --surface: #050508;
-        --raised: #242a30;
-        --field: #101114;
-        --text: #f4f3e8;
-        --subtle: #939e7a;
-        --accent: #3fb6af;
-        --value: #c18d5d;
-        --error: #d96350;
-        --rule: rgba(244, 243, 232, 0.38);
-        --hairline: rgba(244, 243, 232, 0.14);
-        --bar: 36px;
+        --stage: #0a0b0a;
+        --charcoal: #121311;
+        --panel: #181a17;
+        --panel-glass: rgba(24, 26, 23, 0.95);
+        --selected: #1e1c15;
+        --cream: #ece4cf;
+        --sage: #8f9d86;
+        --dim: #5e665a;
+        --amber: #e9a23b;
+        --amber-ink: #4a3410;
+        --cyan: #62c3c0;
+        --line: #2b2e2a;
+        --error: #d9534f;
+        /* The extension dialog's names for the same palette. */
+        --surface: var(--charcoal);
+        --raised: var(--selected);
+        --field: var(--stage);
+        --text: var(--cream);
+        --subtle: var(--sage);
+        --accent: var(--cyan);
+        --value: var(--amber);
+        --rule: var(--line);
+        --hairline: var(--line);
         --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
         color-scheme: dark;
       }
@@ -26,112 +53,17 @@
       body {
         margin: 0;
         height: 100%;
-        background: var(--surface);
+        background: var(--stage);
         overflow: hidden;
       }
       body {
-        display: flex;
-        flex-direction: column;
-        color: var(--text);
-        font: 13px/1.45 "Archive Mono", ui-monospace, Menlo, Consolas, monospace;
+        color: var(--cream);
+        font: 12px/1.45 "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace;
       }
       ::selection {
-        background: var(--accent);
-        color: var(--surface);
+        background: var(--cyan);
+        color: var(--stage);
       }
-      #still-input {
-        position: absolute;
-        width: 0;
-        height: 0;
-        opacity: 0;
-        pointer-events: none;
-      }
-      :focus-visible {
-        outline: 1.5px solid var(--accent);
-        outline-offset: 2px;
-      }
-      [hidden] {
-        display: none !important;
-      }
-
-      .ca-bar {
-        flex: none;
-        display: flex;
-        align-items: center;
-        gap: 16px;
-        height: var(--bar);
-        padding: 0 14px;
-        border-bottom: 1px solid var(--hairline);
-        box-sizing: border-box;
-      }
-      .ca-title {
-        flex: none;
-        margin: 0;
-        font: inherit;
-      }
-      #ca-status {
-        flex: 1;
-        min-width: 0;
-        margin: 0;
-        overflow: hidden;
-        white-space: nowrap;
-        text-overflow: ellipsis;
-        color: var(--subtle);
-      }
-      #ca-status[data-state="error"] #ca-state {
-        color: var(--error);
-      }
-      #ca-status[data-state="ready"] #ca-state {
-        color: var(--text);
-      }
-      #ca-notice:not(:empty)::before {
-        content: "/ ";
-        color: var(--rule);
-      }
-
-      /* Workspace: artwork and the one control sidebar side by side. */
-      .ca-work {
-        flex: 1 1 0;
-        min-height: 0;
-        display: flex;
-      }
-      canvas {
-        display: block;
-        flex: 1 1 0;
-        min-width: 0;
-        min-height: 0;
-        order: 1;
-      }
-      #ca-panel {
-        order: 2;
-        flex: none;
-        width: 328px;
-        box-sizing: border-box;
-        padding: 14px 16px 0;
-        overflow-y: auto;
-        overscroll-behavior: contain;
-        border-left: 1px solid var(--hairline);
-        scrollbar-color: var(--rule) transparent;
-      }
-      @media (max-width: 759px) {
-        .ca-work {
-          flex-direction: column;
-        }
-        canvas {
-          flex: none;
-          height: 42dvh;
-          width: 100%;
-          order: 1;
-        }
-        #ca-panel {
-          flex: 1 1 0;
-          width: auto;
-          border-left: 0;
-          border-top: 1px solid var(--hairline);
-          padding-bottom: 0;
-        }
-      }
-
       button,
       input,
       select {
@@ -140,379 +72,953 @@
       }
       button {
         cursor: pointer;
-      }
-      button:disabled {
-        cursor: default;
-        opacity: 0.42;
-      }
-      .ca-primary,
-      .ca-secondary,
-      #ca-send {
-        min-height: 40px;
-        padding: 6px 12px;
-        border: 1px solid var(--rule);
         border-radius: 0;
-        background: transparent;
-        transition:
-          transform 140ms var(--ease-out),
-          border-color 160ms var(--ease-out),
-          background-color 160ms var(--ease-out);
       }
-      #ca-send {
-        min-height: 28px;
-        padding: 4px 10px;
-      }
-      .ca-primary {
-        width: 100%;
-        background: var(--text);
-        border-color: var(--text);
-        color: var(--surface);
-      }
-      #ca-open {
-        background: transparent;
-        border-color: var(--rule);
-        color: var(--text);
-      }
-      #ca-panel[data-state="empty"] #ca-open {
-        background: var(--text);
-        border-color: var(--text);
-        color: var(--surface);
-      }
-      .ca-primary:not(:disabled):active,
-      .ca-secondary:not(:disabled):active,
-      .ca-style:active,
-      .ca-option:active,
-      #ca-send:active {
-        transform: scale(0.97);
-      }
-
-      .ca-section {
-        margin-top: 22px;
-        padding-top: 14px;
-        border-top: 1px solid var(--hairline);
-      }
-      .ca-head {
-        display: flex;
-        align-items: baseline;
-        justify-content: space-between;
-        gap: 10px;
-        margin-bottom: 10px;
-      }
-      .ca-head h2 {
-        margin: 0;
-        font: inherit;
-        color: var(--value);
-      }
-      #ca-style-state {
-        color: var(--value);
-      }
-      #ca-style-state:not(:empty)::before {
-        content: "\25CF  ";
-        font-size: 9px;
-        vertical-align: 1px;
-      }
-      .ca-head h2 + #ca-style-state {
-        margin-right: auto;
-      }
-      .ca-link {
-        min-height: 28px;
-        padding: 2px 0;
-        border: 0;
-        background: none;
-        color: var(--accent);
-        text-decoration: underline;
-        text-underline-offset: 3px;
-      }
-      .ca-link[aria-disabled="true"] {
-        color: var(--subtle);
-        text-decoration: none;
+      button:disabled,
+      button[aria-disabled="true"] {
         cursor: default;
       }
-      .ca-sr {
+      :focus-visible {
+        outline: 1.5px solid var(--cyan);
+        outline-offset: 2px;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      .ca-sr,
+      .ca-tune .ca-help {
         position: absolute;
         width: 1px;
         height: 1px;
+        margin: -1px;
+        padding: 0;
         overflow: hidden;
         clip-path: inset(50%);
         white-space: nowrap;
+        border: 0;
       }
-      .ca-help {
-        margin: 4px 0 0;
-        font-size: 12px;
-        color: var(--subtle);
+      #still-input {
+        position: absolute;
+        width: 0;
+        height: 0;
+        opacity: 0;
+        pointer-events: none;
       }
 
-      .ca-styles {
-        display: grid;
-        grid-template-columns: repeat(3, 1fr);
-        gap: 6px;
-        margin: 0;
-        padding: 0;
-        border: 0;
-        min-width: 0;
-      }
-      .ca-style {
-        position: relative;
+      #ca-app {
         display: flex;
         flex-direction: column;
-        border: 1px solid var(--hairline);
-        background: var(--field);
-        color: rgba(244, 243, 232, 0.74);
-        cursor: pointer;
-        transition:
-          transform 140ms var(--ease-out),
-          border-color 160ms var(--ease-out),
-          color 160ms var(--ease-out);
-      }
-      .ca-style img {
-        display: block;
-        width: 100%;
-        height: auto;
-        aspect-ratio: 2 / 1;
-        object-fit: cover;
-      }
-      .ca-style span {
-        padding: 4px 6px 5px;
-        font-size: 12px;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-      }
-      .ca-style input,
-      .ca-option input {
-        position: absolute;
-        inset: 0;
-        margin: 0;
-        appearance: none;
-        cursor: pointer;
-      }
-      .ca-style:has(input:checked) {
-        border-color: var(--text);
-        color: var(--text);
-        box-shadow: inset 0 -2px 0 var(--accent);
-      }
-      .ca-style:has(input:focus-visible),
-      .ca-option:has(input:focus-visible) {
-        outline: 1.5px solid var(--accent);
-        outline-offset: 2px;
-      }
-      .ca-style input:focus-visible,
-      .ca-option input:focus-visible {
-        outline: none;
+        height: 100%;
       }
 
+      /* Header: name, the image, and the one primary action. */
+      .ca-bar {
+        position: relative;
+        flex: none;
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        height: 44px;
+        padding: 0 20px;
+        border-bottom: 1px solid var(--line);
+        background: var(--charcoal);
+        box-sizing: border-box;
+      }
+      .ca-title {
+        flex: none;
+        margin: 0;
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--cream);
+      }
+      #ca-status {
+        flex: 0 1 auto;
+        min-width: 0;
+        margin: 0;
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+        font-size: 11px;
+        color: var(--sage);
+      }
+      #ca-status[data-state="empty"],
+      #ca-status[data-state="loading"] {
+        color: var(--dim);
+      }
+      #ca-status[data-state="error"] {
+        color: var(--error);
+      }
+      /* Indeterminate: a light runs along the header's rule while busy. */
+      .ca-bar::after {
+        content: "";
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: -1px;
+        height: 1px;
+        background: linear-gradient(90deg, transparent, var(--amber), transparent) no-repeat;
+        background-size: 40% 100%;
+        opacity: 0;
+        transition: opacity 200ms var(--ease-out);
+      }
+      #ca-app:has(#ca-status[data-state="busy"]) .ca-bar::after {
+        opacity: 1;
+        animation: ca-busy 1.2s linear infinite;
+      }
+      @keyframes ca-busy {
+        from {
+          background-position: -70% 0;
+        }
+        to {
+          background-position: 170% 0;
+        }
+      }
+      .ca-replace,
+      #ca-immersive,
+      #ca-send {
+        flex: none;
+        padding: 6px 10px;
+        border: 0;
+        background: none;
+        font-size: 11px;
+        transition: color 160ms var(--ease-out);
+      }
+      .ca-replace {
+        margin-left: -6px;
+        color: var(--cyan);
+      }
+      .ca-replace:disabled {
+        color: var(--dim);
+      }
+      #ca-immersive {
+        margin-left: auto;
+        color: var(--dim);
+      }
+      #ca-send {
+        color: var(--dim);
+      }
+      #ca-head {
+        display: contents;
+      }
+
+      /* Export: the action, its size, and a caret for the drawer. */
+      .ca-split {
+        flex: none;
+        display: flex;
+        height: 32px;
+        background: var(--amber);
+        transition: background-color 160ms var(--ease-out);
+      }
+      .ca-export {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 0 16px;
+        border: 0;
+        background: none;
+        color: var(--stage);
+        font-size: 12px;
+        font-weight: 600;
+        white-space: nowrap;
+        transition: transform 140ms var(--ease-out);
+      }
+      .ca-dims {
+        font-size: 11px;
+        font-weight: 400;
+        color: var(--amber-ink);
+        font-variant-numeric: tabular-nums;
+      }
+      .ca-caret {
+        width: 32px;
+        padding: 0;
+        border: 0;
+        border-left: 1px solid rgba(74, 52, 16, 0.4);
+        background: none;
+        color: var(--stage);
+        anchor-name: --ca-caret;
+      }
+      .ca-split:has(.ca-export:disabled) {
+        background: var(--line);
+      }
+      .ca-split:has(.ca-export:disabled) :is(.ca-export, .ca-dims, .ca-caret) {
+        color: var(--dim);
+      }
+      .ca-split:has(.ca-export:disabled) .ca-caret {
+        border-left-color: var(--charcoal);
+      }
+      .ca-export[aria-busy="true"] {
+        cursor: progress;
+      }
+      .ca-export:active:not(:disabled),
+      .ca-download:active:not(:disabled),
+      .ca-secondary:active:not(:disabled),
+      .ca-step:active:not(:disabled) {
+        transform: scale(0.97);
+      }
+
+      /* Stage: the canvas fills it; the controls float over it. */
+      .ca-work {
+        position: relative;
+        flex: 1 1 0;
+        min-height: 0;
+        display: flex;
+        transition: outline-color 160ms var(--ease-out);
+        outline: 1px dashed transparent;
+        outline-offset: -8px;
+      }
+      #ca-app[data-drag] .ca-work {
+        outline-color: var(--amber);
+      }
+      canvas {
+        display: block;
+        flex: 1 1 0;
+        min-width: 0;
+        min-height: 0;
+        outline: none;
+      }
+      #ca-panel {
+        display: contents;
+      }
+      .ca-tune,
+      .ca-dock {
+        position: absolute;
+        z-index: 2;
+        box-sizing: border-box;
+        border: 1px solid var(--line);
+        background: var(--panel-glass);
+        transition:
+          opacity 200ms var(--ease-out),
+          visibility 0s;
+      }
+      #ca-panel[data-state="empty"] > :is(.ca-tune, .ca-dock) {
+        opacity: 0.35;
+      }
+      #ca-panel[data-state="empty"] > :is(.ca-tune, .ca-dock):is(:hover, :focus-within) {
+        opacity: 1;
+      }
+      #ca-app[data-immersive] :is(.ca-tune, .ca-dock, .ca-toast) {
+        opacity: 0 !important;
+        visibility: hidden;
+        transition:
+          opacity 200ms var(--ease-out),
+          visibility 0s 200ms;
+      }
+
+      /* Adjust strip: columns, tone, what changed, the style's options. */
+      .ca-tune {
+        top: 20px;
+        left: 20px;
+        max-width: calc(100% - 40px);
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px 22px;
+        padding: 10px 14px;
+      }
+      .ca-cols {
+        position: relative;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .ca-cols-label {
+        display: flex;
+        flex-direction: column;
+        margin-right: 6px;
+        font-size: 11px;
+        line-height: 1.25;
+        color: var(--sage);
+      }
+      .ca-cols-label small {
+        font-size: 9px;
+        color: var(--dim);
+      }
+      .ca-step {
+        width: 32px;
+        height: 32px;
+        padding: 0;
+        border: 1px solid var(--line);
+        background: none;
+        color: var(--cream);
+        font-size: 14px;
+        transition:
+          border-color 160ms var(--ease-out),
+          transform 140ms var(--ease-out);
+      }
+      .ca-step:disabled {
+        color: var(--dim);
+      }
+      #ca-columns-number {
+        width: 60px;
+        height: 32px;
+        box-sizing: border-box;
+        padding: 0;
+        border: 1px solid var(--amber);
+        border-radius: 0;
+        background: var(--stage);
+        color: var(--amber);
+        font-size: 14px;
+        font-weight: 600;
+        text-align: center;
+        font-variant-numeric: tabular-nums;
+        -moz-appearance: textfield;
+        appearance: textfield;
+      }
+      input[type="number"]::-webkit-inner-spin-button,
+      input[type="number"]::-webkit-outer-spin-button {
+        -webkit-appearance: none;
+        margin: 0;
+      }
+      .ca-hint {
+        position: absolute;
+        top: 100%;
+        right: 0;
+        margin: 4px 0 0;
+        padding: 2px 6px;
+        background: var(--panel);
+        font-size: 10px;
+        color: var(--amber);
+        white-space: nowrap;
+      }
+      .ca-hint:empty {
+        display: none;
+      }
+
+      /* Dials: label and exact value over a hairline track. */
       .ca-dial {
-        margin-bottom: 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        min-width: 0;
+      }
+      .ca-tune .ca-dial {
+        width: 120px;
       }
       .ca-dial-head {
         display: flex;
-        align-items: center;
+        align-items: baseline;
         justify-content: space-between;
-        gap: 10px;
-        min-height: 28px;
+        gap: 8px;
+        font-size: 11px;
+        color: var(--sage);
       }
-      .ca-columns {
-        display: flex;
-        align-items: center;
-        gap: 6px;
-        color: var(--subtle);
-      }
-      .ca-columns input,
       .ca-exact {
-        width: 64px;
-        min-height: 28px;
-        font-variant-numeric: tabular-nums;
-        padding: 4px 6px;
-        border: 1px solid var(--rule);
+        width: 6ch;
+        padding: 0;
+        border: 0;
+        border-bottom: 1px solid transparent;
         border-radius: 0;
-        background: var(--field);
-        color: var(--value);
+        background: none;
+        color: var(--amber);
+        font-size: 11px;
         text-align: right;
+        font-variant-numeric: tabular-nums;
+        -moz-appearance: textfield;
+        appearance: textfield;
+      }
+      .ca-exact:hover,
+      .ca-exact:focus {
+        border-bottom-color: var(--line);
       }
       input[type="range"] {
-        display: block;
+        --fill: 50%;
+        -webkit-appearance: none;
+        appearance: none;
         width: 100%;
-        height: 28px;
+        height: 14px;
         margin: 0;
-        accent-color: var(--accent);
         background: transparent;
         cursor: pointer;
       }
+      input[type="range"]::-webkit-slider-runnable-track {
+        height: 2px;
+        background:
+          linear-gradient(var(--amber), var(--amber)) 0 / var(--fill) 100% no-repeat,
+          var(--line);
+      }
+      input[type="range"]::-webkit-slider-thumb {
+        -webkit-appearance: none;
+        width: 10px;
+        height: 10px;
+        margin-top: -4px;
+        border: 0;
+        border-radius: 0;
+        background: var(--cream);
+      }
+      input[type="range"]::-moz-range-track {
+        height: 2px;
+        background: var(--line);
+      }
+      input[type="range"]::-moz-range-progress {
+        height: 2px;
+        background: var(--amber);
+      }
+      input[type="range"]::-moz-range-thumb {
+        width: 10px;
+        height: 10px;
+        border: 0;
+        border-radius: 0;
+        background: var(--cream);
+      }
+      input[type="range"]:focus-visible {
+        outline-offset: 4px;
+      }
 
+      .ca-edited {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 11px;
+        color: var(--cream);
+      }
+      .ca-edited:not([data-custom]):not(:focus-within) {
+        display: none;
+      }
+      .ca-dot {
+        display: none;
+        width: 6px;
+        height: 6px;
+        background: var(--amber);
+      }
+      .ca-edited[data-custom] .ca-dot {
+        display: block;
+      }
+      .ca-link {
+        padding: 6px 0;
+        border: 0;
+        background: none;
+        color: var(--cyan);
+        font-size: 11px;
+        white-space: nowrap;
+      }
+      #ca-reset::after {
+        content: " ↺";
+      }
+      .ca-link[aria-disabled="true"] {
+        color: var(--dim);
+      }
+      .ca-more {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        height: 32px;
+        padding: 0 10px;
+        border: 1px solid var(--line);
+        background: none;
+        color: var(--sage);
+        font-size: 11px;
+        white-space: nowrap;
+        anchor-name: --ca-more;
+        transition:
+          border-color 160ms var(--ease-out),
+          background-color 160ms var(--ease-out),
+          color 160ms var(--ease-out);
+      }
+      .ca-chev::after {
+        content: "▾";
+      }
+      #ca-app:has(#ca-options:popover-open) .ca-more {
+        border-color: var(--amber);
+        background: var(--selected);
+        color: var(--cream);
+      }
+      #ca-app:has(#ca-options:popover-open) .ca-chev::after {
+        content: "▴";
+      }
+      #ca-app:has(#ca-export-menu:popover-open) .ca-caret {
+        background: rgba(10, 11, 10, 0.14);
+      }
+
+      /* Drawers: the export choices and a style's options, in the top layer. */
+      .ca-drawer {
+        position: fixed;
+        inset: auto;
+        box-sizing: border-box;
+        margin: 0;
+        max-height: calc(100dvh - 72px);
+        overflow: auto;
+        overscroll-behavior: contain;
+        flex-direction: column;
+        gap: 12px;
+        padding: 14px;
+        border: 1px solid var(--line);
+        background: rgba(24, 26, 23, 0.97);
+        color: var(--cream);
+        scrollbar-color: var(--line) transparent;
+        opacity: 1;
+        transform: none;
+        transform-origin: top;
+        transition:
+          opacity 160ms var(--ease-out),
+          transform 160ms var(--ease-out),
+          display 160ms allow-discrete,
+          overlay 160ms allow-discrete;
+      }
+      .ca-drawer:popover-open {
+        display: flex;
+      }
+      .ca-drawer:not(:popover-open) {
+        opacity: 0;
+        transform: translateY(-4px);
+      }
+      @starting-style {
+        .ca-drawer:popover-open {
+          opacity: 0;
+          transform: translateY(-4px);
+        }
+      }
+      .ca-export-menu {
+        width: 340px;
+        max-width: calc(100vw - 16px);
+        top: 52px;
+        right: 20px;
+        transform-origin: top right;
+      }
+      .ca-options {
+        width: 300px;
+        max-width: calc(100vw - 16px);
+        top: 128px;
+        left: 20px;
+        transform-origin: top left;
+      }
+      @supports (anchor-name: --a) {
+        .ca-export-menu {
+          position-anchor: --ca-caret;
+          top: calc(anchor(bottom) + 8px);
+          right: anchor(right);
+        }
+        .ca-options {
+          position-anchor: --ca-more;
+          top: calc(anchor(bottom) + 8px);
+          left: anchor(left);
+          position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+        }
+      }
+      .ca-drawer-head {
+        margin: 0;
+        font-size: 11px;
+        font-weight: 600;
+        letter-spacing: 1px;
+        text-transform: uppercase;
+        color: var(--cream);
+      }
+      .ca-drawer .ca-help {
+        margin: 0;
+        font-size: 11px;
+        color: var(--sage);
+      }
       .ca-group {
         min-width: 0;
-        margin: 0 0 14px;
+        margin: 0;
         padding: 0;
         border: 0;
       }
       .ca-group > legend {
         padding: 0;
         margin-bottom: 6px;
+        font-size: 11px;
+        color: var(--sage);
       }
-      .ca-options {
-        display: grid;
-        grid-template-columns: repeat(3, 1fr);
-        gap: 6px;
+      .ca-seg {
+        display: flex;
+        border: 1px solid var(--line);
       }
-      .ca-colour {
-        grid-template-columns: repeat(2, 1fr);
+      .ca-wrap {
+        flex-wrap: wrap;
       }
-      .ca-option {
+      .ca-seg-item {
         position: relative;
+        flex: 1 1 0;
         display: flex;
         align-items: center;
-        min-height: 32px;
-        padding: 4px 8px;
-        border: 1px solid var(--rule);
-        color: rgba(244, 243, 232, 0.74);
-        font-size: 12px;
-        cursor: pointer;
-        transition: transform 140ms var(--ease-out), border-color 160ms var(--ease-out);
-      }
-      .ca-option:has(input:checked) {
-        background: var(--raised);
-        border-color: var(--text);
-        color: var(--text);
-      }
-      .ca-switch {
-        margin-bottom: 12px;
-      }
-      .ca-switch label {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-        min-height: 28px;
-        cursor: pointer;
-      }
-      .ca-switch input {
-        width: 16px;
-        height: 16px;
-        margin: 0;
-        accent-color: var(--accent);
-      }
-      .ca-colour-field,
-      .ca-select {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 10px;
-        min-height: 36px;
-        margin-bottom: 8px;
-      }
-      .ca-colour-field input {
-        width: 72px;
+        justify-content: center;
+        min-width: 0;
         height: 30px;
-        padding: 2px;
-        border: 1px solid var(--rule);
-        background: var(--field);
-      }
-      .ca-select select {
-        flex: 1;
-        max-width: 200px;
-        min-height: 36px;
-        padding: 4px 8px;
-        border: 1px solid var(--rule);
-        border-radius: 0;
-        background: var(--field);
-      }
-      .ca-advanced {
-        margin-top: 4px;
-        border-top: 1px dashed var(--hairline);
-      }
-      .ca-advanced > summary {
-        display: flex;
-        align-items: center;
-        min-height: 36px;
-        color: var(--subtle);
+        padding: 0 6px;
+        font-size: 11px;
+        color: var(--sage);
+        white-space: nowrap;
         cursor: pointer;
-        list-style: none;
+        transition:
+          background-color 160ms var(--ease-out),
+          color 160ms var(--ease-out);
       }
-      .ca-advanced > summary::-webkit-details-marker {
-        display: none;
+      .ca-wrap .ca-seg-item {
+        flex: 1 0 25%;
+        box-sizing: border-box;
       }
-      .ca-advanced > summary::before {
-        content: "+";
-        width: 16px;
-        color: var(--accent);
+      .ca-seg-item input,
+      .ca-style input {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        opacity: 0;
+        cursor: pointer;
       }
-      .ca-advanced[open] > summary::before {
-        content: "\2212";
+      .ca-seg-item:has(input:checked) {
+        background: var(--selected);
+        outline: 1px solid var(--amber);
+        outline-offset: -1px;
+        color: var(--cream);
       }
-      #ca-advanced-changed {
-        margin-left: 1ch;
-        color: var(--value);
-      }
-      @media (pointer: coarse) {
-        .ca-columns input,
-        .ca-exact,
-        .ca-link {
-          min-height: 40px;
-        }
-      }
-      /* Export stays in reach: the action docks to the foot of the panel. */
-      .ca-dock {
-        position: sticky;
-        bottom: 0;
-        z-index: 1;
-        margin: 16px -16px 0;
-        padding: 10px 16px calc(12px + env(safe-area-inset-bottom));
-        background: var(--surface);
-        border-top: 1px solid var(--hairline);
-      }
-      .ca-feedback {
-        margin: 8px 0 0;
-        font-size: 12px;
-        color: var(--value);
-        overflow-wrap: anywhere;
-      }
-      .ca-feedback[data-tone="error"] {
-        color: var(--error);
+      .ca-seg-item:has(input:focus-visible),
+      .ca-style:has(input:focus-visible) {
+        outline: 1.5px solid var(--cyan);
+        outline-offset: -1.5px;
       }
       .ca-output {
-        margin: 0 0 8px;
-        color: var(--subtle);
+        margin: 0;
+        padding: 10px 0;
+        border-block: 1px solid var(--line);
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--amber);
         font-variant-numeric: tabular-nums;
       }
-      #ca-panel[data-state="ready"] .ca-output {
-        color: var(--value);
+      .ca-download {
+        height: 40px;
+        border: 0;
+        background: var(--amber);
+        color: var(--stage);
+        font-size: 12px;
+        font-weight: 600;
+        transition: transform 140ms var(--ease-out);
+      }
+      .ca-download:disabled {
+        background: var(--line);
+        color: var(--dim);
       }
       .ca-copies {
-        display: grid;
-        grid-template-columns: 1fr 1fr;
-        gap: 6px;
-        margin-top: 6px;
-      }
-      .ca-secondary {
-        min-height: 36px;
-      }
-      .ca-artifact {
-        margin: 12px 0 0;
-        font-size: 12px;
-        color: var(--subtle);
-        overflow-wrap: anywhere;
-      }
-      .ca-artifact a {
-        color: var(--accent);
-      }
-      @media (hover: hover) and (pointer: fine) {
-        .ca-secondary:not(:disabled):hover,
-        #ca-open:not(:disabled):hover,
-        .ca-option:hover,
-        .ca-style:hover {
-          border-color: var(--text);
-        }
-        .ca-link:not([aria-disabled="true"]):hover {
-          color: var(--text);
-        }
-      }
-
-      /* Send images: the extension install dialog. */
-      .ca-actions {
-        flex: none;
         display: flex;
         gap: 8px;
       }
-      .sx-copy,
+      .ca-secondary {
+        flex: 1;
+        height: 36px;
+        border: 1px solid var(--line);
+        background: none;
+        color: var(--cream);
+        font-size: 12px;
+        transition:
+          border-color 160ms var(--ease-out),
+          transform 140ms var(--ease-out);
+      }
+      .ca-secondary:disabled {
+        color: var(--dim);
+      }
+      .ca-artifact {
+        margin: 0;
+        font-size: 11px;
+        color: var(--sage);
+        overflow-wrap: anywhere;
+      }
+      .ca-artifact a,
+      #ca-toast-text a {
+        color: var(--cyan);
+      }
+      .ca-foot {
+        margin: 0;
+        font-size: 10px;
+        color: var(--dim);
+      }
+      .ca-switch label,
+      .ca-colour-field {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 11px;
+        color: var(--sage);
+      }
+      .ca-switch .ca-help {
+        margin-top: 4px;
+        font-size: 10px;
+        color: var(--dim);
+      }
+      .ca-colour-field {
+        justify-content: space-between;
+      }
+      input[type="checkbox"] {
+        margin: 0;
+        accent-color: var(--amber);
+      }
+      input[type="color"] {
+        width: 44px;
+        height: 24px;
+        padding: 0;
+        border: 1px solid var(--line);
+        background: none;
+      }
+      .ca-advanced summary {
+        cursor: pointer;
+        font-size: 11px;
+        color: var(--sage);
+      }
+      #ca-advanced-changed:not(:empty) {
+        margin-left: 6px;
+        color: var(--amber);
+      }
+      .ca-advanced > div {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        margin-top: 12px;
+      }
+
+      /* Style dock: every style, numbered for the keyboard. */
+      .ca-dock {
+        left: 50%;
+        bottom: 20px;
+        transform: translateX(-50%);
+        max-width: calc(100% - 40px);
+        min-width: 0;
+        display: flex;
+        gap: 2px;
+        margin: 0;
+        padding: 6px 8px;
+        overflow-x: auto;
+        scrollbar-width: none;
+      }
+      .ca-style {
+        position: relative;
+        flex: none;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 8px 12px;
+        border-bottom: 2px solid transparent;
+        white-space: nowrap;
+        cursor: pointer;
+        transition:
+          background-color 160ms var(--ease-out),
+          border-color 160ms var(--ease-out);
+      }
+      .ca-key {
+        font-size: 10px;
+        color: var(--dim);
+      }
+      .ca-glyph {
+        font-size: 11px;
+        color: var(--cream);
+      }
+      .ca-name {
+        font-size: 12px;
+        color: var(--sage);
+      }
+      .ca-style:has(input:checked) {
+        background: var(--selected);
+        border-bottom-color: var(--amber);
+      }
+      .ca-style:has(input:checked) .ca-name {
+        color: var(--cream);
+        font-weight: 600;
+      }
+      [data-glyph="colour"] .ca-glyph,
+      [data-glyph="spectrum"] .ca-glyph {
+        background: linear-gradient(90deg, var(--amber), var(--cyan));
+        -webkit-background-clip: text;
+        background-clip: text;
+        color: transparent;
+      }
+      [data-glyph="spectrum"] .ca-glyph {
+        background-image: linear-gradient(90deg, var(--error), var(--amber), var(--sage), var(--cyan));
+      }
+      [data-glyph="terminal"] .ca-glyph {
+        color: var(--cyan);
+      }
+      [data-glyph="amber-crt"] .ca-glyph {
+        color: var(--amber);
+      }
+      [data-glyph="scan"] .ca-glyph {
+        color: var(--sage);
+      }
+      [data-glyph="ink"] .ca-glyph {
+        padding: 0 2px;
+        background: var(--cream);
+        color: var(--charcoal);
+      }
+
+      /* Toast: what just finished, over the artwork. */
+      .ca-toast {
+        position: absolute;
+        z-index: 3;
+        left: 50%;
+        bottom: 92px;
+        transform: translateX(-50%);
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        box-sizing: border-box;
+        max-width: calc(100% - 40px);
+        padding: 10px 14px;
+        border: 1px solid var(--line);
+        background: var(--panel);
+        font-size: 12px;
+        color: var(--cream);
+        transition:
+          opacity 200ms var(--ease-out),
+          transform 200ms var(--ease-out),
+          visibility 0s;
+      }
+      @starting-style {
+        .ca-toast {
+          opacity: 0;
+          transform: translate(-50%, 8px);
+        }
+      }
+      .ca-toast[data-gone] {
+        opacity: 0;
+        transform: translate(-50%, 8px);
+        visibility: hidden;
+        transition:
+          opacity 200ms var(--ease-out),
+          transform 200ms var(--ease-out),
+          visibility 0s 200ms;
+      }
+      .ca-toast-mark::before {
+        content: "✓";
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--cyan);
+      }
+      .ca-toast[data-tone="error"] .ca-toast-mark::before {
+        content: "!";
+        color: var(--error);
+      }
+      #ca-toast-text {
+        min-width: 0;
+        margin: 0;
+        overflow-wrap: anywhere;
+      }
+      #ca-toast-text span {
+        color: var(--sage);
+      }
+      .ca-toast-close {
+        padding: 0 4px;
+        border: 0;
+        background: none;
+        color: var(--sage);
+        font-size: 14px;
+      }
+
+      @media (hover: hover) and (pointer: fine) {
+        .ca-replace:hover:not(:disabled),
+        .ca-link:hover:not([aria-disabled="true"]) {
+          color: var(--cream);
+        }
+        #ca-immersive:hover,
+        #ca-send:hover,
+        .ca-toast-close:hover {
+          color: var(--cream);
+        }
+        .ca-split:hover:has(.ca-export:not(:disabled)) {
+          background: #f0b04f;
+        }
+        .ca-step:hover:not(:disabled),
+        .ca-more:hover,
+        .ca-secondary:hover:not(:disabled) {
+          border-color: var(--sage);
+        }
+        .ca-seg-item:hover,
+        .ca-style:hover .ca-name {
+          color: var(--cream);
+        }
+        .ca-style:hover:not(:has(input:checked)) {
+          background: rgba(236, 228, 207, 0.04);
+        }
+        .ca-download:hover:not(:disabled) {
+          background: #f0b04f;
+        }
+      }
+
+      /* Phone: the stage on top, then the strip, then the dock, in flow. */
+      @media (max-width: 759px) {
+        .ca-bar {
+          height: 48px;
+          gap: 10px;
+          padding: 0 16px;
+        }
+        #ca-status,
+        #ca-immersive,
+        .ca-wide {
+          display: none;
+        }
+        .ca-replace {
+          margin-left: auto;
+        }
+        .ca-split {
+          height: 36px;
+        }
+        .ca-export {
+          gap: 8px;
+          padding: 0 12px;
+        }
+        .ca-work {
+          flex-direction: column;
+        }
+        canvas {
+          order: 1;
+          min-height: 200px;
+        }
+        .ca-tune,
+        .ca-dock {
+          position: static;
+          max-width: none;
+          border-width: 1px 0 0;
+          background: var(--panel);
+        }
+        .ca-tune {
+          order: 2;
+          gap: 12px 16px;
+          padding: 12px 16px;
+        }
+        .ca-cols {
+          order: -2;
+          flex: 1 1 auto;
+        }
+        .ca-more {
+          order: -1;
+        }
+        .ca-tune .ca-dial {
+          flex: 1 1 140px;
+          width: auto;
+        }
+        .ca-dock {
+          order: 3;
+          transform: none;
+          gap: 4px;
+          padding: 8px;
+          overscroll-behavior-x: contain;
+          scroll-snap-type: x proximity;
+        }
+        .ca-style {
+          height: 44px;
+          box-sizing: border-box;
+          gap: 6px;
+          padding: 0 12px;
+          scroll-snap-align: start;
+        }
+        .ca-key {
+          display: none;
+        }
+        .ca-toast {
+          top: 12px;
+          bottom: auto;
+        }
+        .ca-drawer {
+          max-height: calc(100dvh - 120px);
+        }
+      }
+      @media (max-width: 479px) {
+        .ca-title {
+          font-size: 12px;
+        }
+        #ca-send {
+          display: none;
+        }
+      }
+      /* Extension install dialog. */
       .sx-close,
       .sx-download {
         transition:
@@ -532,19 +1038,10 @@
           border-color: var(--text);
         }
         .sx-download:hover {
-          background: #f4f3e8;
+          background: #ece4cf;
         }
         .sx-seg label:hover {
           color: var(--text);
-        }
-      }
-      @media (max-width: 479px) {
-        .ca-bar {
-          gap: 10px;
-          padding: 0 10px;
-        }
-        .ca-title {
-          display: none;
         }
       }
 
@@ -868,29 +1365,64 @@
             transform: none;
           }
         }
-        #ca-send:active,
-        .ca-primary:active,
+        .ca-drawer,
+        .ca-drawer:not(:popover-open) {
+          transform: none;
+        }
+        .ca-toast,
+        .ca-toast[data-gone] {
+          transform: translateX(-50%);
+        }
+        @starting-style {
+          .ca-drawer:popover-open {
+            transform: none;
+          }
+          .ca-toast {
+            transform: translateX(-50%);
+          }
+        }
+        #ca-app:has(#ca-status[data-state="busy"]) .ca-bar::after {
+          animation: none;
+          background: var(--amber);
+          opacity: 0.6;
+        }
+        .ca-export:active,
+        .ca-download:active,
         .ca-secondary:active,
-        .ca-style:active,
-        .ca-option:active,
+        .ca-step:active,
         .sx-copy:active,
         .sx-close:active,
         .sx-download:active {
-          transform: none;
+          transform: none !important;
         }
       }
     </style>
   </head>
   <body>
+    <div id="ca-app">
     <header class="ca-bar">
       <h1 class="ca-title">Cosmic Archive</h1>
       <p id="ca-status" role="status" data-state="loading">
-        <span id="ca-state">Loading</span> <span id="ca-notice"></span>
+        <span id="ca-state">Loading</span> <span id="ca-notice" class="ca-sr"></span>
       </p>
-      <div class="ca-actions">
-        <button id="ca-send" type="button" aria-haspopup="dialog" aria-controls="sx">Install ASCII</button>
-      </div>
+      <button id="ca-open" class="ca-replace" type="button" name="open" disabled>Choose image</button>
+      <button id="ca-immersive" type="button" aria-pressed="false" aria-keyshortcuts="h">Hide UI</button>
+      <button id="ca-send" type="button" aria-haspopup="dialog" aria-controls="sx">Install ASCII ↗</button>
+      <div id="ca-head"></div>
     </header>
+    <main class="ca-work">
+    <!-- Before the canvas: the canvas keeps Tab for itself, so anything after it is unreachable by keyboard. -->
+    <aside id="ca-panel" aria-label="Controls" aria-busy="true" data-state="empty"></aside>
+    <input
+      id="still-input"
+      type="file"
+      tabindex="-1"
+      aria-label="Still image"
+      accept="image/*,.svg,.png,.jpg,.jpeg,.webp,.gif,.bmp,.tif,.tiff"
+    />
+    <canvas id="the_canvas_id" aria-label="Archive preview"></canvas>
+    </main>
+    </div>
     <dialog id="sx" class="sx" aria-labelledby="sx-title" data-browser="chromium">
       <div class="sx-head">
         <svg viewBox="0 0 16 16" aria-hidden="true" shape-rendering="crispEdges">
@@ -962,20 +1494,7 @@
         <span>Nothing is uploaded. Images go from the page straight to this tab.</span>
       </p>
     </dialog>
-    <main class="ca-work">
-    <!-- Before the canvas: the canvas keeps Tab for itself, so anything after it is unreachable by keyboard. -->
-    <aside id="ca-panel" aria-label="Controls" aria-busy="true" data-state="empty"><p class="ca-help">Loading controls…</p></aside>
-    <input
-      id="still-input"
-      type="file"
-      tabindex="-1"
-      aria-label="Still image"
-      accept="image/*,.svg,.png,.jpg,.jpeg,.webp,.gif,.bmp,.tif,.tiff"
-    />
-    <canvas id="the_canvas_id" aria-label="Archive preview"></canvas>
-    </main>
     <link data-trunk rel="copy-dir" href="downloads" />
-    <link data-trunk rel="copy-dir" href="assets/styles" />
     <script>
       // Send images dialog. Plain script: it works before the app has loaded.
       (() => {
@@ -1076,6 +1595,87 @@
               .catch(() => {});
           }
         });
+      })();
+    </script>
+    <script>
+      // Page-only state: immersive view, style keys, toast timing, drag outline.
+      // Everything the app knows lives in Rust; this only moves focus and attributes.
+      (() => {
+        const app = document.getElementById("ca-app");
+        const panel = document.getElementById("ca-panel");
+        const hide = document.getElementById("ca-immersive");
+        const typing = (el) =>
+          el instanceof HTMLElement &&
+          (el.isContentEditable || el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && !["radio", "checkbox", "range", "button"].includes(el.type)));
+        const setImmersive = (on) => {
+          app.toggleAttribute("data-immersive", on);
+          hide.setAttribute("aria-pressed", String(on));
+          hide.textContent = on ? "Show UI" : "Hide UI";
+          window.dispatchEvent(new Event("resize"));
+        };
+        hide.addEventListener("click", () => setImmersive(!app.hasAttribute("data-immersive")));
+        window.addEventListener("keydown", (event) => {
+          if (event.metaKey || event.ctrlKey || event.altKey || typing(event.target)) return;
+          if (document.querySelector("dialog[open], .ca-drawer:popover-open")) return;
+          if (event.key === "Escape" && app.hasAttribute("data-immersive")) {
+            setImmersive(false);
+          } else if (event.key === "h" || event.key === "H") {
+            setImmersive(!app.hasAttribute("data-immersive"));
+          } else if (/^[1-9]$/.test(event.key)) {
+            panel.querySelectorAll('input[name="style"]')[Number(event.key) - 1]?.click();
+          } else {
+            return;
+          }
+          event.preventDefault();
+        }, { capture: true });
+
+        let timer = 0;
+        let held = false;
+        const toast = () => document.getElementById("ca-toast");
+        const arm = () => {
+          clearTimeout(timer);
+          const el = toast();
+          if (!el || el.hidden || held || el.dataset.tone === "error") return;
+          timer = setTimeout(() => el.setAttribute("data-gone", ""), 5000);
+        };
+        new MutationObserver((changes) => {
+          if (changes.some((c) => c.target.id === "ca-toast" && c.attributeName === "data-key")) {
+            toast()?.removeAttribute("data-gone");
+            arm();
+          }
+        }).observe(panel, { subtree: true, attributes: true, attributeFilter: ["data-key"] });
+        const hold = (on) => (event) => {
+          if (!event.target.closest?.("#ca-toast")) return;
+          held = on;
+          on ? clearTimeout(timer) : arm();
+        };
+        panel.addEventListener("pointerover", hold(true));
+        panel.addEventListener("pointerout", hold(false));
+        panel.addEventListener("focusin", hold(true));
+        panel.addEventListener("focusout", hold(false));
+        panel.addEventListener("click", (event) => {
+          if (!event.target.closest("[data-dismiss]")) return;
+          const el = toast();
+          const inside = el.contains(document.activeElement);
+          el.setAttribute("data-gone", "");
+          held = false;
+          if (inside) document.getElementById("ca-export")?.focus();
+        });
+
+        let depth = 0;
+        const files = (event) => event.dataTransfer?.types?.includes("Files");
+        window.addEventListener("dragenter", (event) => {
+          if (files(event) && depth++ === 0) app.setAttribute("data-drag", "");
+        });
+        window.addEventListener("dragleave", () => {
+          if (depth > 0 && --depth === 0) app.removeAttribute("data-drag");
+        });
+        for (const type of ["drop", "dragend"]) {
+          window.addEventListener(type, () => {
+            depth = 0;
+            app.removeAttribute("data-drag");
+          });
+        }
       })();
     </script>
     <link data-trunk rel="rust" data-wasm-opt="0" />

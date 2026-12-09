@@ -5,6 +5,7 @@ mod design_system;
 mod inbox;
 mod io;
 mod panel;
+mod results;
 mod specimen;
 mod style;
 
@@ -92,18 +93,6 @@ fn main() {
     });
 }
 
-/// What a cached Chars mesh depends on. Glyph UVs point into egui's font
-/// atlas, which grows as new sizes rasterize and is rebuilt (fill drops) when
-/// nearly full or when the display scale changes.
-#[derive(Clone, Copy, PartialEq)]
-struct PreviewKey {
-    grid_gen: u64,
-    rect: Rect,
-    ppp: f32,
-    atlas_size: [usize; 2],
-    atlas_fill: f32,
-}
-
 /// Thumbnails sample this many columns, whatever the detail setting.
 /// Look and preset cards render the fixed specimen at this width, coarse
 /// enough that each mark stays legible at card size.
@@ -172,9 +161,10 @@ struct App {
     pending_export: bool,
     source: Option<RgbaImage>,
     source_name: String,
-    grid: Vec<Cell>,
-    cols: u32,
-    rows: u32,
+    /// The result on screen, which exports write.
+    grid: results::Converted,
+    /// Results shown before this one, for switching back.
+    recent: results::Recent,
     dirty: bool,
     error: Option<String>,
     reduced_motion: bool,
@@ -182,11 +172,7 @@ struct App {
     jobs_tx: Sender<Job>,
     jobs_rx: Receiver<Job>,
     busy: Option<&'static str>,
-    grid_gen: u64,
     source_gen: u64,
-    preview: Option<(PreviewKey, Arc<egui::Mesh>)>,
-    /// Keyed by grid and the device pixels it was drawn at.
-    mosaic: Option<(u64, [usize; 2], egui::TextureHandle)>,
     /// One per style, in `Style::ALL` order, from the fixed specimen, for
     /// the native style cards. Built once.
     style_thumbs: Option<Arc<Vec<Thumb>>>,
@@ -227,9 +213,8 @@ impl App {
             pending_export: false,
             source: None,
             source_name: String::new(),
-            grid: Vec::new(),
-            cols: 0,
-            rows: 0,
+            grid: results::Converted::empty(),
+            recent: results::Recent::new(results::BUDGET),
             dirty: false,
             error: None,
             reduced_motion,
@@ -237,10 +222,7 @@ impl App {
             jobs_tx,
             jobs_rx,
             busy: None,
-            grid_gen: 0,
             source_gen: 0,
-            preview: None,
-            mosaic: None,
             style_thumbs: None,
             samples: None,
             notice: None,
@@ -254,6 +236,7 @@ impl App {
         self.error = None;
         self.notice = None;
         self.source_gen = self.source_gen.wrapping_add(1);
+        self.recent.clear();
         self.dirty = true;
         // The last file came from the previous still, so it is no longer offered.
         if let Some(_previous) = self.last_export.take() {
@@ -281,23 +264,39 @@ impl App {
         }
     }
 
+    /// Shows the result for the current still and settings: the one on
+    /// screen, a recent one, or a fresh conversion.
     fn rebuild(&mut self) {
-        if let Some(img) = &self.source {
-            let key = (self.source_gen, ascii::sampling_cols(&self.settings), self.settings.mark);
-            if !self.samples.as_ref().is_some_and(|(source, cols, mark, _)| {
-                (*source, *cols, *mark) == key
-            }) {
-                self.samples = Some((key.0, key.1, key.2, ascii::sample_image(img, &self.settings)));
-            }
-            let (_, _, _, samples) = self.samples.as_ref().unwrap();
-            let (cols, rows, grid) = ascii::convert_samples(samples, &self.settings);
-            self.cols = cols;
-            self.rows = rows;
-            self.grid = grid;
-            self.grid_gen = self.grid_gen.wrapping_add(1);
-            self.preview = None;
-        }
         self.dirty = false;
+        let Some(img) = &self.source else { return };
+        if self.grid.is_of(self.source_gen, &self.settings) {
+            return;
+        }
+        let next = match self.recent.take(self.source_gen, &self.settings) {
+            Some(kept) => kept,
+            None => {
+                let key = (self.source_gen, ascii::sampling_cols(&self.settings), self.settings.mark);
+                if !self.samples.as_ref().is_some_and(|(source, cols, mark, _)| {
+                    (*source, *cols, *mark) == key
+                }) {
+                    self.samples = Some((key.0, key.1, key.2, ascii::sample_image(img, &self.settings)));
+                }
+                let (_, _, _, samples) = self.samples.as_ref().unwrap();
+                let (cols, rows, cells) = ascii::convert_samples(samples, &self.settings);
+                results::Converted {
+                    source_gen: self.source_gen,
+                    settings: self.settings,
+                    cols,
+                    rows,
+                    cells: Arc::new(cells),
+                    preview: None,
+                }
+            }
+        };
+        let shown = std::mem::replace(&mut self.grid, next);
+        if shown.source_gen == self.source_gen {
+            self.recent.keep(shown);
+        }
     }
 
     fn poll_jobs(&mut self, ctx: &egui::Context) {
@@ -391,7 +390,7 @@ impl App {
     /// the browser accepts it, and says why when it does not.
     fn copy_txt(&mut self, ctx: &egui::Context) {
         use panel::Copied;
-        if self.grid.is_empty() {
+        if self.grid.cells.is_empty() {
             self.error = Some("Load a still first.".into());
             return;
         }
@@ -399,7 +398,7 @@ impl App {
             self.error = Some(no_clipboard(Copied::Text));
             return;
         }
-        let text = io::to_txt(self.cols, self.rows, &self.grid);
+        let text = io::to_txt(self.grid.cols, self.grid.rows, &self.grid.cells);
         self.error = None;
         #[cfg(target_arch = "wasm32")]
         {
@@ -413,13 +412,13 @@ impl App {
         }
     }
 
-    fn export_grid(&self, _kind: io::ExportKind) -> (u32, u32, Vec<Cell>) {
-        (self.cols, self.rows, self.grid.clone())
+    fn export_grid(&self, _kind: io::ExportKind) -> (u32, u32, Arc<Vec<Cell>>, Mark) {
+        (self.grid.cols, self.grid.rows, self.grid.cells.clone(), self.grid.settings.mark)
     }
 
     fn copy_image(&mut self, ctx: &egui::Context) {
         use panel::Copied;
-        if self.grid.is_empty() {
+        if self.grid.cells.is_empty() {
             self.error = Some("Load a still first.".into());
             return;
         }
@@ -427,10 +426,10 @@ impl App {
             self.error = Some(no_clipboard(Copied::Image));
             return;
         }
-        let mark = self.settings.mark;
+        let (cols, rows, grid, mark) = self.export_grid(io::ExportKind::Png);
         #[cfg(target_arch = "wasm32")]
         {
-            match io::to_png(self.cols, self.rows, &self.grid, mark) {
+            match io::to_png(cols, rows, &grid, mark) {
                 Ok(bytes) => match web_copy_png(&bytes, self.jobs_tx.clone(), ctx.clone()) {
                     Ok(()) => {
                         self.notice = None;
@@ -443,7 +442,7 @@ impl App {
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            match native_copy_image(self.cols, self.rows, &self.grid, mark) {
+            match native_copy_image(cols, rows, &grid, mark) {
                 Ok(()) => {
                     self.notice = Some(panel::Notice::Copied(Copied::Image));
                     self.error = None;
@@ -460,7 +459,7 @@ impl App {
         if self.busy.is_some() {
             return;
         }
-        if self.grid.is_empty() {
+        if self.grid.cells.is_empty() {
             self.error = Some("Load a still first.".into());
             return;
         }
@@ -474,8 +473,8 @@ impl App {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let kind = self.format;
-            let (cols, rows, grid) = self.export_grid(kind);
-            spawn_save(self.jobs_tx.clone(), kind, self.export_name(kind), cols, rows, grid, self.settings.mark);
+            let (cols, rows, grid, mark) = self.export_grid(kind);
+            spawn_save(self.jobs_tx.clone(), kind, self.export_name(kind), cols, rows, grid, mark);
         }
     }
 
@@ -499,8 +498,8 @@ impl App {
         {
             let kind = self.format;
             let name = self.export_name(kind);
-            let (cols, rows, grid) = self.export_grid(kind);
-            let written = io::encode(kind, cols, rows, &grid, self.settings.mark)
+            let (cols, rows, grid, mark) = self.export_grid(kind);
+            let written = io::encode(kind, cols, rows, &grid, mark)
                 .and_then(|bytes| web_download(&name, kind.mime(), &bytes).map(|url| (bytes, url)));
             match written {
                 Ok((bytes, url)) => {
@@ -529,7 +528,7 @@ impl App {
         // of padding to the theme's 40pt minimum and hiding the rhythm.
         ui.spacing_mut().interact_size.y = 0.0;
         ui.add_space(4.0);
-        archive_plate(ui, reduced, &self.source_name, self.cols, self.rows);
+        archive_plate(ui, reduced, &self.source_name, self.grid.cols, self.grid.rows);
         if press_button(ui, view.open_label, reduced).clicked() {
             self.open_dialog();
         }
@@ -1313,7 +1312,7 @@ fn spawn_save(
     name: String,
     cols: u32,
     rows: u32,
-    grid: Vec<Cell>,
+    grid: Arc<Vec<Cell>>,
     mark: Mark,
 ) {
     thread::spawn(move || {
@@ -1637,50 +1636,38 @@ fn style_card(
 }
 
 fn paint_preview(ui: &egui::Ui, rect: Rect, app: &mut App) {
+    use results::Preview;
     ui.painter_at(rect).rect_filled(rect, 0, GROUND);
-    if app.cols == 0 || app.rows == 0 {
+    let grid = &mut app.grid;
+    if grid.cols == 0 || grid.rows == 0 {
         return;
     }
-    if app.settings.mark == Mark::Cells {
+    if grid.settings.mark == Mark::Cells {
         // Drawn at the device pixels it covers, so the GPU shows it 1:1.
         let ppp = ui.ctx().pixels_per_point();
         let snap = |p: Pos2| Pos2::new((p.x * ppp).round() / ppp, (p.y * ppp).round() / ppp);
         let rect = Rect::from_min_max(snap(rect.min), snap(rect.max));
         let size = [(rect.width() * ppp).round().max(1.0) as usize, (rect.height() * ppp).round().max(1.0) as usize];
-        if !app.mosaic.as_ref().is_some_and(|(gen, s, _)| (*gen, *s) == (app.grid_gen, size)) {
-            let tex = preview_texture(ui.ctx(), app.cols, app.rows, &app.grid, size);
-            app.mosaic = Some((app.grid_gen, size, tex));
+        if !matches!(&grid.preview, Some(Preview::Texture(s, _)) if *s == size) {
+            let tex = preview_texture(ui.ctx(), grid.cols, grid.rows, &grid.cells, size);
+            grid.preview = Some(Preview::Texture(size, tex));
         }
-        if let Some((_, _, tex)) = &app.mosaic {
+        if let Some(Preview::Texture(_, tex)) = &grid.preview {
             paint_texture(ui, rect, tex);
         }
         return;
     }
     let ctx = ui.ctx();
     let (atlas_size, atlas_fill) = ctx.fonts(|f| (f.font_image_size(), f.font_atlas_fill_ratio()));
-    let key = PreviewKey {
-        grid_gen: app.grid_gen,
-        rect,
-        ppp: ctx.pixels_per_point(),
-        atlas_size,
-        atlas_fill,
-    };
-    let hit = app.preview.as_ref().is_some_and(|(k, _)| {
-        k.grid_gen == key.grid_gen
-            && k.ppp == key.ppp
-            && k.atlas_size == key.atlas_size
-            && key.atlas_fill >= k.atlas_fill
-            && (k.rect.min - rect.min).length() < 0.5
-            && (k.rect.size() - rect.size()).length() < 0.5
-    });
-    if !hit {
-        let mesh = glyph_mesh(ui, rect, app.cols, app.rows, &app.grid);
-        app.preview = Some((key, Arc::new(mesh)));
+    let key = results::MeshKey { rect, ppp: ctx.pixels_per_point(), atlas_size, atlas_fill };
+    if !matches!(&grid.preview, Some(Preview::Mesh(k, _)) if k.fits(&key)) {
+        let mesh = glyph_mesh(ui, rect, grid.cols, grid.rows, &grid.cells);
+        grid.preview = Some(Preview::Mesh(key, Arc::new(mesh)));
         // New glyphs may grow the atlas later this frame; one more frame
         // re-checks the key and rebuilds if the UVs went stale.
         ctx.request_repaint();
     }
-    if let Some((_, mesh)) = &app.preview {
+    if let Some(Preview::Mesh(_, mesh)) = &grid.preview {
         ui.painter_at(rect).add(egui::Shape::Mesh(mesh.clone()));
     }
 }
@@ -2340,7 +2327,7 @@ mod drop_url_tests {
         app.set_source(RgbaImage::from_pixel(60, 40, image::Rgba([90, 60, 40, 255])), "a".into(), &ctx);
         app.rebuild();
         assert!(app.settings == Style::lead() && app.style == Style::LEAD);
-        assert_eq!(app.cols, Style::lead().cols);
+        assert_eq!(app.grid.cols, Style::lead().cols);
 
         app.apply_style(Style::Stipple);
         app.settings.cols = 200;
@@ -2348,7 +2335,7 @@ mod drop_url_tests {
         app.set_source(RgbaImage::from_pixel(30, 50, image::Rgba([10, 10, 10, 255])), "b".into(), &ctx);
         app.rebuild();
         assert!(app.settings == chosen && app.style == Style::Stipple);
-        assert_eq!(app.cols, 200);
+        assert_eq!(app.grid.cols, 200);
     }
 
     /// The web sidebar's style cards are fixed PNGs drawn from the same
@@ -2590,6 +2577,64 @@ mod glyph_mesh_tests {
         // Cards ask for less than the GPU allows.
         let card = uploaded(&ctx, egui::RawInput::default(), |ctx| mosaic_texture(ctx, "card", c, r, &grid, THUMB_TEXTURE_SIDE));
         assert!(card.size[0].max(card.size[1]) <= THUMB_TEXTURE_SIDE);
+    }
+
+    /// Draws the preview once and returns every texture it uploaded.
+    fn preview_uploads(ctx: &egui::Context, app: &mut App, rect: Rect) -> Vec<egui::ColorImage> {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 600.0))),
+            ..Default::default()
+        };
+        let frame = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| paint_preview(ui, rect, app));
+        });
+        frame.textures_delta.set.into_iter()
+            .filter(|(id, _)| *id != egui::TextureId::default())
+            .map(|(_, delta)| match delta.image { egui::ImageData::Color(image) => (*image).clone() })
+            .collect()
+    }
+
+    #[test]
+    fn going_back_to_a_style_redraws_nothing_and_a_new_one_draws_its_own_cells() {
+        let ctx = egui::Context::default();
+        let mut app = App::blank(true);
+        let still = RgbaImage::from_fn(160, 120, |x, y| image::Rgba([(x * 255 / 160) as u8, (y * 2) as u8, ((x ^ y) * 5 % 256) as u8, 255]));
+        app.set_source(still.clone(), "a.png".into(), &ctx);
+        let rect = Rect::from_min_size(Pos2::new(10.0, 10.0), egui::vec2(300.0, 225.0));
+        let cells_styles: Vec<Style> = Style::ALL.iter().copied().filter(|s| s.settings(240).mark == Mark::Cells).collect();
+        assert!(cells_styles.len() >= 3, "too few cell styles to switch between");
+
+        // What a fresh conversion at these settings would put on screen.
+        let fresh = |app: &App| {
+            let (c, r, cells) = ascii::convert(&still, &app.settings);
+            uploaded(&egui::Context::default(), egui::RawInput::default(), |ctx| preview_texture(ctx, c, r, &cells, [300, 225]))
+        };
+        let show = |app: &mut App, style: Style| {
+            app.settings = style.settings(240);
+            app.rebuild();
+            preview_uploads(&ctx, app, rect)
+        };
+        for &style in &cells_styles[..3] {
+            let up = show(&mut app, style);
+            assert_eq!(up.len(), 1, "{} uploads", style.name());
+            let want = fresh(&app);
+            assert!(up[0] == want, "{} preview differs from a fresh conversion", style.name());
+        }
+        for &style in cells_styles[..3].iter().rev() {
+            assert!(show(&mut app, style).is_empty(), "{} redrawn on return", style.name());
+        }
+        // A new setting after those returns gets a new result with its own pixels.
+        app.settings.tone_gamma = 1.7;
+        app.rebuild();
+        let up = preview_uploads(&ctx, &mut app, rect);
+        assert_eq!(up.len(), 1);
+        let want = fresh(&app);
+        assert!(up[0] == want, "new setting shows another result's preview");
+
+        // Resizing redraws only the result on screen.
+        let wider = Rect::from_min_size(rect.min, egui::vec2(360.0, 270.0));
+        assert_eq!(preview_uploads(&ctx, &mut app, wider).len(), 1);
+        assert!(preview_uploads(&ctx, &mut app, wider).is_empty());
     }
 
     #[test]

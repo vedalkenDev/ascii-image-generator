@@ -568,7 +568,7 @@ impl View {
     pub fn of(app: &App) -> Self {
         let s = app.settings;
         let choosing = chooses_mark_and_colour(&s);
-        let has_still = app.source.is_some() && !app.grid.is_empty();
+        let has_still = app.source.is_some() && !app.grid.cells.is_empty();
         let custom = app.style.is_custom(&s);
         let adjust = Adjust::of(&s);
         let base = app.style.settings(s.cols);
@@ -581,7 +581,7 @@ impl View {
         } else if !has_still {
             (Readiness::Empty, "No still loaded".to_string())
         } else {
-            let parts = [app.source_name.clone(), format!("{} × {} cells", app.cols, app.rows), style_name];
+            let parts = [app.source_name.clone(), format!("{} × {} cells", app.grid.cols, app.grid.rows), style_name];
             (Readiness::Ready, parts.join(" · "))
         };
         let open_label = match app.busy {
@@ -607,7 +607,7 @@ impl View {
             advanced_open: app.advanced_open,
             has_still,
             format: app.format,
-            output: has_still.then(|| output_size(app.format, app.cols, app.rows, s.mark)),
+            output: has_still.then(|| output_size(app.format, app.grid.cols, app.grid.rows, s.mark)),
             exporting: app.busy == Some("Exporting…"),
             export: app.last_export.clone(),
             feedback: match (&app.error, &app.notice) {
@@ -874,7 +874,7 @@ mod tests {
         post(&mut app, &ctx, "invert", "true");
         post(&mut app, &ctx, "style", &style_index(Style::Terminal));
         assert!(app.settings == Style::Terminal.settings(240));
-        assert_eq!((app.cols, app.source_name.as_str()), (240, "photo.jpg"));
+        assert_eq!((app.grid.cols, app.source_name.as_str()), (240, "photo.jpg"));
         let view = View::of(&app);
         assert!(view.style == Style::Terminal && !view.custom);
         assert!(view.status.ends_with("· Terminal"), "{}", view.status);
@@ -918,7 +918,7 @@ mod tests {
         assert_eq!(app.settings.tone_brightness, -0.5);
         post(&mut app, &ctx, "columns", "9000");
         assert_eq!(app.settings.cols, *COLUMNS.end());
-        assert_eq!(app.cols, crate::ascii::sampling_cols(&app.settings), "the grid is rebuilt at the clamped detail");
+        assert_eq!(app.grid.cols, crate::ascii::sampling_cols(&app.settings), "the grid is rebuilt at the clamped detail");
         post(&mut app, &ctx, "columns", "2");
         assert_eq!(app.settings.cols, *COLUMNS.start());
     }
@@ -987,7 +987,7 @@ mod tests {
         app.rebuild();
         assert!(app.settings == tuned && app.style == Style::Hatch);
         assert!(View::of(&app).custom);
-        assert_eq!(app.cols, 90);
+        assert_eq!(app.grid.cols, 90);
     }
 
     #[test]
@@ -1018,11 +1018,11 @@ mod tests {
         let (mut app, ctx) = loaded();
         let ready = View::of(&app);
         assert_eq!((ready.readiness, ready.open_label), (Readiness::Ready, "Change still"));
-        assert!(ready.status.starts_with(&format!("photo.jpg · 150 × {} cells · Colour", app.rows)), "{}", ready.status);
+        assert!(ready.status.starts_with(&format!("photo.jpg · 150 × {} cells · Colour", app.grid.rows)), "{}", ready.status);
         assert!(ready.can_export());
-        assert_eq!(ready.output.as_deref(), Some(output_size(ExportKind::Png, app.cols, app.rows, Mark::Cells).as_str()));
+        assert_eq!(ready.output.as_deref(), Some(output_size(ExportKind::Png, app.grid.cols, app.grid.rows, Mark::Cells).as_str()));
         post(&mut app, &ctx, "format", "txt");
-        assert_eq!(View::of(&app).output, Some(format!("{} × {} characters", app.cols, app.rows)));
+        assert_eq!(View::of(&app).output, Some(format!("{} × {} characters", app.grid.cols, app.grid.rows)));
     }
 
     #[test]
@@ -1031,10 +1031,10 @@ mod tests {
         for (style, cols) in [(Style::Colour, 150), (Style::AmberCrt, 137), (Style::Ink, 333), (Style::Colour, 700), (Style::Colour, 16)] {
             post(&mut app, &ctx, "style", &style_index(style));
             post(&mut app, &ctx, "columns", &cols.to_string());
-            let png = io::encode(ExportKind::Png, app.cols, app.rows, &app.grid, app.settings.mark).unwrap();
+            let png = io::encode(ExportKind::Png, app.grid.cols, app.grid.rows, &app.grid.cells, app.settings.mark).unwrap();
             let (w, h) = image::load_from_memory(&png).unwrap().into_rgba8().dimensions();
-            assert_eq!(output_size(ExportKind::Png, app.cols, app.rows, app.settings.mark), format!("{w} × {h} px"), "{} at {cols}", style.name());
-            assert!(describe(ExportKind::Png, &png, app.cols, app.rows).starts_with(&format!("{w} × {h} px, ")));
+            assert_eq!(output_size(ExportKind::Png, app.grid.cols, app.grid.rows, app.settings.mark), format!("{w} × {h} px"), "{} at {cols}", style.name());
+            assert!(describe(ExportKind::Png, &png, app.grid.cols, app.grid.rows).starts_with(&format!("{w} × {h} px, ")));
         }
         assert_eq!(describe(ExportKind::Txt, &[0; 10], 4, 3), "4 × 3 characters, 10 B");
         assert_eq!(describe(ExportKind::Svg, &[0; 2048], 4, 3), "4 × 3 cells, vector, 2 KB");
@@ -1066,5 +1066,111 @@ mod tests {
     #[test]
     fn file_names_are_escaped() {
         assert_eq!(escape("<a href=\"x\">&"), "&lt;a href=&quot;x&quot;&gt;&amp;");
+    }
+
+    fn banded(w: u32, h: u32) -> RgbaImage {
+        RgbaImage::from_fn(w, h, |x, y| Rgba([(x * 255 / w) as u8, (y * 255 / h) as u8, ((x ^ y) * 7 % 256) as u8, 255]))
+    }
+
+    /// What export writes now, and what a fresh conversion of the still at
+    /// the current settings would write.
+    fn exported_and_fresh(app: &App) -> (Vec<u8>, Vec<u8>) {
+        let (cols, rows, cells, mark) = app.export_grid(ExportKind::Png);
+        let shown = io::encode(ExportKind::Png, cols, rows, &cells, mark).unwrap();
+        let (cols, rows, cells) = crate::ascii::convert(app.source.as_ref().unwrap(), &app.settings);
+        (shown, io::encode(ExportKind::Png, cols, rows, &cells, app.settings.mark).unwrap())
+    }
+
+    /// Settings seen on this still and the cells each produced.
+    type Seen = Vec<(Settings, std::sync::Arc<Vec<crate::ascii::Cell>>)>;
+
+    /// Checks the result just shown: it exports what a fresh conversion
+    /// would, and it is the earlier result exactly when these settings were
+    /// seen before. Returns whether it was a revisit.
+    fn check(app: &App, seen: &mut Seen, step: &str) -> bool {
+        let (shown, fresh) = exported_and_fresh(app);
+        assert!(shown == fresh, "{step}: export differs from a fresh conversion");
+        let before = seen.iter().find(|(s, _)| *s == app.settings);
+        let revisit = before.is_some();
+        match before {
+            Some((_, cells)) => assert!(std::sync::Arc::ptr_eq(cells, &app.grid.cells), "{step}: converted again"),
+            None => {
+                assert!(!seen.iter().any(|(_, c)| std::sync::Arc::ptr_eq(c, &app.grid.cells)), "{step}: reused another result");
+                seen.push((app.settings, app.grid.cells.clone()));
+            }
+        }
+        revisit
+    }
+
+    #[test]
+    fn every_change_shows_its_own_result_and_going_back_reuses_it() {
+        let ctx = egui::Context::default();
+        let mut app = App::blank(true);
+        app.set_source(banded(160, 120), "a.png".into(), &ctx);
+        app.rebuild();
+        let mut seen = Seen::new();
+        check(&app, &mut seen, "first");
+        let duo = COLOURS.iter().position(|k| *k == ColorKind::Duo).unwrap().to_string();
+        let steps = [
+            ("style", style_index(Style::Ink)),
+            ("style", style_index(Style::Colour)),
+            ("columns", "400".into()),
+            ("columns", "700".into()),
+            ("columns", "150".into()),
+            ("gamma", "1.8".into()),
+            ("reset", String::new()),
+            ("colour", duo),
+            ("paper", "#102030".into()),
+            ("ink", "#f0e0d0".into()),
+            ("paper", "#203040".into()),
+            ("contrast", "1.4".into()),
+            ("brightness", "0.2".into()),
+            ("invert", "true".into()),
+            ("reset", String::new()),
+            ("style", style_index(Style::Stipple)),
+            ("style", style_index(Style::Terminal)),
+            ("style", style_index(Style::Ink)),
+            ("columns", "700".into()),
+            ("style", style_index(Style::Terminal)),
+            ("columns", "150".into()),
+        ];
+        let mut revisits = 0;
+        for (name, value) in &steps {
+            post(&mut app, &ctx, name, value);
+            revisits += check(&app, &mut seen, &format!("{name}={value}")) as usize;
+        }
+        assert!(revisits >= 4, "only {revisits} revisits; the steps no longer go back");
+
+        // A new still drops every result of the old one, even at the same settings.
+        app.set_source(banded(90, 200), "b.png".into(), &ctx);
+        app.rebuild();
+        assert_eq!(app.recent.bytes(), 0);
+        let old = std::mem::take(&mut seen);
+        for step in ["new still", "style", "back"] {
+            if step == "style" { post(&mut app, &ctx, "style", &style_index(Style::Hatch)) }
+            if step == "back" { post(&mut app, &ctx, "style", &style_index(Style::Terminal)) }
+            assert!(!old.iter().any(|(_, c)| std::sync::Arc::ptr_eq(c, &app.grid.cells)), "{step}: shows the old still");
+            check(&app, &mut seen, step);
+        }
+    }
+
+    #[test]
+    fn kept_results_stay_within_budget_and_a_result_past_it_still_shows() {
+        let ctx = egui::Context::default();
+        let mut app = App::blank(true);
+        app.set_source(banded(160, 120), "a.png".into(), &ctx);
+        app.rebuild();
+        let one = app.grid.bytes();
+        for budget in [one / 2, one * 3] {
+            app.recent = crate::results::Recent::new(budget);
+            for i in 0..40 {
+                let style = Style::ALL[i % Style::ALL.len()];
+                post(&mut app, &ctx, "style", &style_index(style));
+                post(&mut app, &ctx, "gamma", &format!("{}", 0.5 + i as f32 * 0.05));
+                let (shown, fresh) = exported_and_fresh(&app);
+                assert!(shown == fresh, "{} step {i} at budget {budget}", style.name());
+                assert!(app.recent.bytes() <= budget, "{} kept at budget {budget}", app.recent.bytes());
+            }
+        }
     }
 }

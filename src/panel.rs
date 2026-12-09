@@ -1,29 +1,57 @@
-//! The page's semantic controls. The canvas sidebar is painted pixels, which
-//! keyboards, screen readers and browser agents cannot find, so the web build
-//! also offers the same choices as real form controls. Both surfaces send
-//! commands to the one `App` and read it back through `View`; nothing here
-//! keeps state of its own.
+//! The controls, as one registry both surfaces draw: Style, then Adjust,
+//! then Export. On the web they are real form controls in the page's
+//! sidebar, so keyboards, screen readers and browser agents use the same
+//! interface as everyone else; natively egui paints them. Both send
+//! `Command`s to the one `App` and read it back through `View`; nothing
+//! here keeps state of its own.
 
 use std::ops::RangeInclusive;
 
-use crate::ascii::{ColorKind, Look, Mark, Preset, Settings, COLUMNS};
-use crate::io::ExportKind;
-use crate::{reset_tuning, App, COLOURS};
+use crate::ascii::{ColorKind, Look, Mark, Settings, COLUMNS};
+use crate::io::{self, ExportKind};
+use crate::style::Style;
+use crate::{App, COLOURS};
 
 #[cfg(target_arch = "wasm32")]
 pub mod web;
 
-/// Save formats in the order both surfaces list them.
-pub const SAVES: [ExportKind; 6] = [
+/// Export formats in the order the format list offers them.
+pub const FORMATS: [ExportKind; 6] = [
     ExportKind::Png,
-    ExportKind::Svg,
-    ExportKind::Txt,
     ExportKind::Jpeg,
     ExportKind::Webp,
+    ExportKind::Svg,
+    ExportKind::Txt,
     ExportKind::Ansi,
 ];
 
-/// Mark plus the Cells shading switch, as the three chips present them.
+/// What each format is, as the format list names it.
+pub fn format_name(kind: ExportKind) -> &'static str {
+    match kind {
+        ExportKind::Png => "PNG image",
+        ExportKind::Jpeg => "JPEG image",
+        ExportKind::Webp => "WebP image",
+        ExportKind::Svg => "SVG vector",
+        ExportKind::Txt => "Plain text",
+        ExportKind::Ansi => "ANSI colour text",
+        ExportKind::Html => "HTML",
+    }
+}
+
+/// The short name on the Export button.
+pub fn format_short(kind: ExportKind) -> &'static str {
+    match kind {
+        ExportKind::Png => "PNG",
+        ExportKind::Jpeg => "JPEG",
+        ExportKind::Webp => "WebP",
+        ExportKind::Svg => "SVG",
+        ExportKind::Txt => "text",
+        ExportKind::Ansi => "ANSI",
+        ExportKind::Html => "HTML",
+    }
+}
+
+/// Mark plus the Cells shading switch, as three choices.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum MarkChoice {
     Cells,
@@ -61,58 +89,84 @@ impl MarkChoice {
     }
 }
 
-/// A numeric tuning control. Which settings field it moves can depend on the look.
+/// A numeric adjustment. Which settings field the knob moves depends on the look.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Dial {
+    Brightness,
+    Contrast,
     Knob,
+    Strength,
+    Gamma,
     Texture,
     Shift,
     Range,
     Mix,
-    Strength,
-    Brightness,
-    Contrast,
-    Gamma,
 }
 
 impl Dial {
-    const ALL: [Dial; 9] = [
+    pub const ALL: [Dial; 9] = [
+        Dial::Brightness,
+        Dial::Contrast,
         Dial::Knob,
+        Dial::Strength,
+        Dial::Gamma,
         Dial::Texture,
         Dial::Shift,
         Dial::Range,
         Dial::Mix,
-        Dial::Strength,
-        Dial::Brightness,
-        Dial::Contrast,
-        Dial::Gamma,
     ];
 
-    fn key(self) -> &'static str {
+    pub fn key(self) -> &'static str {
         match self {
+            Self::Brightness => "brightness",
+            Self::Contrast => "contrast",
             Self::Knob => "knob",
+            Self::Strength => "strength",
+            Self::Gamma => "gamma",
             Self::Texture => "texture",
             Self::Shift => "shift",
             Self::Range => "range",
             Self::Mix => "mix",
-            Self::Strength => "strength",
-            Self::Brightness => "brightness",
-            Self::Contrast => "contrast",
-            Self::Gamma => "gamma",
         }
     }
 
     pub fn label(self, look: Look) -> &'static str {
         match self {
-            Self::Knob => look.knob().0,
-            Self::Texture => "texture",
-            Self::Shift => "shift",
-            Self::Range => "range",
-            Self::Mix => "image mix",
-            Self::Strength => "strength",
-            Self::Brightness => "brightness",
-            Self::Contrast => "contrast",
-            Self::Gamma => "gamma",
+            Self::Brightness => "Brightness",
+            Self::Contrast => "Contrast",
+            Self::Knob => match look {
+                Look::Visor | Look::Blocks | Look::Dither | Look::Hatch => "Weight",
+                Look::Crt | Look::Scan => "Glow",
+                Look::Ansi => "Chroma",
+                Look::Stipple => "Shadow",
+                Look::InkPaper => "Ink density",
+            },
+            Self::Strength => "Palette strength",
+            Self::Gamma => "Gamma",
+            Self::Texture => "Texture",
+            Self::Shift => "Spectrum shift",
+            Self::Range => "Spectrum range",
+            Self::Mix => "Image colour mix",
+        }
+    }
+
+    /// A line under the control saying what it does, where the name alone does not.
+    pub fn help(self, look: Look) -> Option<&'static str> {
+        match self {
+            Self::Brightness | Self::Contrast => None,
+            Self::Knob => Some(match look {
+                Look::Visor | Look::Blocks | Look::Dither | Look::Hatch => "How strongly tone separates dense marks from light ones.",
+                Look::Crt | Look::Scan => "Lifts or sinks the phosphor glow around each mark.",
+                Look::Ansi => "How much of the still's colour the characters carry.",
+                Look::Stipple => "How far dots shrink in the shadows.",
+                Look::InkPaper => "How much ink each dot lays down.",
+            }),
+            Self::Strength => Some("How far marks move toward the palette from grey."),
+            Self::Gamma => Some("Bends midtones. Below 1 opens shadows, above 1 deepens them."),
+            Self::Texture => Some("Grain inside each spectrum cell."),
+            Self::Shift => Some("Rotates which tones take which spectrum colour."),
+            Self::Range => Some("How much of the spectrum the tones span."),
+            Self::Mix => Some("Blends the still's own colour back into the spectrum."),
         }
     }
 
@@ -150,12 +204,14 @@ impl Dial {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Switch {
-    Invert,
     AutoLevels,
+    Invert,
 }
 
 impl Switch {
-    fn key(self) -> &'static str {
+    pub const ALL: [Switch; 2] = [Switch::AutoLevels, Switch::Invert];
+
+    pub fn key(self) -> &'static str {
         match self {
             Self::Invert => "invert",
             Self::AutoLevels => "auto-levels",
@@ -171,10 +227,8 @@ impl Switch {
 
     pub fn help(self) -> &'static str {
         match self {
-            Self::Invert => "Swaps which image tones receive dense marks and palette colours.",
-            Self::AutoLevels => {
-                "Spreads the image's sampled tones while ignoring isolated extremes. Flat images stay unchanged."
-            }
+            Self::Invert => "Swaps which tones receive dense marks and palette colours.",
+            Self::AutoLevels => "Stretches the still to its own tonal range, ignoring isolated extremes.",
         }
     }
 
@@ -193,6 +247,15 @@ pub enum Duo {
 }
 
 impl Duo {
+    pub const ALL: [Duo; 2] = [Duo::Ink, Duo::Paper];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Ink => "ink",
+            Self::Paper => "paper",
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Ink => "Ink",
@@ -215,91 +278,125 @@ pub enum Tune {
     Duo(Duo),
 }
 
+impl Tune {
+    /// The control name it posts under.
+    pub fn key(self) -> &'static str {
+        match self {
+            Tune::Dial(d) => d.key(),
+            Tune::Switch(s) => s.key(),
+            Tune::Duo(d) => d.key(),
+        }
+    }
+
+    /// The value it shows for these settings.
+    pub fn value(self, s: &Settings) -> String {
+        let mut s = *s;
+        match self {
+            Tune::Dial(d) => format!("{:.2}", d.value(&mut s)),
+            Tune::Switch(sw) => sw.value(&mut s).to_string(),
+            Tune::Duo(side) => hex(*side.value(&mut s)),
+        }
+    }
+}
+
+/// Every adjustment either surface can show, in the order they appear.
+pub const TUNES: [Tune; 13] = [
+    Tune::Dial(Dial::Brightness),
+    Tune::Dial(Dial::Contrast),
+    Tune::Dial(Dial::Knob),
+    Tune::Dial(Dial::Strength),
+    Tune::Duo(Duo::Ink),
+    Tune::Duo(Duo::Paper),
+    Tune::Switch(Switch::AutoLevels),
+    Tune::Dial(Dial::Gamma),
+    Tune::Switch(Switch::Invert),
+    Tune::Dial(Dial::Texture),
+    Tune::Dial(Dial::Shift),
+    Tune::Dial(Dial::Range),
+    Tune::Dial(Dial::Mix),
+];
+
+/// What Adjust offers for these settings. `main` sits in the open: tone,
+/// the style's own knob, and the palette's colours or strength. `advanced`
+/// is collapsed: level stretching, gamma, inversion and the spectrum's
+/// finer controls. Anything the settings would ignore is left out.
 #[derive(Clone, PartialEq, Debug)]
-pub struct TuneGroup {
-    pub heading: &'static str,
-    pub items: Vec<Tune>,
+pub struct Adjust {
+    pub main: Vec<Tune>,
+    pub advanced: Vec<Tune>,
 }
 
-/// What Tune offers for these settings, in order: the look's own controls,
-/// the palette's when it has any, then the image. Both surfaces draw this list.
-pub fn tuning(s: &Settings) -> Vec<TuneGroup> {
-    let mut look = vec![Tune::Dial(Dial::Knob)];
-    if s.look == Look::Visor {
-        look.push(Tune::Dial(Dial::Texture));
+impl Adjust {
+    pub fn of(s: &Settings) -> Self {
+        let mut main = vec![Tune::Dial(Dial::Brightness), Tune::Dial(Dial::Contrast), Tune::Dial(Dial::Knob)];
+        match s.color_kind {
+            ColorKind::Cream | ColorKind::Teal | ColorKind::Coral => main.push(Tune::Dial(Dial::Strength)),
+            ColorKind::Duo => main.extend([Tune::Duo(Duo::Ink), Tune::Duo(Duo::Paper)]),
+            _ => {}
+        }
+        let mut advanced = vec![Tune::Switch(Switch::AutoLevels), Tune::Dial(Dial::Gamma), Tune::Switch(Switch::Invert)];
+        if s.look == Look::Visor {
+            advanced.push(Tune::Dial(Dial::Texture));
+        }
+        if s.color_kind == ColorKind::Visor {
+            advanced.extend([Tune::Dial(Dial::Shift), Tune::Dial(Dial::Range), Tune::Dial(Dial::Mix)]);
+        }
+        Self { main, advanced }
     }
-    look.push(Tune::Switch(Switch::Invert));
-    let mut groups = vec![TuneGroup { heading: s.look.name(), items: look }];
-    let palette = match s.color_kind {
-        ColorKind::Visor => vec![Tune::Dial(Dial::Shift), Tune::Dial(Dial::Range), Tune::Dial(Dial::Mix)],
-        ColorKind::Cream | ColorKind::Teal | ColorKind::Coral => vec![Tune::Dial(Dial::Strength)],
-        ColorKind::Duo => vec![Tune::Duo(Duo::Ink), Tune::Duo(Duo::Paper)],
-        _ => Vec::new(),
-    };
-    if !palette.is_empty() {
-        groups.push(TuneGroup { heading: s.color_kind.name(), items: palette });
+
+    pub fn offers(&self, item: Tune) -> bool {
+        self.main.contains(&item) || self.advanced.contains(&item)
     }
-    groups.push(TuneGroup {
-        heading: "Image",
-        items: vec![
-            Tune::Switch(Switch::AutoLevels),
-            Tune::Dial(Dial::Brightness),
-            Tune::Dial(Dial::Contrast),
-            Tune::Dial(Dial::Gamma),
-        ],
-    });
-    groups
 }
 
-fn offers(s: &Settings, item: Tune) -> bool {
-    tuning(s).iter().any(|g| g.items.contains(&item))
+/// Mark and palette refine a style. Ink on paper draws its own dots in its
+/// own two colours, so it has neither.
+pub fn chooses_mark_and_colour(s: &Settings) -> bool {
+    s.look != Look::InkPaper
 }
 
 /// Everything either surface can ask of the app.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Command {
-    Preset(Preset),
-    Look(Look),
+    Style(Style),
     Mark(MarkChoice),
     Colour(ColorKind),
     Columns(u32),
-    ShowTuning(bool),
     Dial(Dial, f32),
     Switch(Switch, bool),
     Duo(Duo, [u8; 3]),
-    ResetTuning,
-    Save(ExportKind),
+    ShowAdvanced(bool),
+    Reset,
+    Format(ExportKind),
+    Export,
     CopyText,
     CopyImage,
 }
 
 impl App {
-    /// Applies one command. Choices the current look does not offer (a mark
-    /// or palette under Ink, a dial Tune is not showing) are ignored, and
-    /// numbers are held to the range the canvas dial allows.
+    /// Applies one command. Choices the current settings do not offer (a
+    /// mark or palette under Ink, a dial Adjust is not showing) are ignored,
+    /// and numbers are held to the range the control allows.
     pub(crate) fn run(&mut self, command: Command, ctx: &eframe::egui::Context) {
         let before = self.settings;
+        let offers = |s: &Settings, item: Tune| Adjust::of(s).offers(item);
         match command {
-            Command::Preset(preset) => self.apply_preset(preset),
-            Command::Look(look) => self.apply_look(look),
-            Command::Mark(mark) if self.look != Look::InkPaper => {
-                mark.apply(&mut self.settings);
-                // Look cards are drawn in the current mark.
-                self.thumbs = None;
-            }
-            Command::Colour(kind) if self.look != Look::InkPaper => self.settings.color_kind = kind,
+            Command::Style(style) => self.apply_style(style),
+            Command::Mark(mark) if chooses_mark_and_colour(&self.settings) => mark.apply(&mut self.settings),
+            Command::Colour(kind) if chooses_mark_and_colour(&self.settings) => self.settings.color_kind = kind,
             Command::Columns(cols) => self.settings.cols = cols.clamp(*COLUMNS.start(), *COLUMNS.end()),
-            Command::ShowTuning(open) => self.tune_open = open,
             Command::Dial(dial, v) if offers(&self.settings, Tune::Dial(dial)) && v.is_finite() => {
-                let range = dial.range(self.look);
+                let range = dial.range(self.settings.look);
                 *dial.value(&mut self.settings) = v.clamp(*range.start(), *range.end());
             }
             Command::Switch(switch, on) if offers(&self.settings, Tune::Switch(switch)) => {
                 *switch.value(&mut self.settings) = on;
             }
             Command::Duo(side, rgb) if offers(&self.settings, Tune::Duo(side)) => *side.value(&mut self.settings) = rgb,
-            Command::ResetTuning => reset_tuning(&mut self.settings),
-            Command::Save(kind) => self.save_export(kind),
+            Command::ShowAdvanced(open) => self.advanced_open = open,
+            Command::Reset => self.settings = self.style.settings(self.settings.cols),
+            Command::Format(kind) if FORMATS.contains(&kind) => self.format = kind,
+            Command::Export => self.export(ctx),
             Command::CopyText => self.copy_txt(ctx),
             Command::CopyImage => self.copy_image(ctx),
             _ => {}
@@ -318,7 +415,20 @@ pub struct Export {
     pub url: String,
 }
 
-/// Pixel size for raster formats, the grid for text, then the file size.
+/// What a file of this kind will measure: pixels for images, the grid for
+/// text and vectors.
+pub fn output_size(kind: ExportKind, cols: u32, rows: u32, mark: Mark) -> String {
+    match kind {
+        ExportKind::Png | ExportKind::Jpeg | ExportKind::Webp => {
+            let (w, h) = io::output_px(cols, rows, mark);
+            format!("{w} × {h} px")
+        }
+        ExportKind::Txt | ExportKind::Ansi | ExportKind::Html => format!("{cols} × {rows} characters"),
+        ExportKind::Svg => format!("{cols} × {rows} cells, vector"),
+    }
+}
+
+/// The written file: its measure read back from the bytes, then its size.
 pub fn describe(kind: ExportKind, bytes: &[u8], cols: u32, rows: u32) -> String {
     let shape = match kind {
         ExportKind::Png | ExportKind::Jpeg | ExportKind::Webp => image::ImageReader::new(std::io::Cursor::new(bytes))
@@ -349,30 +459,37 @@ pub enum Readiness {
     Error,
 }
 
-/// The app as the semantic controls show it.
+/// The app as the controls show it.
 #[derive(Clone, PartialEq)]
 pub struct View {
     pub readiness: Readiness,
     pub status: String,
     pub notice: String,
     pub open_label: &'static str,
-    pub preset: Option<usize>,
-    pub look: usize,
-    /// None while the look has no marks or palettes to choose (Ink).
+    pub style: Style,
+    /// Tuned away from the style; Reset returns to it.
+    pub custom: bool,
+    /// None while the style has no marks or palettes to choose (Ink).
     pub mark: Option<usize>,
     pub colour: Option<usize>,
     pub settings: Settings,
-    pub tuning: Vec<TuneGroup>,
-    pub tuning_open: bool,
+    pub adjust: Adjust,
+    pub advanced_open: bool,
     pub has_still: bool,
+    pub format: ExportKind,
+    /// What the chosen format will measure, once there is a grid.
+    pub output: Option<String>,
+    pub exporting: bool,
     pub export: Option<Export>,
 }
 
 impl View {
     pub fn of(app: &App) -> Self {
         let s = app.settings;
-        let choosing = app.look != Look::InkPaper;
+        let choosing = chooses_mark_and_colour(&s);
         let has_still = app.source.is_some() && !app.grid.is_empty();
+        let custom = app.style.is_custom(&s);
+        let style_name = if custom { format!("{} (custom)", app.style.name()) } else { app.style.name().to_string() };
         let (readiness, status) = if let Some(busy) = app.busy {
             (Readiness::Busy, busy.to_string())
         } else if let Some(err) = &app.error {
@@ -380,15 +497,7 @@ impl View {
         } else if !has_still {
             (Readiness::Empty, "No still loaded".to_string())
         } else {
-            let mut parts = vec![
-                app.source_name.clone(),
-                format!("{} × {} cells", app.cols, app.rows),
-                app.look.name().to_string(),
-            ];
-            if choosing {
-                parts.push(MarkChoice::of(&s).name().to_string());
-                parts.push(s.color_kind.name().to_string());
-            }
+            let parts = [app.source_name.clone(), format!("{} × {} cells", app.cols, app.rows), style_name];
             (Readiness::Ready, parts.join(" · "))
         };
         let open_label = match app.busy {
@@ -401,16 +510,24 @@ impl View {
             status,
             notice: if app.error.is_none() { app.notice.clone().unwrap_or_default() } else { String::new() },
             open_label,
-            preset: Preset::matching(&s).and_then(|p| Preset::ALL.iter().position(|q| *q == p)),
-            look: Look::ALL.iter().position(|l| *l == app.look).unwrap_or(0),
+            style: app.style,
+            custom,
             mark: choosing.then(|| MarkChoice::ALL.iter().position(|m| *m == MarkChoice::of(&s)).unwrap_or(0)),
             colour: choosing.then(|| COLOURS.iter().position(|k| *k == s.color_kind).unwrap_or(0)),
             settings: s,
-            tuning: tuning(&s),
-            tuning_open: app.tune_open,
+            adjust: Adjust::of(&s),
+            advanced_open: app.advanced_open,
             has_still,
+            format: app.format,
+            output: has_still.then(|| output_size(app.format, app.cols, app.rows, s.mark)),
+            exporting: app.busy == Some("Exporting…"),
             export: app.last_export.clone(),
         }
+    }
+
+    /// Export and copy need a grid and an idle app.
+    pub fn can_export(&self) -> bool {
+        self.has_still && self.readiness != Readiness::Busy
     }
 }
 
@@ -418,29 +535,34 @@ impl View {
 /// indexes into the registries the markup was built from.
 pub fn parse(name: &str, value: &str) -> Option<Command> {
     let index = || value.parse::<usize>().ok();
+    let flag = || match value {
+        "true" => Some(true),
+        "false" => Some(false),
+        _ => None,
+    };
     let command = match name {
-        "preset" => Command::Preset(*Preset::ALL.get(index()?)?),
-        "look" => Command::Look(*Look::ALL.get(index()?)?),
+        "style" => Command::Style(*Style::ALL.get(index()?)?),
         "mark" => Command::Mark(*MarkChoice::ALL.get(index()?)?),
         "colour" => Command::Colour(*COLOURS.get(index()?)?),
         "columns" => Command::Columns(value.trim().parse::<f32>().ok().filter(|v| v.is_finite())?.round().max(0.0) as u32),
-        "tuning" => Command::ShowTuning(value == "true"),
-        "reset" => Command::ResetTuning,
-        "save" => Command::Save(*SAVES.iter().find(|k| k.ext() == value)?),
+        "advanced" => Command::ShowAdvanced(flag()?),
+        "reset" => Command::Reset,
+        "format" => Command::Format(*FORMATS.iter().find(|k| k.ext() == value)?),
+        "export" => Command::Export,
         "copy" => match value {
             "text" => Command::CopyText,
             "image" => Command::CopyImage,
             _ => return None,
         },
-        "invert" => Command::Switch(Switch::Invert, value == "true"),
-        "auto-levels" => Command::Switch(Switch::AutoLevels, value == "true"),
-        "ink" | "paper" => {
-            let side = if name == "ink" { Duo::Ink } else { Duo::Paper };
-            Command::Duo(side, parse_hex(value)?)
-        }
-        dial => {
-            let dial = *Dial::ALL.iter().find(|d| d.key() == dial)?;
-            Command::Dial(dial, value.trim().parse::<f32>().ok()?)
+        key => {
+            if let Some(switch) = Switch::ALL.into_iter().find(|s| s.key() == key) {
+                Command::Switch(switch, flag()?)
+            } else if let Some(side) = Duo::ALL.into_iter().find(|d| d.key() == key) {
+                Command::Duo(side, parse_hex(value)?)
+            } else {
+                let dial = *Dial::ALL.iter().find(|d| d.key() == key)?;
+                Command::Dial(dial, value.trim().parse::<f32>().ok()?)
+            }
         }
     };
     Some(command)
@@ -466,28 +588,16 @@ pub fn escape(text: &str) -> String {
         .replace('"', "&quot;")
 }
 
-/// The control name a tuning item posts under.
-pub fn tune_name(item: Tune) -> &'static str {
-    match item {
-        Tune::Dial(d) => d.key(),
-        Tune::Switch(s) => s.key(),
-        Tune::Duo(Duo::Ink) => "ink",
-        Tune::Duo(Duo::Paper) => "paper",
+/// The step a dial moves by, fine enough for its range.
+pub fn dial_step(dial: Dial) -> f32 {
+    match dial {
+        Dial::Range | Dial::Gamma => 0.05,
+        _ => 0.01,
     }
 }
 
-/// The value a tuning control shows for these settings.
-pub fn tune_value(item: Tune, s: &Settings) -> String {
-    let mut s = *s;
-    match item {
-        Tune::Dial(d) => format!("{:.2}", d.value(&mut s)),
-        Tune::Switch(sw) => sw.value(&mut s).to_string(),
-        Tune::Duo(side) => hex(*side.value(&mut s)),
-    }
-}
-
-fn radios(name: &str, legend: &str, labels: impl IntoIterator<Item = &'static str>, extra: &str) -> String {
-    let options: String = labels
+fn radio_options(name: &str, labels: impl IntoIterator<Item = &'static str>) -> String {
+    labels
         .into_iter()
         .enumerate()
         .map(|(i, label)| {
@@ -496,90 +606,109 @@ fn radios(name: &str, legend: &str, labels: impl IntoIterator<Item = &'static st
                 escape(label)
             )
         })
-        .collect();
-    format!("<fieldset class=\"ca-group\"{extra}><legend>{legend}</legend><div class=\"ca-options ca-{name}\">{options}</div></fieldset>")
+        .collect()
 }
 
-/// The panel's fixed controls, built from the same registries as the canvas.
-pub fn markup() -> String {
-    let saves: String = SAVES
-        .iter()
-        .map(|k| {
+/// One adjustment's control. Every one exists in the page from the start
+/// and `sync` hides what the settings do not offer, so a focused control
+/// is never rebuilt under the pointer or the keyboard.
+fn tune_markup(item: Tune) -> String {
+    let key = item.key();
+    let help_id = format!("ca-help-{key}");
+    match item {
+        Tune::Dial(dial) => {
+            // Ranges and labels are written by `sync` for the current look.
+            let range = dial.range(Look::Blocks);
+            let help = dial.help(Look::Blocks).map_or(String::new(), |h| {
+                format!("<p class=\"ca-help\" id=\"{help_id}\">{}</p>", escape(h))
+            });
+            let described = if help.is_empty() { String::new() } else { format!(" aria-describedby=\"{help_id}\"") };
             format!(
-                "<button type=\"button\" class=\"ca-chip\" name=\"save\" value=\"{}\">Save {}</button>",
-                k.ext(),
-                k.label().to_uppercase()
+                "<div class=\"ca-dial\" data-tune=\"{key}\"><div class=\"ca-dial-head\">\
+                 <label for=\"ca-{key}\">{}</label><output for=\"ca-{key}\" id=\"ca-{key}-value\"></output></div>\
+                 <input type=\"range\" id=\"ca-{key}\" name=\"{key}\" min=\"{:.2}\" max=\"{:.2}\" step=\"{}\"{described}>{help}</div>",
+                dial.label(Look::Blocks),
+                range.start(),
+                range.end(),
+                dial_step(dial),
+            )
+        }
+        Tune::Switch(switch) => format!(
+            "<div class=\"ca-switch\" data-tune=\"{key}\"><label><input type=\"checkbox\" name=\"{key}\" \
+             aria-describedby=\"{help_id}\"><span>{}</span></label><p class=\"ca-help\" id=\"{help_id}\">{}</p></div>",
+            switch.label(),
+            escape(switch.help())
+        ),
+        Tune::Duo(side) => format!(
+            "<label class=\"ca-colour-field\" data-tune=\"{key}\"><span>{}</span><input type=\"color\" name=\"{key}\"></label>",
+            side.label()
+        ),
+    }
+}
+
+/// The sidebar's controls, built from the same registries as the canvas.
+pub fn markup() -> String {
+    let styles: String = Style::ALL
+        .iter()
+        .enumerate()
+        .map(|(i, style)| {
+            format!(
+                "<label class=\"ca-style\"><input type=\"radio\" name=\"style\" value=\"{i}\">\
+                 <img src=\"styles/{}.png\" alt=\"\" width=\"192\" height=\"96\" decoding=\"async\">\
+                 <span>{}</span></label>",
+                style.slug(),
+                escape(style.name())
             )
         })
         .collect();
-    [
-        "<button type=\"button\" class=\"ca-action\" id=\"ca-open\" name=\"open\">Choose still</button>".to_string(),
-        radios("preset", "Preset", Preset::ALL.map(Preset::name), ""),
-        radios("look", "Look", Look::ALL.map(Look::name), ""),
-        radios("mark", "Mark", MarkChoice::ALL.map(MarkChoice::name), " data-when=\"choosing\""),
-        radios("colour", "Colour", COLOURS.map(ColorKind::name), " data-when=\"choosing\""),
-        format!(
-            "<fieldset class=\"ca-group\"><legend>Detail</legend><label class=\"ca-field\"><span>Columns</span>\
-             <input type=\"number\" name=\"columns\" min=\"{}\" max=\"{}\" step=\"1\" inputmode=\"numeric\"></label></fieldset>",
-            COLUMNS.start(),
-            COLUMNS.end()
-        ),
-        "<details class=\"ca-group\" id=\"ca-tune\"><summary>Tuning</summary><div id=\"ca-tuning\"></div>\
-         <button type=\"button\" class=\"ca-chip ca-wide\" name=\"reset\">Reset tuning</button></details>"
-            .to_string(),
-        format!(
-            "<fieldset class=\"ca-group\" id=\"ca-save\" disabled><legend>Save</legend><div class=\"ca-options ca-saves\">{saves}</div>\
-             <div class=\"ca-options ca-copies\"><button type=\"button\" class=\"ca-chip\" name=\"copy\" value=\"text\">Copy text</button>\
-             <button type=\"button\" class=\"ca-chip\" name=\"copy\" value=\"image\">Copy image</button></div></fieldset>\
-             <p class=\"ca-artifact\" id=\"ca-artifact\" hidden></p>"
-        ),
-    ]
-    .concat()
-}
-
-/// The Tune controls for these settings; rebuilt only when the list changes.
-pub fn tuning_markup(groups: &[TuneGroup], s: &Settings) -> String {
-    groups
+    let (main, advanced) = (TUNES[..6].iter(), TUNES[6..].iter());
+    let main: String = main.map(|&t| tune_markup(t)).collect();
+    let advanced: String = advanced.map(|&t| tune_markup(t)).collect();
+    let formats: String = FORMATS
         .iter()
-        .map(|group| {
-            let items: String = group
-                .items
-                .iter()
-                .map(|&item| {
-                    let (name, value) = (tune_name(item), tune_value(item, s));
-                    match item {
-                        Tune::Dial(d) => {
-                            let range = d.range(s.look);
-                            format!(
-                                "<label class=\"ca-field\"><span>{}</span><input type=\"number\" name=\"{name}\" \
-                                 min=\"{:.2}\" max=\"{:.2}\" step=\"0.05\" value=\"{value}\"></label>",
-                                d.label(s.look),
-                                range.start(),
-                                range.end()
-                            )
-                        }
-                        Tune::Switch(sw) => format!(
-                            "<label class=\"ca-switch\" title=\"{}\"><input type=\"checkbox\" name=\"{name}\"{}><span>{}</span></label>",
-                            escape(sw.help()),
-                            if value == "true" { " checked" } else { "" },
-                            sw.label()
-                        ),
-                        Tune::Duo(side) => format!(
-                            "<label class=\"ca-field\"><span>{}</span><input type=\"color\" name=\"{name}\" value=\"{value}\"></label>",
-                            side.label()
-                        ),
-                    }
-                })
-                .collect();
-            format!("<fieldset class=\"ca-sub\"><legend>{}</legend>{items}</fieldset>", escape(group.heading))
-        })
-        .collect()
+        .map(|k| format!("<option value=\"{}\">{}</option>", k.ext(), format_name(*k)))
+        .collect();
+    format!(
+        "<button type=\"button\" class=\"ca-primary\" id=\"ca-open\" name=\"open\">Choose still</button>\
+         <section class=\"ca-section\" aria-labelledby=\"ca-style-title\">\
+           <div class=\"ca-head\"><h2 id=\"ca-style-title\">Style</h2><span id=\"ca-style-state\"></span></div>\
+           <fieldset class=\"ca-styles\"><legend class=\"ca-sr\">Style</legend>{styles}</fieldset>\
+           <p class=\"ca-help\" id=\"ca-style-note\"></p>\
+         </section>\
+         <section class=\"ca-section\" aria-labelledby=\"ca-adjust-title\">\
+           <div class=\"ca-head\"><h2 id=\"ca-adjust-title\">Adjust</h2>\
+             <button type=\"button\" class=\"ca-link\" id=\"ca-reset\" name=\"reset\" hidden>Reset</button></div>\
+           <div class=\"ca-dial\"><div class=\"ca-dial-head\"><label for=\"ca-columns\">Detail</label>\
+             <span class=\"ca-columns\"><input type=\"number\" id=\"ca-columns-number\" name=\"columns\" min=\"{lo}\" max=\"{hi}\" step=\"1\" \
+             inputmode=\"numeric\" aria-label=\"Detail in columns\"><span aria-hidden=\"true\">cols</span></span></div>\
+             <input type=\"range\" id=\"ca-columns\" name=\"columns\" min=\"{lo}\" max=\"{hi}\" step=\"1\" aria-describedby=\"ca-help-columns\">\
+             <p class=\"ca-help\" id=\"ca-help-columns\">Columns across the still, {lo} to {hi}. More columns, finer detail.</p></div>\
+           {main}\
+           <fieldset class=\"ca-group\" data-when=\"choosing\"><legend>Mark</legend>\
+             <div class=\"ca-options ca-mark\">{marks}</div></fieldset>\
+           <fieldset class=\"ca-group\" data-when=\"choosing\"><legend>Palette</legend>\
+             <div class=\"ca-options ca-colour\">{colours}</div></fieldset>\
+           <details class=\"ca-advanced\" id=\"ca-advanced\"><summary>Advanced</summary><div>{advanced}</div></details>\
+         </section>\
+         <section class=\"ca-section\" aria-labelledby=\"ca-export-title\">\
+           <div class=\"ca-head\"><h2 id=\"ca-export-title\">Export</h2></div>\
+           <label class=\"ca-select\" for=\"ca-format\"><span>Format</span><select id=\"ca-format\" name=\"format\">{formats}</select></label>\
+           <p class=\"ca-output\" id=\"ca-output\">Load a still to see the output size.</p>\
+           <button type=\"button\" class=\"ca-primary\" id=\"ca-export\" name=\"export\" disabled>Export PNG</button>\
+           <div class=\"ca-copies\"><button type=\"button\" class=\"ca-secondary\" name=\"copy\" value=\"text\" disabled>Copy text</button>\
+             <button type=\"button\" class=\"ca-secondary\" name=\"copy\" value=\"image\" disabled>Copy image</button></div>\
+           <p class=\"ca-artifact\" id=\"ca-artifact\" hidden></p>\
+         </section>",
+        lo = COLUMNS.start(),
+        hi = COLUMNS.end(),
+        marks = radio_options("mark", MarkChoice::ALL.map(MarkChoice::name)),
+        colours = radio_options("colour", COLOURS.map(ColorKind::name)),
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::first_look;
     use eframe::egui;
     use image::{Rgba, RgbaImage};
 
@@ -595,134 +724,183 @@ mod tests {
     fn post(app: &mut App, ctx: &egui::Context, name: &str, value: &str) {
         let command = parse(name, value).unwrap_or_else(|| panic!("{name}={value} should parse"));
         app.run(command, ctx);
+        app.finish_export();
         if app.dirty {
             app.rebuild();
         }
     }
 
+    fn style_index(style: Style) -> String {
+        style.index().to_string()
+    }
+
     #[test]
-    fn panel_lists_every_registered_choice_and_nothing_retired() {
+    fn sidebar_lists_every_style_once_and_nothing_retired() {
         let html = markup();
-        for name in Look::ALL.map(Look::name).into_iter().chain(Preset::ALL.map(Preset::name)).chain(COLOURS.map(ColorKind::name)) {
-            assert!(html.contains(&format!("<span>{name}</span>")), "{name} missing");
+        for style in Style::ALL {
+            let card = format!("decoding=\"async\"><span>{}</span>", escape(style.name()));
+            assert_eq!(html.matches(&card).count(), 1, "{}", style.name());
+            assert!(html.contains(&format!("styles/{}.png", style.slug())));
         }
-        assert!(!html.to_lowercase().contains("blueprint"));
-        assert_eq!(html.matches("name=\"look\"").count(), Look::ALL.len());
-        assert_eq!(html.matches("name=\"save\"").count(), SAVES.len());
-        // Every control the markup offers parses back to a command.
-        for (name, count) in [("preset", Preset::ALL.len()), ("look", Look::ALL.len()), ("mark", 3), ("colour", COLOURS.len())] {
+        let lower = html.to_lowercase();
+        for retired in ["blueprint", "preset", "name=\"look\"", "tuning", "name=\"save\""] {
+            assert!(!lower.contains(retired), "{retired} should be gone");
+        }
+        assert_eq!(html.matches("name=\"style\"").count(), Style::ALL.len());
+        assert_eq!(html.matches("<option").count(), FORMATS.len());
+        assert_eq!(html.matches("name=\"export\"").count(), 1, "one export action");
+        for item in TUNES {
+            assert_eq!(html.matches(&format!("data-tune=\"{}\"", item.key())).count(), 1, "{}", item.key());
+        }
+        // Every choice the markup offers parses back to a command, and nothing past the end does.
+        for (name, count) in [("style", Style::ALL.len()), ("mark", 3), ("colour", COLOURS.len())] {
             for i in 0..count {
                 assert!(parse(name, &i.to_string()).is_some(), "{name} {i}");
             }
             assert!(parse(name, &count.to_string()).is_none(), "{name} past the end");
         }
-        for kind in SAVES {
-            assert!(parse("save", kind.ext()) == Some(Command::Save(kind)));
+        for kind in FORMATS {
+            assert_eq!(parse("format", kind.ext()), Some(Command::Format(kind)));
         }
+        assert!(parse("format", "html").is_none() && parse("advanced", "maybe").is_none());
     }
 
     #[test]
-    fn panel_commands_land_in_the_same_state_as_the_canvas_paths() {
-        let (mut a, ctx) = loaded();
-        let (mut b, _) = loaded();
-        post(&mut a, &ctx, "look", "2");
-        b.apply_look(Look::ALL[2]);
-        b.rebuild();
-        assert!(a.settings == b.settings && a.look == Look::Crt);
-
-        post(&mut a, &ctx, "mark", "1");
-        assert!(a.settings.mark == Mark::Cells && a.settings.shade_cells);
-        post(&mut a, &ctx, "colour", &COLOURS.iter().position(|k| *k == ColorKind::Teal).unwrap().to_string());
-        assert!(a.settings.color_kind == ColorKind::Teal);
-
-        post(&mut a, &ctx, "columns", "120");
-        assert_eq!((a.settings.cols, a.cols), (120, 120), "the grid is rebuilt at the new detail");
-        post(&mut a, &ctx, "columns", "9000");
-        assert_eq!(a.settings.cols, *COLUMNS.end());
-        post(&mut a, &ctx, "columns", "2");
-        assert_eq!(a.settings.cols, *COLUMNS.start());
-
-        let terminal = Preset::ALL.iter().position(|p| *p == Preset::Terminal).unwrap();
-        post(&mut a, &ctx, "preset", &terminal.to_string());
-        assert!(a.settings == Preset::Terminal.settings());
-        assert_eq!(View::of(&a).preset, Some(terminal));
-        post(&mut a, &ctx, "invert", "true");
-        assert!(a.settings.invert);
-        assert_eq!(View::of(&a).preset, None, "a tweak clears the preset, as on the canvas");
-    }
-
-    #[test]
-    fn controls_the_look_does_not_offer_are_ignored_and_hidden() {
+    fn choosing_a_style_resets_its_settings_but_keeps_detail_and_the_still() {
         let (mut app, ctx) = loaded();
-        post(&mut app, &ctx, "look", &Look::ALL.iter().position(|l| *l == Look::InkPaper).unwrap().to_string());
+        post(&mut app, &ctx, "columns", "240");
+        post(&mut app, &ctx, "invert", "true");
+        post(&mut app, &ctx, "style", &style_index(Style::Terminal));
+        assert!(app.settings == Style::Terminal.settings(240));
+        assert_eq!((app.cols, app.source_name.as_str()), (240, "photo.jpg"));
+        let view = View::of(&app);
+        assert!(view.style == Style::Terminal && !view.custom);
+        assert!(view.status.ends_with("· Terminal"), "{}", view.status);
+    }
+
+    #[test]
+    fn a_manual_edit_marks_the_style_custom_and_reset_returns_to_that_style() {
+        let (mut app, ctx) = loaded();
+        post(&mut app, &ctx, "style", &style_index(Style::Stipple));
+        post(&mut app, &ctx, "columns", "300");
+        assert!(!View::of(&app).custom, "detail is not a tweak to the style");
+        post(&mut app, &ctx, "contrast", "1.6");
+        post(&mut app, &ctx, "colour", &COLOURS.iter().position(|k| *k == ColorKind::Amber).unwrap().to_string());
+        let view = View::of(&app);
+        assert!(view.style == Style::Stipple && view.custom);
+        assert!(view.status.ends_with("· Stipple (custom)"), "{}", view.status);
+        post(&mut app, &ctx, "reset", "");
+        assert!(app.settings == Style::Stipple.settings(300), "reset lands on the chosen style, not the lead");
+        assert!(!View::of(&app).custom);
+    }
+
+    #[test]
+    fn controls_the_style_does_not_offer_are_absent_and_ignored() {
+        let (mut app, ctx) = loaded();
+        post(&mut app, &ctx, "style", &style_index(Style::Ink));
         let ink = app.settings;
         post(&mut app, &ctx, "mark", "2");
         post(&mut app, &ctx, "colour", "0");
         post(&mut app, &ctx, "texture", "0.1");
-        assert!(app.settings == ink, "Ink has no mark, palette or texture to change");
+        post(&mut app, &ctx, "shift", "0.3");
+        assert!(app.settings == ink, "Ink has no mark, palette, texture or spectrum to change");
         let view = View::of(&app);
         assert_eq!((view.mark, view.colour), (None, None));
-        assert!(!view.status.contains("Duo"), "status names only what can be chosen");
+        assert!(view.adjust.main.contains(&Tune::Duo(Duo::Paper)));
 
         post(&mut app, &ctx, "knob", "1.5");
         assert_eq!(app.settings.ink_density, 1.5, "the knob moves the look's own field");
         post(&mut app, &ctx, "knob", "99");
-        assert_eq!(app.settings.ink_density, *Look::InkPaper.knob().1.end());
+        assert_eq!(app.settings.ink_density, *Look::InkPaper.knob().1.end(), "clamped as the slider is");
+        post(&mut app, &ctx, "brightness", "-9");
+        assert_eq!(app.settings.tone_brightness, -0.5);
+        post(&mut app, &ctx, "columns", "9000");
+        assert_eq!(app.settings.cols, *COLUMNS.end());
+        assert_eq!(app.cols, crate::ascii::sampling_cols(&app.settings), "the grid is rebuilt at the clamped detail");
+        post(&mut app, &ctx, "columns", "2");
+        assert_eq!(app.settings.cols, *COLUMNS.start());
     }
 
     #[test]
-    fn tuning_follows_look_and_palette_on_both_surfaces() {
-        let mut s = Settings::default();
-        let names = |s: &Settings| tuning(s).iter().flat_map(|g| g.items.iter().map(|i| tune_name(*i))).collect::<Vec<_>>();
-        assert_eq!(names(&s), ["knob", "texture", "invert", "shift", "range", "mix", "auto-levels", "brightness", "contrast", "gamma"]);
-        Look::Crt.apply(&mut s);
-        assert_eq!(names(&s), ["knob", "invert", "auto-levels", "brightness", "contrast", "gamma"]);
-        s.color_kind = ColorKind::Duo;
-        assert!(names(&s).contains(&"ink") && names(&s).contains(&"paper"));
-        let html = tuning_markup(&tuning(&s), &s);
-        assert!(html.contains("<span>glow</span>") && html.contains("type=\"color\" name=\"ink\""));
-        assert!(!html.contains("texture"));
+    fn adjust_shows_tone_first_and_keeps_the_rest_contextual() {
+        let keys = |items: &[Tune]| items.iter().map(|i| i.key()).collect::<Vec<_>>();
+        let colour = Adjust::of(&Style::Colour.settings(150));
+        assert_eq!(keys(&colour.main), ["brightness", "contrast", "knob"]);
+        assert_eq!(keys(&colour.advanced), ["auto-levels", "gamma", "invert"]);
+        let spectrum = Adjust::of(&Style::Spectrum.settings(150));
+        assert_eq!(keys(&spectrum.advanced), ["auto-levels", "gamma", "invert", "texture", "shift", "range", "mix"]);
+        let stipple = Adjust::of(&Style::Stipple.settings(150));
+        assert_eq!(keys(&stipple.main), ["brightness", "contrast", "knob", "strength"]);
+        let news = Adjust::of(&Style::Newsprint.settings(150));
+        assert_eq!(keys(&news.main), ["brightness", "contrast", "knob", "ink", "paper"]);
+        assert_eq!(Dial::Knob.label(Look::Crt), "Glow");
+        // Every control any style can show is in the static markup.
+        for style in Style::ALL {
+            let a = Adjust::of(&style.settings(150));
+            assert!(a.main.iter().chain(&a.advanced).all(|t| TUNES.contains(t)), "{}", style.name());
+        }
     }
 
     #[test]
-    fn duo_colours_and_reset_round_trip() {
+    fn a_replacement_still_keeps_every_choice() {
+        let (mut app, ctx) = loaded();
+        post(&mut app, &ctx, "style", &style_index(Style::Hatch));
+        post(&mut app, &ctx, "gamma", "1.8");
+        post(&mut app, &ctx, "columns", "90");
+        let tuned = app.settings;
+        app.set_source(RgbaImage::from_pixel(30, 300, Rgba([10, 200, 30, 255])), "tall.png".into(), &ctx);
+        app.rebuild();
+        assert!(app.settings == tuned && app.style == Style::Hatch);
+        assert!(View::of(&app).custom);
+        assert_eq!(app.cols, 90);
+    }
+
+    #[test]
+    fn duo_colours_round_trip() {
         let (mut app, ctx) = loaded();
         post(&mut app, &ctx, "colour", &COLOURS.iter().position(|k| *k == ColorKind::Duo).unwrap().to_string());
         post(&mut app, &ctx, "paper", "#102030");
         assert_eq!(app.settings.duo_paper, [0x10, 0x20, 0x30]);
-        assert_eq!(tune_value(Tune::Duo(Duo::Paper), &app.settings), "#102030");
+        assert_eq!(Tune::Duo(Duo::Paper).value(&app.settings), "#102030");
         assert!(parse("paper", "#12").is_none() && parse("paper", "red").is_none());
-        post(&mut app, &ctx, "gamma", "2.0");
-        post(&mut app, &ctx, "reset", "");
-        assert_eq!(app.settings.tone_gamma, 1.0);
-        assert_eq!(app.settings.duo_paper, [0x10, 0x20, 0x30], "reset keeps Duo colours, as on the canvas");
     }
 
     #[test]
-    fn status_reports_readiness_from_empty_to_ready() {
+    fn readiness_and_export_follow_the_still() {
         let mut app = App::blank(true);
         let empty = View::of(&app);
         assert_eq!((empty.readiness, empty.status.as_str(), empty.open_label), (Readiness::Empty, "No still loaded", "Choose still"));
-        assert!(!empty.has_still);
+        assert!(!empty.can_export() && empty.output.is_none());
+        let ctx = egui::Context::default();
+        app.run(Command::Export, &ctx);
+        assert!(app.error.is_some() && app.busy.is_none(), "export with no still says why instead of starting");
+        app.error = None;
         app.busy = Some("Decoding…");
-        assert_eq!(View::of(&app).readiness, Readiness::Busy);
-        assert_eq!(View::of(&app).open_label, "Decoding…");
-        app.busy = None;
-        let (app, _) = loaded();
+        let busy = View::of(&app);
+        assert_eq!((busy.readiness, busy.open_label), (Readiness::Busy, "Decoding…"));
+        assert!(!busy.can_export());
+
+        let (mut app, ctx) = loaded();
         let ready = View::of(&app);
-        assert_eq!(ready.readiness, Readiness::Ready);
-        assert_eq!(ready.open_label, "Change still");
-        let lead = first_look::lead();
-        assert!(ready.status.starts_with(&format!("photo.jpg · {} × {} cells · Blocks · Shaded", lead.cols, app.rows)), "{}", ready.status);
-        assert!(ready.has_still && ready.look == 1);
+        assert_eq!((ready.readiness, ready.open_label), (Readiness::Ready, "Change still"));
+        assert!(ready.status.starts_with(&format!("photo.jpg · 150 × {} cells · Colour", app.rows)), "{}", ready.status);
+        assert!(ready.can_export());
+        assert_eq!(ready.output.as_deref(), Some(output_size(ExportKind::Png, app.cols, app.rows, Mark::Cells).as_str()));
+        post(&mut app, &ctx, "format", "txt");
+        assert_eq!(View::of(&app).output, Some(format!("{} × {} characters", app.cols, app.rows)));
     }
 
     #[test]
-    fn export_description_reads_the_encoded_file() {
-        let (app, _) = loaded();
-        let png = crate::io::encode(ExportKind::Png, app.cols, app.rows, &app.grid, app.settings.mark).unwrap();
-        let (w, h) = image::load_from_memory(&png).unwrap().into_rgba8().dimensions();
-        assert!(describe(ExportKind::Png, &png, app.cols, app.rows).starts_with(&format!("{w} × {h} px, ")));
+    fn output_size_matches_what_export_writes() {
+        let (mut app, ctx) = loaded();
+        for (style, cols) in [(Style::Colour, 150), (Style::AmberCrt, 137), (Style::Ink, 333), (Style::Colour, 700), (Style::Colour, 16)] {
+            post(&mut app, &ctx, "style", &style_index(style));
+            post(&mut app, &ctx, "columns", &cols.to_string());
+            let png = io::encode(ExportKind::Png, app.cols, app.rows, &app.grid, app.settings.mark).unwrap();
+            let (w, h) = image::load_from_memory(&png).unwrap().into_rgba8().dimensions();
+            assert_eq!(output_size(ExportKind::Png, app.cols, app.rows, app.settings.mark), format!("{w} × {h} px"), "{} at {cols}", style.name());
+            assert!(describe(ExportKind::Png, &png, app.cols, app.rows).starts_with(&format!("{w} × {h} px, ")));
+        }
         assert_eq!(describe(ExportKind::Txt, &[0; 10], 4, 3), "4 × 3 characters, 10 B");
         assert_eq!(describe(ExportKind::Svg, &[0; 2048], 4, 3), "4 × 3 cells, vector, 2 KB");
     }

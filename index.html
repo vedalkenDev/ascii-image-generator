@@ -33,17 +33,11 @@
         display: flex;
         flex-direction: column;
         color: var(--text);
-        font: 12px/1.4 "Archive Mono", ui-monospace, Menlo, Consolas, monospace;
+        font: 13px/1.45 "Archive Mono", ui-monospace, Menlo, Consolas, monospace;
       }
       ::selection {
         background: var(--accent);
         color: var(--surface);
-      }
-      canvas {
-        display: block;
-        flex: 1 1 0;
-        min-height: 0;
-        width: 100%;
       }
       #still-input {
         position: absolute;
@@ -55,6 +49,9 @@
       :focus-visible {
         outline: 1.5px solid var(--accent);
         outline-offset: 2px;
+      }
+      [hidden] {
+        display: none !important;
       }
 
       .ca-bar {
@@ -84,121 +81,199 @@
       #ca-status[data-state="error"] #ca-state {
         color: var(--error);
       }
+      #ca-status[data-state="ready"] #ca-state {
+        color: var(--text);
+      }
       #ca-notice:not(:empty)::before {
         content: "/ ";
-        color: var(--hairline);
+        color: var(--rule);
       }
+
+      /* Workspace: artwork and the one control sidebar side by side. */
+      .ca-work {
+        flex: 1 1 0;
+        min-height: 0;
+        display: flex;
+      }
+      canvas {
+        display: block;
+        flex: 1 1 0;
+        min-width: 0;
+        min-height: 0;
+        order: 1;
+      }
+      #ca-panel {
+        order: 2;
+        flex: none;
+        width: 328px;
+        box-sizing: border-box;
+        padding: 14px 16px 24px;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        border-left: 1px solid var(--hairline);
+        scrollbar-color: var(--rule) transparent;
+      }
+      @media (max-width: 759px) {
+        .ca-work {
+          flex-direction: column;
+        }
+        canvas {
+          flex: none;
+          height: 42dvh;
+          width: 100%;
+          order: 1;
+        }
+        #ca-panel {
+          flex: 1 1 0;
+          width: auto;
+          border-left: 0;
+          border-top: 1px solid var(--hairline);
+          padding-bottom: calc(24px + env(safe-area-inset-bottom));
+        }
+      }
+
       button,
       input,
       select {
         font: inherit;
         color: inherit;
       }
-      .ca-chip,
-      .ca-action,
-      #ca-toggle {
-        min-height: 28px;
-        padding: 4px 10px;
-        border: 1px solid var(--rule);
-        border-radius: 0;
-        background: transparent;
+      button {
         cursor: pointer;
-      }
-      #ca-toggle[aria-expanded="true"] {
-        background: var(--raised);
-        border-color: var(--text);
       }
       button:disabled {
         cursor: default;
-        opacity: 0.45;
+        opacity: 0.42;
       }
-      .ca-chip:not(:disabled):hover,
-      .ca-action:not(:disabled):hover,
-      #ca-toggle:not(:disabled):hover {
+      .ca-primary,
+      .ca-secondary,
+      #ca-send {
+        min-height: 40px;
+        padding: 6px 12px;
+        border: 1px solid var(--rule);
+        border-radius: 0;
+        background: transparent;
+        transition:
+          transform 140ms var(--ease-out),
+          border-color 160ms var(--ease-out),
+          background-color 160ms var(--ease-out);
+      }
+      #ca-send {
+        min-height: 28px;
+        padding: 4px 10px;
+      }
+      .ca-primary {
+        width: 100%;
+        background: var(--text);
         border-color: var(--text);
+        color: var(--surface);
+      }
+      #ca-open {
+        background: transparent;
+        border-color: var(--rule);
+        color: var(--text);
+      }
+      #ca-panel[data-state="empty"] #ca-open {
+        background: var(--text);
+        border-color: var(--text);
+        color: var(--surface);
+      }
+      .ca-primary:not(:disabled):active,
+      .ca-secondary:not(:disabled):active,
+      .ca-style:active,
+      .ca-option:active,
+      #ca-send:active {
+        transform: scale(0.97);
       }
 
-      #ca-panel {
-        position: fixed;
-        top: var(--bar);
-        right: 0;
-        bottom: 0;
-        width: 320px;
-        box-sizing: border-box;
-        padding: 14px;
-        overflow-y: auto;
-        background: var(--surface);
-        border-left: 1px solid var(--hairline);
-        scrollbar-color: var(--rule) transparent;
+      .ca-section {
+        margin-top: 22px;
+        padding-top: 14px;
+        border-top: 1px solid var(--hairline);
       }
-      #ca-panel[hidden],
-      #ca-panel [hidden] {
-        display: none;
+      .ca-head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 10px;
+        margin-bottom: 10px;
       }
-      @media (max-width: 759px) {
-        #ca-panel {
-          top: auto;
-          left: 0;
-          width: auto;
-          height: clamp(260px, 50vh, 430px);
-          border-left: 0;
-          border-top: 1px solid var(--hairline);
-        }
+      .ca-head h2 {
+        margin: 0;
+        font: inherit;
+        color: var(--value);
       }
-      .ca-action {
-        width: 100%;
-        min-height: 40px;
-        margin-bottom: 16px;
+      #ca-style-state {
+        color: var(--value);
       }
-      .ca-group {
-        min-width: 0;
-        margin: 0 0 16px;
-        padding: 0;
+      #ca-style-state:not(:empty)::before {
+        content: "\25CF  ";
+        font-size: 9px;
+        vertical-align: 1px;
+      }
+      .ca-head h2 + #ca-style-state {
+        margin-right: auto;
+      }
+      .ca-link {
+        min-height: 28px;
+        padding: 2px 0;
         border: 0;
+        background: none;
+        color: var(--accent);
+        text-decoration: underline;
+        text-underline-offset: 3px;
       }
-      .ca-group > legend,
-      .ca-group > summary {
-        padding: 0;
-        margin-bottom: 6px;
+      .ca-sr {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+      }
+      .ca-help {
+        margin: 4px 0 0;
+        font-size: 12px;
         color: var(--subtle);
       }
-      .ca-group > summary {
-        cursor: pointer;
-      }
-      fieldset:disabled .ca-chip {
-        cursor: default;
-        opacity: 0.45;
-      }
-      .ca-options {
+
+      .ca-styles {
         display: grid;
         grid-template-columns: repeat(3, 1fr);
         gap: 6px;
+        margin: 0;
+        padding: 0;
+        border: 0;
+        min-width: 0;
       }
-      .ca-preset,
-      .ca-copies {
-        grid-template-columns: repeat(2, 1fr);
-      }
-      .ca-colour {
-        grid-template-columns: repeat(4, 1fr);
-      }
-      .ca-copies {
-        margin-top: 6px;
-      }
-      .ca-option {
+      .ca-style {
         position: relative;
         display: flex;
-        align-items: center;
-        min-height: 28px;
-        padding: 4px 8px;
-        border: 1px solid var(--rule);
-        color: rgba(244, 243, 232, 0.78);
+        flex-direction: column;
+        border: 1px solid var(--hairline);
+        background: var(--field);
+        color: rgba(244, 243, 232, 0.74);
         cursor: pointer;
+        transition:
+          transform 140ms var(--ease-out),
+          border-color 160ms var(--ease-out),
+          color 160ms var(--ease-out);
       }
-      .ca-option:has(input:checked) {
-        background: var(--raised);
-        border-color: var(--text);
-        color: var(--text);
+      .ca-style img {
+        display: block;
+        width: 100%;
+        height: auto;
+        aspect-ratio: 2 / 1;
+        object-fit: cover;
       }
+      .ca-style span {
+        padding: 4px 6px 5px;
+        font-size: 12px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .ca-style input,
       .ca-option input {
         position: absolute;
         inset: 0;
@@ -206,26 +281,43 @@
         appearance: none;
         cursor: pointer;
       }
-      .ca-field,
-      .ca-switch {
+      .ca-style:has(input:checked) {
+        border-color: var(--text);
+        color: var(--text);
+        box-shadow: inset 0 -2px 0 var(--accent);
+      }
+      .ca-style:has(input:focus-visible),
+      .ca-option:has(input:focus-visible) {
+        outline: 1.5px solid var(--accent);
+        outline-offset: 2px;
+      }
+      .ca-style input:focus-visible,
+      .ca-option input:focus-visible {
+        outline: none;
+      }
+
+      .ca-dial {
+        margin-bottom: 12px;
+      }
+      .ca-dial-head {
         display: flex;
         align-items: center;
         justify-content: space-between;
         gap: 10px;
         min-height: 28px;
-        margin-bottom: 6px;
+      }
+      .ca-dial output {
+        color: var(--value);
+        font-variant-numeric: tabular-nums;
+      }
+      .ca-columns {
+        display: flex;
+        align-items: center;
+        gap: 6px;
         color: var(--subtle);
       }
-      .ca-switch {
-        justify-content: flex-start;
-        color: var(--text);
-      }
-      .ca-switch input {
-        margin: 0;
-        accent-color: var(--accent);
-      }
-      .ca-field input[type="number"] {
-        width: 84px;
+      .ca-columns input {
+        width: 64px;
         padding: 4px 6px;
         border: 1px solid var(--rule);
         border-radius: 0;
@@ -233,31 +325,151 @@
         color: var(--value);
         text-align: right;
       }
-      .ca-field input[type="color"] {
-        width: 84px;
+      input[type="range"] {
+        display: block;
+        width: 100%;
         height: 28px;
+        margin: 0;
+        accent-color: var(--accent);
+        background: transparent;
+        cursor: pointer;
+      }
+
+      .ca-group {
+        min-width: 0;
+        margin: 0 0 14px;
+        padding: 0;
+        border: 0;
+      }
+      .ca-group > legend {
+        padding: 0;
+        margin-bottom: 6px;
+      }
+      .ca-options {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 6px;
+      }
+      .ca-colour {
+        grid-template-columns: repeat(2, 1fr);
+      }
+      .ca-option {
+        position: relative;
+        display: flex;
+        align-items: center;
+        min-height: 32px;
+        padding: 4px 8px;
+        border: 1px solid var(--rule);
+        color: rgba(244, 243, 232, 0.74);
+        font-size: 12px;
+        cursor: pointer;
+        transition: transform 140ms var(--ease-out), border-color 160ms var(--ease-out);
+      }
+      .ca-option:has(input:checked) {
+        background: var(--raised);
+        border-color: var(--text);
+        color: var(--text);
+      }
+      .ca-switch {
+        margin-bottom: 12px;
+      }
+      .ca-switch label {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-height: 28px;
+        cursor: pointer;
+      }
+      .ca-switch input {
+        width: 16px;
+        height: 16px;
+        margin: 0;
+        accent-color: var(--accent);
+      }
+      .ca-colour-field,
+      .ca-select {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        min-height: 36px;
+        margin-bottom: 8px;
+      }
+      .ca-colour-field input {
+        width: 72px;
+        height: 30px;
         padding: 2px;
         border: 1px solid var(--rule);
         background: var(--field);
       }
-      .ca-sub {
+      .ca-select select {
+        flex: 1;
+        max-width: 200px;
+        min-height: 36px;
+        padding: 4px 8px;
+        border: 1px solid var(--rule);
+        border-radius: 0;
+        background: var(--field);
+      }
+      .ca-advanced {
+        margin-top: 4px;
+        border-top: 1px dashed var(--hairline);
+      }
+      .ca-advanced > summary {
+        display: flex;
+        align-items: center;
+        min-height: 36px;
+        color: var(--subtle);
+        cursor: pointer;
+        list-style: none;
+      }
+      .ca-advanced > summary::-webkit-details-marker {
+        display: none;
+      }
+      .ca-advanced > summary::before {
+        content: "+";
+        width: 16px;
+        color: var(--accent);
+      }
+      .ca-advanced[open] > summary::before {
+        content: "\2212";
+      }
+      .ca-output {
         margin: 0 0 10px;
-        padding: 0;
-        border: 0;
+        color: var(--subtle);
+        font-variant-numeric: tabular-nums;
       }
-      .ca-sub > legend {
-        padding: 0;
-        margin-bottom: 6px;
+      #ca-panel[data-state="ready"] .ca-output {
+        color: var(--value);
       }
-      .ca-wide {
-        width: 100%;
+      .ca-copies {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 6px;
+        margin-top: 6px;
+      }
+      .ca-secondary {
+        min-height: 36px;
       }
       .ca-artifact {
-        margin: 0;
+        margin: 12px 0 0;
+        font-size: 12px;
         color: var(--subtle);
+        overflow-wrap: anywhere;
       }
       .ca-artifact a {
         color: var(--accent);
+      }
+      @media (hover: hover) and (pointer: fine) {
+        .ca-secondary:not(:disabled):hover,
+        #ca-open:not(:disabled):hover,
+        .ca-option:hover,
+        .ca-style:hover {
+          border-color: var(--text);
+        }
+        .ca-link:hover {
+          color: var(--text);
+        }
       }
 
       /* Send images: the extension install dialog. */
@@ -266,16 +478,6 @@
         display: flex;
         gap: 8px;
       }
-      #ca-send {
-        min-height: 28px;
-        padding: 4px 10px;
-        border: 1px solid var(--rule);
-        border-radius: 0;
-        background: transparent;
-        cursor: pointer;
-      }
-      #ca-send,
-      #ca-toggle,
       .sx-copy,
       .sx-close,
       .sx-download {
@@ -284,8 +486,6 @@
           border-color 160ms var(--ease-out),
           background-color 160ms var(--ease-out);
       }
-      #ca-send:active,
-      #ca-toggle:not(:disabled):active,
       .sx-copy:active,
       .sx-close:active,
       .sx-download:active {
@@ -635,7 +835,10 @@
           }
         }
         #ca-send:active,
-        #ca-toggle:not(:disabled):active,
+        .ca-primary:active,
+        .ca-secondary:active,
+        .ca-style:active,
+        .ca-option:active,
         .sx-copy:active,
         .sx-close:active,
         .sx-download:active {
@@ -652,9 +855,6 @@
       </p>
       <div class="ca-actions">
         <button id="ca-send" type="button" aria-haspopup="dialog" aria-controls="sx">Install ASCII</button>
-        <button id="ca-toggle" type="button" aria-expanded="false" aria-controls="ca-panel" disabled>
-          Controls
-        </button>
       </div>
     </header>
     <dialog id="sx" class="sx" aria-labelledby="sx-title" data-browser="chromium">
@@ -728,8 +928,9 @@
         <span>Nothing is uploaded. Images go from the page straight to this tab.</span>
       </p>
     </dialog>
+    <main class="ca-work">
     <!-- Before the canvas: the canvas keeps Tab for itself, so anything after it is unreachable by keyboard. -->
-    <section id="ca-panel" aria-label="Controls" hidden></section>
+    <aside id="ca-panel" aria-label="Controls" aria-busy="true" data-state="empty"><p class="ca-help">Loading controls…</p></aside>
     <input
       id="still-input"
       type="file"
@@ -738,7 +939,9 @@
       accept="image/*,.svg,.png,.jpg,.jpeg,.webp,.gif,.bmp,.tif,.tiff"
     />
     <canvas id="the_canvas_id" aria-label="Archive preview"></canvas>
+    </main>
     <link data-trunk rel="copy-dir" href="downloads" />
+    <link data-trunk rel="copy-dir" href="assets/styles" />
     <script>
       // Send images dialog. Plain script: it works before the app has loaded.
       (() => {

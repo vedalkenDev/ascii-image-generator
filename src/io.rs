@@ -188,7 +188,7 @@ fn apply_jpeg_orientation(bytes: &[u8], img: &mut RgbaImage) {
     *img = dynimg.to_rgba8();
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ExportKind {
     Txt,
     Png,
@@ -213,6 +213,7 @@ impl ExportKind {
         }
     }
 
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub fn label(self) -> &'static str {
         match self {
             Self::Txt => "Txt",
@@ -247,6 +248,12 @@ pub fn to_txt(cols: u32, rows: u32, grid: &[Cell]) -> String {
         out.push('\n');
     }
     out
+}
+
+/// The exact pixel size a raster export of this grid is written at.
+pub fn output_px(cols: u32, rows: u32, mark: Mark) -> (u32, u32) {
+    let (cw, ch) = cell_px(cols, rows, mark);
+    (cols.max(1) * cw, rows.max(1) * ch)
 }
 
 pub fn cell_px(cols: u32, rows: u32, mark: Mark) -> (u32, u32) {
@@ -994,7 +1001,7 @@ mod tests {
 
     #[test]
     fn paper_ink_preserves_highlights_and_closes_shadows() {
-        let mut s = crate::ascii::Preset::InkPaper.settings();
+        let mut s = crate::style::Style::Ink.settings(320);
         s.cols = 64;
         let mut shares = Vec::new();
         for level in [255, 224, 128, 0] {
@@ -1019,7 +1026,7 @@ mod tests {
 
     #[test]
     fn paper_dot_geometry_is_irregular_and_density_is_editable() {
-        let s = crate::ascii::Preset::InkPaper.settings();
+        let s = crate::style::Style::Ink.settings(320);
         let img = RgbaImage::from_pixel(64, 48, Rgba([128, 128, 128, 255]));
         let (c, r, a) = crate::ascii::convert(&img, &s);
         let svg = to_svg(c, r, &a, s.mark);
@@ -1048,10 +1055,10 @@ mod tests {
             if !path.extension().is_some_and(|ext| ext == "jpg") { continue; }
             let name = path.file_stem().unwrap().to_string_lossy();
             let img = crate::ascii::working_copy(load_path(&path).unwrap());
-            for preset in crate::ascii::Preset::ALL {
-                let s = preset.settings();
+            for style in crate::style::Style::ALL {
+                let s = style.settings(160);
                 let (c, r, grid) = crate::ascii::convert(&img, &s);
-                let slug = preset.name().to_lowercase().replace(' ', "-");
+                let slug = style.slug();
                 mosaic_rgba(c, r, &grid, s.mark)
                     .save(out.join(format!("{name}-{slug}.png"))).unwrap();
             }

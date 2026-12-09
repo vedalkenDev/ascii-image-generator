@@ -2,11 +2,11 @@
 
 mod ascii;
 mod design_system;
-mod first_look;
 mod inbox;
 mod io;
 mod panel;
 mod specimen;
+mod style;
 
 use std::path::Path;
 #[cfg(not(target_arch = "wasm32"))]
@@ -16,7 +16,8 @@ use std::sync::Arc;
 #[cfg(not(target_arch = "wasm32"))]
 use std::thread;
 
-use ascii::{Cell, ColorKind, Look, Mark, Preset, Settings};
+use ascii::{Cell, ColorKind, Look, Mark, Settings};
+use style::Style;
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::{JsCast, JsValue};
 use eframe::egui::{
@@ -112,18 +113,6 @@ fn thumb_cols(mark: Mark) -> u32 {
     if mark == Mark::Chars { THUMB_CHAR_COLS } else { THUMB_COLS }
 }
 
-/// Alternative cards under the preview are larger, so they sample finer.
-const ALT_COLS: u32 = 64;
-/// Characters on an alternative card stay legible at this width.
-const ALT_CHAR_COLS: u32 = 30;
-
-fn alt_cols(mark: Mark) -> u32 {
-    if mark == Mark::Chars { ALT_CHAR_COLS } else { ALT_COLS }
-}
-
-/// Room under the preview for the alternatives row.
-const ALT_STRIP_H: f32 = 84.0;
-
 /// Glyphs narrower than this blur into the ground, so a thumbnail that small
 /// shows each cell's colour instead.
 const MIN_THUMB_GLYPH_W: f32 = 3.0;
@@ -171,8 +160,13 @@ impl Thumb {
 
 struct App {
     settings: Settings,
-    tune_open: bool,
-    look: Look,
+    /// The chosen style. Tuning keeps it chosen and marks it custom.
+    style: Style,
+    advanced_open: bool,
+    /// The format Export writes.
+    format: io::ExportKind,
+    /// Web export encodes on the frame after the click, so Exporting… shows.
+    pending_export: bool,
     source: Option<RgbaImage>,
     source_name: String,
     grid: Vec<Cell>,
@@ -190,17 +184,10 @@ struct App {
     preview: Option<(PreviewKey, Arc<egui::Mesh>)>,
     /// Keyed by grid and the device pixels it was drawn at.
     mosaic: Option<(u64, [usize; 2], egui::TextureHandle)>,
-    /// One per look, in `Look::ALL` order, drawn from the fixed specimen so
-    /// they exist before any upload and never depend on what was uploaded.
-    thumbs: Option<(Settings, Arc<Vec<Thumb>>)>,
-    /// One per preset, in `Preset::ALL` order, also from the specimen. Built
-    /// once.
-    preset_thumbs: Option<Arc<Vec<Thumb>>>,
-    /// One per `first_look::alternatives()` card under the preview.
-    alt_thumbs: Option<(u64, Arc<Vec<Thumb>>)>,
+    /// One per style, in `Style::ALL` order, from the fixed specimen, for
+    /// the native style cards. Built once.
+    style_thumbs: Option<Arc<Vec<Thumb>>>,
     samples: Option<(u64, u32, Mark, ascii::Samples)>,
-    /// Specimen samples depend on the mark and Ink's finer sampling.
-    thumb_samples: Option<(Mark, bool, ascii::Samples)>,
     notice: Option<String>,
     /// The web build's last saved file, kept downloadable from the panel.
     last_export: Option<panel::Export>,
@@ -210,17 +197,6 @@ struct App {
 fn specimen() -> &'static RgbaImage {
     static STILL: std::sync::OnceLock<RgbaImage> = std::sync::OnceLock::new();
     STILL.get_or_init(specimen::still)
-}
-
-fn thumbnail_settings(current: &Settings, look: Look) -> Settings {
-    let mut settings = *current;
-    if settings.look != look {
-        let colour = settings.color_kind;
-        look.apply(&mut settings);
-        if look != Look::InkPaper { settings.color_kind = colour; }
-    }
-    settings.cols = thumb_cols(settings.mark);
-    settings
 }
 
 impl App {
@@ -240,11 +216,12 @@ impl App {
         let (jobs_tx, jobs_rx) = mpsc::channel();
         // Every still opens in the lead unless something was chosen first;
         // a later still keeps whatever is chosen then.
-        let settings = first_look::lead();
         Self {
-            settings,
-            tune_open: false,
-            look: settings.look,
+            settings: Style::lead(),
+            style: Style::LEAD,
+            advanced_open: false,
+            format: io::ExportKind::Png,
+            pending_export: false,
             source: None,
             source_name: String::new(),
             grid: Vec::new(),
@@ -261,11 +238,8 @@ impl App {
             source_gen: 0,
             preview: None,
             mosaic: None,
-            thumbs: None,
-            preset_thumbs: None,
-            alt_thumbs: None,
+            style_thumbs: None,
             samples: None,
-            thumb_samples: None,
             notice: None,
             last_export: None,
         }
@@ -278,76 +252,30 @@ impl App {
         self.notice = None;
         self.source_gen = self.source_gen.wrapping_add(1);
         self.dirty = true;
+        // The last file came from the previous still, so it is no longer offered.
+        if let Some(_previous) = self.last_export.take() {
+            #[cfg(target_arch = "wasm32")]
+            let _ = web_sys::Url::revoke_object_url(&_previous.url);
+        }
     }
 
-    fn apply_look(&mut self, look: Look) {
-        if self.look == look {
-            return;
-        }
-        let colour = self.settings.color_kind;
-        self.look = look;
-        look.apply(&mut self.settings);
-        if look != Look::InkPaper { self.settings.color_kind = colour; }
+    /// Replaces every setting with the style's own at the current detail and
+    /// keeps the still, so the result does not depend on what came before.
+    fn apply_style(&mut self, style: Style) {
+        self.style = style;
+        self.settings = style.settings(self.settings.cols);
         self.dirty = true;
     }
 
-    /// Replaces every setting at once and keeps the still, so the result
-    /// does not depend on what was set before, and every control stays live.
-    fn apply_preset(&mut self, preset: Preset) {
-        self.apply_settings(preset.settings());
-    }
-
-    fn apply_settings(&mut self, settings: Settings) {
-        self.settings = settings;
-        self.look = settings.look;
-        self.dirty = true;
-    }
-
-    fn ensure_preset_thumbs(&mut self, ctx: &egui::Context) {
-        if self.preset_thumbs.is_none() {
-            let settings = Preset::ALL.map(|p| Settings { cols: thumb_cols(p.settings().mark), ..p.settings() });
-            let cards = fixed_thumbs(ctx, specimen(), settings);
-            self.preset_thumbs = Some(Arc::new(cards));
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    fn ensure_style_thumbs(&mut self, ctx: &egui::Context) {
+        if self.style_thumbs.is_none() {
+            let settings = Style::ALL.map(|style| {
+                let s = style.settings(0);
+                Settings { cols: thumb_cols(s.mark), ..s }
+            });
+            self.style_thumbs = Some(Arc::new(fixed_thumbs(ctx, specimen(), settings)));
         }
-    }
-
-    /// Fixed treatments on the still itself, so only a new still rebuilds them.
-    fn ensure_alt_thumbs(&mut self, ctx: &egui::Context) {
-        if self.alt_thumbs.as_ref().is_some_and(|(g, _)| *g == self.source_gen) {
-            return;
-        }
-        let Some(img) = &self.source else {
-            self.alt_thumbs = None;
-            return;
-        };
-        let cards = fixed_thumbs(ctx, img, first_look::alternatives().map(|(_, s)| Settings { cols: alt_cols(s.mark), ..s }));
-        self.alt_thumbs = Some((self.source_gen, Arc::new(cards)));
-    }
-
-    fn ensure_thumbs(&mut self, ctx: &egui::Context) {
-        let mut state = self.settings;
-        state.cols = thumb_cols(state.mark);
-        if self.thumbs.as_ref().is_some_and(|(k, _)| *k == state) {
-            return;
-        }
-        let img = specimen();
-        let skey = (state.mark, state.look == Look::InkPaper);
-        if !self.thumb_samples.as_ref().is_some_and(|(m, ink, _)| (*m, *ink) == skey) {
-            self.thumb_samples = Some((skey.0, skey.1, ascii::sample_image(img, &state)));
-        }
-        let samples = &self.thumb_samples.as_ref().unwrap().2;
-        let cards = Look::ALL
-            .iter()
-            .map(|look| {
-                let settings = thumbnail_settings(&state, *look);
-                if (settings.mark, settings.look == Look::InkPaper) != skey {
-                    Thumb::new(ctx, &ascii::sample_image(img, &settings), &settings)
-                } else {
-                    Thumb::new(ctx, samples, &settings)
-                }
-            })
-            .collect();
-        self.thumbs = Some((state, Arc::new(cards)));
     }
 
     fn rebuild(&mut self) {
@@ -500,7 +428,9 @@ impl App {
         }
     }
 
-    fn save_export(&mut self, kind: io::ExportKind) {
+    /// Writes the chosen format. Native asks where to save; the web build
+    /// encodes on the next frame, after the panel has shown Exporting….
+    fn export(&mut self, _ctx: &egui::Context) {
         if self.busy.is_some() {
             return;
         }
@@ -508,290 +438,216 @@ impl App {
             self.error = Some("Load a still first.".into());
             return;
         }
-        let stem = Path::new(&self.source_name)
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("ascii")
-            .to_string();
-        let name = format!("{stem}.{}", kind.ext());
-        let (cols, rows, grid) = self.export_grid(kind);
-        let mark = self.settings.mark;
+        self.error = None;
+        self.busy = Some("Exporting…");
         #[cfg(target_arch = "wasm32")]
         {
-            match io::encode(kind, cols, rows, &grid, mark) {
-                Ok(bytes) => match web_download(&name, kind.mime(), &bytes) {
-                    Ok(url) => {
-                        self.notice = Some(format!("saved {name}"));
-                        self.error = None;
-                        let detail = panel::describe(kind, &bytes, cols, rows);
-                        let previous = self.last_export.replace(panel::Export { name, detail, url });
-                        if let Some(previous) = previous {
-                            let _ = web_sys::Url::revoke_object_url(&previous.url);
-                        }
-                    }
-                    Err(e) => self.error = Some(e),
-                },
-                Err(e) => self.error = Some(e),
-            }
-            return;
+            self.pending_export = true;
+            _ctx.request_repaint();
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            self.busy = Some("Exporting…");
-            spawn_save(
-                self.jobs_tx.clone(),
-                kind,
-                name,
-                cols,
-                rows,
-                grid,
-                mark,
-            );
+            let kind = self.format;
+            let (cols, rows, grid) = self.export_grid(kind);
+            spawn_save(self.jobs_tx.clone(), kind, self.export_name(kind), cols, rows, grid, self.settings.mark);
         }
     }
 
-    fn paint_controls(
-        &mut self,
-        ui: &mut egui::Ui,
-        thumbs: Option<&[Thumb]>,
-        preset_thumbs: Option<&[Thumb]>,
-        reduced: bool,
-        busy: Option<&'static str>,
-    ) {
+    fn export_name(&self, kind: io::ExportKind) -> String {
+        let stem = Path::new(&self.source_name)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("ascii");
+        format!("{stem}.{}", kind.ext())
+    }
+
+    /// Encodes and hands the browser a pending web export. Native saves on
+    /// its own thread, so there is nothing to finish here.
+    fn finish_export(&mut self) {
+        if !std::mem::take(&mut self.pending_export) {
+            return;
+        }
+        self.busy = None;
+        #[cfg(target_arch = "wasm32")]
+        {
+            let kind = self.format;
+            let name = self.export_name(kind);
+            let (cols, rows, grid) = self.export_grid(kind);
+            let written = io::encode(kind, cols, rows, &grid, self.settings.mark)
+                .and_then(|bytes| web_download(&name, kind.mime(), &bytes).map(|url| (bytes, url)));
+            match written {
+                Ok((bytes, url)) => {
+                    self.notice = Some(format!("saved {name}"));
+                    self.error = None;
+                    let detail = panel::describe(kind, &bytes, cols, rows);
+                    if let Some(previous) = self.last_export.replace(panel::Export { name, detail, url }) {
+                        let _ = web_sys::Url::revoke_object_url(&previous.url);
+                    }
+                }
+                Err(e) => self.error = Some(e),
+            }
+        }
+    }
+
+    /// The native sidebar: the same Style, Adjust and Export registry the
+    /// web page builds its form from, painted with egui. Every change goes
+    /// through `run`, so both surfaces share one set of rules.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    fn paint_controls(&mut self, ui: &mut egui::Ui, thumbs: Option<&[Thumb]>, reduced: bool) {
+        use panel::{Command, Tune};
+        let view = panel::View::of(self);
+        let mut commands = Vec::new();
         ui.spacing_mut().item_spacing = Vec2::splat(space::ITEM);
         // Every control here sizes itself, so rows hug their content instead
         // of padding to the theme's 40pt minimum and hiding the rhythm.
         ui.spacing_mut().interact_size.y = 0.0;
         ui.add_space(4.0);
-        archive_plate(
-            ui,
-            reduced,
-            &self.source_name,
-            self.cols,
-            self.rows,
-        );
-        let open_label = match busy {
-            Some("Opening…") => "Opening…",
-            Some("Decoding…") => "Decoding…",
-            Some("Fetching…") => "Fetching…",
-            _ => {
-                if self.source.is_none() {
-                    "Choose still"
-                } else {
-                    "Change still"
-                }
-            }
-        };
-        if press_button(ui, open_label, reduced).clicked() {
+        archive_plate(ui, reduced, &self.source_name, self.cols, self.rows);
+        if press_button(ui, view.open_label, reduced).clicked() {
             self.open_dialog();
         }
         if let Some(err) = &self.error {
             ui.label(RichText::new(err).color(CORAL).size(12.0));
-        } else if let Some(note) = &self.notice {
-            ui.label(
-                RichText::new(note)
-                    .family(FontFamily::Monospace)
-                    .color(SAGE)
-                    .size(12.0),
-            );
+        } else if !view.notice.is_empty() {
+            ui.label(RichText::new(&view.notice).family(FontFamily::Monospace).color(SAGE).size(12.0));
         }
 
         let gap = space::ITEM;
         let full = ui.available_width();
-        // The preset that matches the settings exactly is the selected one,
-        // so a tweak afterwards clears the highlight instead of going stale.
-        let active = Preset::matching(&self.settings);
-        section(ui, "Preset", active.map(Preset::name));
-        // Two across; a lone last card spans the row, as in the Look grid.
-        for (r, row) in Preset::ALL.chunks(2).enumerate() {
+        section(ui, "Style", view.custom.then_some("Custom"));
+        for (r, row) in Style::ALL.chunks(3).enumerate() {
             let w = (full - gap * (row.len() - 1) as f32) / row.len() as f32;
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
-                for (j, preset) in row.iter().enumerate() {
-                    let thumb = preset_thumbs.map(|cards| &cards[r * 2 + j]);
-                    if preset_chip(ui, w, *preset, active == Some(*preset), thumb, reduced).clicked() {
-                        self.apply_preset(*preset);
+                for (i, style) in row.iter().enumerate() {
+                    let thumb = thumbs.map(|cards| &cards[r * 3 + i]);
+                    if style_card(ui, w, style.name(), view.style == *style, thumb, reduced).clicked() {
+                        commands.push(Command::Style(*style));
                     }
                 }
             });
         }
+        help_line(ui, view.style.note());
 
-        section(ui, "Look", None);
-        let mut first = 0;
-        for row in Look::ALL.chunks(3) {
-            // A short last row splits the full width so the grid keeps its edges.
-            let w = (full - gap * (row.len() - 1) as f32) / row.len() as f32;
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = gap;
-                for (i, look) in row.iter().enumerate() {
-                    let thumb = thumbs.map(|cards| &cards[first + i]);
-                    if look_card(ui, w, *look, self.look == *look, thumb, reduced).clicked() {
-                        self.apply_look(*look);
-                    }
-                }
-            });
-            first += row.len();
+        section(ui, "Adjust", None);
+        if view.custom && chip(ui, ui.available_width(), "Reset to style", false, reduced).clicked() {
+            commands.push(Command::Reset);
         }
-        if self.look != Look::InkPaper {
-            // Mark refines the look, so it sits apart from the card grid.
-            ui.add_space(space::CONTROL - space::ITEM);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = gap;
-                let w = (ui.available_width() - gap * 2.0) / 3.0;
-                let marks = [
-                    ("Cells", MarkSymbol::Cells, Mark::Cells, false),
-                    ("Shaded", MarkSymbol::Shaded, Mark::Cells, true),
-                    ("Chars", MarkSymbol::Chars, Mark::Chars, false),
-                ];
-                for (label, symbol, mark, shaded) in marks {
-                    let on = self.settings.mark == mark
-                        && (mark == Mark::Chars || self.settings.shade_cells == shaded);
-                    if mark_chip(ui, w, label, symbol, on, reduced).clicked() && !on {
-                        self.settings.mark = mark;
-                        if mark == Mark::Cells {
-                            self.settings.shade_cells = shaded;
-                        }
-                        self.thumbs = None;
-                        self.dirty = true;
-                    }
-                }
-            });
-
-            section(ui, "Colour", Some(self.settings.color_kind.name()));
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                let w = (ui.available_width() - 4.0 * (COLOURS.len() as f32 - 1.0)) / COLOURS.len() as f32;
-                for kind in COLOURS {
-                    if swatch(ui, w, &self.settings, kind, self.settings.color_kind == kind, reduced)
-                        .on_hover_text(kind.name())
-                        .clicked()
-                    {
-                        self.settings.color_kind = kind;
-                        self.dirty = true;
-                    }
-                }
-            });
-
+        let mut cols = self.settings.cols;
+        if archive_dial_u32(ui, "Detail", &mut cols, ascii::COLUMNS) {
+            commands.push(Command::Columns(cols));
         }
-        section(ui, "Detail", None);
-        if archive_dial_u32(ui, "columns", &mut self.settings.cols, ascii::COLUMNS) {
-            self.dirty = true;
-        }
-
-        section(ui, "Tune", None);
-        if chip(
-            ui,
-            ui.available_width(),
-            if self.tune_open { "Hide tuning" } else { "Show tuning" },
-            self.tune_open,
-            reduced,
-        )
-        .clicked()
-        {
-            self.tune_open = !self.tune_open;
-        }
-        if self.tune_open {
-            ui.scope(|ui| self.paint_tuning(ui, reduced));
-        }
-
-        section(ui, "Save", None);
-        for row in [
-            [io::ExportKind::Png, io::ExportKind::Svg, io::ExportKind::Txt],
-            [io::ExportKind::Jpeg, io::ExportKind::Webp, io::ExportKind::Ansi],
-        ] {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = gap;
-                let w = (ui.available_width() - gap * 2.0) / 3.0;
-                for kind in row {
-                    if chip(ui, w, kind.label(), false, reduced).clicked() {
-                        self.save_export(kind);
-                    }
-                }
-            });
-        }
-        // Clipboard actions are a separate destination from file formats.
-        ui.add_space(space::CONTROL - space::ITEM);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = gap;
-            let w = (ui.available_width() - gap) / 2.0;
-            if chip(ui, w, "Copy text", false, reduced).clicked() {
-                self.copy_txt(ui.ctx());
-            }
-            if chip(ui, w, "Copy image", false, reduced).clicked() {
-                self.copy_image(ui.ctx());
-            }
-        });
-    }
-
-    /// The still in each contrasting treatment, one click from the preview,
-    /// and the save that most visits end with.
-    fn paint_alternatives(&mut self, ui: &mut egui::Ui, strip: Rect, reduced: bool) {
-        let alts = first_look::alternatives();
-        let cards = self.alt_thumbs.as_ref().map(|(_, cards)| cards.clone());
-        let gap = space::ITEM;
-        let save_w = 112.0_f32.min(strip.width() * 0.25);
-        let card_w = ((strip.width() - save_w - gap * alts.len() as f32) / alts.len() as f32).min(150.0);
-        for (i, (name, settings)) in alts.iter().enumerate() {
-            let rect = Rect::from_min_size(
-                strip.min + Vec2::new(i as f32 * (card_w + gap), 0.0),
-                Vec2::new(card_w, strip.height()),
-            );
-            let thumb = cards.as_ref().map(|cards| &cards[i]);
-            if alternative_card(ui, rect, name, self.settings == *settings, thumb, reduced).clicked() {
-                self.apply_settings(*settings);
-            }
-        }
-        let save = Rect::from_min_size(
-            Pos2::new(strip.max.x - save_w, strip.min.y + (strip.height() - HIT) * 0.5),
-            Vec2::new(save_w, HIT),
-        );
-        let saving = ui
-            .scope_builder(egui::UiBuilder::new().max_rect(save), |ui| press_button(ui, "Save PNG", reduced))
-            .inner;
-        if saving.clicked() {
-            self.save_export(io::ExportKind::Png);
-        }
-    }
-
-    /// Everything that refines a result rather than choosing it.
-    fn paint_tuning(&mut self, ui: &mut egui::Ui, reduced: bool) {
-        let mut changed = false;
-        ui.spacing_mut().item_spacing.y = space::CONTROL;
-        let look = self.look;
-        for group in panel::tuning(&self.settings) {
-            subhead(ui, group.heading);
+        help_line(ui, "Columns across the still. More columns, finer detail.");
+        let look = self.settings.look;
+        let tune = |ui: &mut egui::Ui, items: &[Tune], commands: &mut Vec<Command>| {
+            let mut s = self.settings;
             let mut duo = Vec::new();
-            for item in group.items {
-                match item {
-                    panel::Tune::Dial(dial) => {
-                        let value = dial.value(&mut self.settings);
-                        changed |= archive_dial_f32(ui, dial.label(look), value, dial.range(look), 2);
+            for item in items {
+                match *item {
+                    Tune::Dial(dial) => {
+                        let value = dial.value(&mut s);
+                        if archive_dial_f32(ui, dial.label(look), value, dial.range(look), 2) {
+                            commands.push(Command::Dial(dial, *value));
+                        }
+                        if let Some(help) = dial.help(look) {
+                            help_line(ui, help);
+                        }
                     }
-                    panel::Tune::Switch(switch) => {
-                        let value = switch.value(&mut self.settings);
-                        changed |= toggle_with_help(ui, switch.label(), value, switch.help(), reduced);
+                    Tune::Switch(switch) => {
+                        let on = *switch.value(&mut s);
+                        let text = if on { format!("{} on", switch.label()) } else { format!("{} off", switch.label()) };
+                        if chip(ui, ui.available_width(), &text, on, reduced).clicked() {
+                            commands.push(Command::Switch(switch, !on));
+                        }
+                        help_line(ui, switch.help());
                     }
-                    panel::Tune::Duo(side) => duo.push(side),
+                    Tune::Duo(side) => duo.push(side),
                 }
             }
             if !duo.is_empty() {
                 ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = space::ITEM;
-                    let w = (ui.available_width() - space::ITEM) / 2.0;
+                    ui.spacing_mut().item_spacing.x = gap;
+                    let w = (ui.available_width() - gap) / 2.0;
                     for side in duo {
-                        changed |= duo_picker(ui, w, side.label(), side.value(&mut self.settings), reduced);
+                        let rgb = side.value(&mut s);
+                        if duo_picker(ui, w, side.label(), rgb, reduced) {
+                            commands.push(Command::Duo(side, *rgb));
+                        }
                     }
                 });
             }
+        };
+        tune(ui, &view.adjust.main, &mut commands);
+
+        if let (Some(mark), Some(colour)) = (view.mark, view.colour) {
+            // Mark and palette refine the style, so they sit apart from the dials.
+            ui.add_space(space::CONTROL - space::ITEM);
+            subhead(ui, "Mark");
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                let w = (ui.available_width() - gap * 2.0) / 3.0;
+                let symbols = [MarkSymbol::Cells, MarkSymbol::Shaded, MarkSymbol::Chars];
+                for (i, (choice, symbol)) in panel::MarkChoice::ALL.into_iter().zip(symbols).enumerate() {
+                    if mark_chip(ui, w, choice.name(), symbol, mark == i, reduced).clicked() && mark != i {
+                        commands.push(Command::Mark(choice));
+                    }
+                }
+            });
+            subhead(ui, &format!("Palette: {}", COLOURS[colour].name()));
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                let w = (ui.available_width() - 4.0 * (COLOURS.len() as f32 - 1.0)) / COLOURS.len() as f32;
+                for (i, kind) in COLOURS.into_iter().enumerate() {
+                    if swatch(ui, w, &self.settings, kind, colour == i, reduced).clicked() {
+                        commands.push(Command::Colour(kind));
+                    }
+                }
+            });
         }
 
         ui.add_space(space::SUBGROUP);
-        if chip(ui, ui.available_width(), "Reset tuning", false, reduced).clicked() {
-            reset_tuning(&mut self.settings);
-            changed = true;
+        let label = if view.advanced_open { "Hide advanced" } else { "Advanced" };
+        if chip(ui, ui.available_width(), label, view.advanced_open, reduced).clicked() {
+            commands.push(Command::ShowAdvanced(!view.advanced_open));
         }
-        if changed {
-            self.dirty = true;
+        if view.advanced_open {
+            tune(ui, &view.adjust.advanced, &mut commands);
+        }
+
+        section(ui, "Export", None);
+        let mut format = view.format;
+        egui::ComboBox::from_id_salt("format")
+            .width(ui.available_width())
+            .selected_text(panel::format_name(format))
+            .show_ui(ui, |ui| {
+                for kind in panel::FORMATS {
+                    ui.selectable_value(&mut format, kind, panel::format_name(kind));
+                }
+            });
+        if format != view.format {
+            commands.push(Command::Format(format));
+        }
+        help_line(ui, view.output.as_deref().unwrap_or("Load a still to see the output size."));
+        ui.add_enabled_ui(view.can_export(), |ui| {
+            let label = if view.exporting { "Exporting…".to_string() } else { format!("Export {}", panel::format_short(view.format)) };
+            if press_button(ui, &label, reduced).clicked() {
+                commands.push(Command::Export);
+            }
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                let w = (ui.available_width() - gap) / 2.0;
+                if chip(ui, w, "Copy text", false, reduced).clicked() {
+                    commands.push(Command::CopyText);
+                }
+                if chip(ui, w, "Copy image", false, reduced).clicked() {
+                    commands.push(Command::CopyImage);
+                }
+            });
+        });
+        let ctx = ui.ctx().clone();
+        for command in commands {
+            self.run(command, &ctx);
         }
     }
 }
@@ -808,35 +664,9 @@ const COLOURS: [ColorKind; 8] = [
     ColorKind::Duo,
 ];
 
-/// Returns tuning to the look's own defaults. Look, mark, palette, density
-/// and Duo colours are choices, not tuning, so they stay.
-fn reset_tuning(s: &mut Settings) {
-    let fresh = Settings::default();
-    let (look, colour, mark, shade, cols) = (s.look, s.color_kind, s.mark, s.shade_cells, s.cols);
-    let (ink, paper) = (s.duo_ink, s.duo_paper);
-    look.apply(s);
-    s.color_kind = colour;
-    s.mark = mark;
-    s.shade_cells = shade;
-    s.cols = cols;
-    s.duo_ink = ink;
-    s.duo_paper = paper;
-    s.visor_texture = fresh.visor_texture;
-    s.invert = fresh.invert;
-    s.filter_strength = fresh.filter_strength;
-    s.spectrum_shift = fresh.spectrum_shift;
-    s.spectrum_range = fresh.spectrum_range;
-    s.spectrum_mix = fresh.spectrum_mix;
-    // Every starting point the app offers stretches levels except Ink, so a
-    // reset lands on what that look opened with rather than a darker raw still.
-    s.auto_levels = look != Look::InkPaper;
-    s.tone_brightness = fresh.tone_brightness;
-    s.tone_contrast = fresh.tone_contrast;
-    s.tone_gamma = fresh.tone_gamma;
-}
-
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.finish_export();
         self.poll_jobs(ctx);
         self.poll_drops(ctx);
         // wasm drop-decode is sync, so a second drain picks up Loaded this frame.
@@ -850,60 +680,40 @@ impl eframe::App for App {
         if self.dirty {
             self.rebuild();
         }
-        let reduced = self.reduced_motion;
         let busy = self.busy;
-        let narrow = ctx.screen_rect().width() < 760.0;
-        self.ensure_thumbs(ctx);
-        self.ensure_preset_thumbs(ctx);
-        self.ensure_alt_thumbs(ctx);
-        let thumbs = self.thumbs.as_ref().map(|(_, cards)| cards.clone());
-        let preset_thumbs = self.preset_thumbs.clone();
-        let chrome = Frame::new()
-            .fill(GROUND)
-            .inner_margin(Margin::same(14))
-            .stroke(Stroke::NONE);
-
-        if narrow {
-            let h = (ctx.screen_rect().height() * 0.50).clamp(260.0, 430.0);
-            egui::TopBottomPanel::bottom("controls")
-                .resizable(false)
-                .exact_height(h)
-                .show_separator_line(false)
-                .frame(chrome)
-                .show(ctx, |ui| {
-                    ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
-                    egui::ScrollArea::vertical()
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            self.paint_controls(
-                                ui,
-                                thumbs.as_deref().map(Vec::as_slice),
-                                preset_thumbs.as_deref().map(Vec::as_slice),
-                                reduced,
-                                busy,
-                            );
-                        });
-                });
-        } else {
-            egui::SidePanel::right("controls")
-                .resizable(false)
-                .exact_width(320.0)
-                .show_separator_line(false)
-                .frame(chrome)
-                .show(ctx, |ui| {
-                    ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
-                    egui::ScrollArea::vertical()
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            self.paint_controls(
-                                ui,
-                                thumbs.as_deref().map(Vec::as_slice),
-                                preset_thumbs.as_deref().map(Vec::as_slice),
-                                reduced,
-                                busy,
-                            );
-                        });
-                });
+        // The web page draws its controls as a real form beside the canvas,
+        // so the canvas there holds only the artwork.
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let reduced = self.reduced_motion;
+            self.ensure_style_thumbs(ctx);
+            let thumbs = self.style_thumbs.clone();
+            let chrome = Frame::new()
+                .fill(GROUND)
+                .inner_margin(Margin::same(14))
+                .stroke(Stroke::NONE);
+            let mut paint = |ui: &mut egui::Ui| {
+                ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| self.paint_controls(ui, thumbs.as_deref().map(Vec::as_slice), reduced));
+            };
+            if ctx.screen_rect().width() < 760.0 {
+                let h = (ctx.screen_rect().height() * 0.50).clamp(260.0, 430.0);
+                egui::TopBottomPanel::bottom("controls")
+                    .resizable(false)
+                    .exact_height(h)
+                    .show_separator_line(false)
+                    .frame(chrome)
+                    .show(ctx, |ui| paint(ui));
+            } else {
+                egui::SidePanel::right("controls")
+                    .resizable(false)
+                    .exact_width(320.0)
+                    .show_separator_line(false)
+                    .frame(chrome)
+                    .show(ctx, |ui| paint(ui));
+            }
         }
 
         egui::CentralPanel::default()
@@ -950,11 +760,9 @@ impl eframe::App for App {
                 }
 
                 let img = self.source.as_ref().unwrap();
-                let (image_area, strip) = avail.split_top_bottom_at_y(avail.max.y - ALT_STRIP_H);
-                let fit = fit_rect(image_area, img.width() as f32, img.height() as f32);
+                let fit = fit_rect(avail, img.width() as f32, img.height() as f32);
                 ui.allocate_rect(avail, Sense::hover());
                 paint_preview(ui, fit, self);
-                self.paint_alternatives(ui, strip.with_min_y(strip.min.y + 12.0), reduced);
             });
         #[cfg(target_arch = "wasm32")]
         panel::web::sync(self);
@@ -1674,65 +1482,11 @@ fn fixed_thumbs<const N: usize>(ctx: &egui::Context, img: &RgbaImage, settings: 
         .collect()
 }
 
-/// A treatment under the preview: the still in it, edge to edge, then its name.
-fn alternative_card(
-    ui: &mut egui::Ui,
-    rect: Rect,
-    name: &str,
-    on: bool,
-    thumb: Option<&Thumb>,
-    reduced: bool,
-) -> egui::Response {
-    let resp = ui.interact(rect, ui.id().with(("alternative", name)), Sense::click());
-    let s = press_scale(ui, resp.id, resp.is_pointer_button_down_on(), reduced);
-    let on_t = anim_bool(ui, resp.id.with("on"), on, 0.16, reduced, ease_out_ui);
-    let hover_t = anim_bool(
-        ui,
-        resp.id.with("hover"),
-        resp.hovered() && !resp.is_pointer_button_down_on(),
-        0.12,
-        reduced,
-        ease_color,
-    );
-    let r = Rect::from_center_size(rect.center(), rect.size() * s);
-    let label_h = 18.0;
-    let preview = Rect::from_min_max(r.min, Pos2::new(r.max.x, r.max.y - label_h));
-    ui.painter().rect_filled(preview, 0, Color32::from_rgb(0x08, 0x09, 0x0c));
-    if let Some(thumb) = thumb {
-        thumb.paint(ui, preview);
-    }
-    ui.painter().rect_stroke(
-        preview,
-        CornerRadius::same(2),
-        Stroke::new(1.0 + 0.6 * on_t, lerp_c32(CREAM.gamma_multiply(0.22), CREAM, on_t.max(hover_t * 0.6))),
-        egui::StrokeKind::Outside,
-    );
-    // Narrow strips leave cards thinner than their names: shrink the label to
-    // fit, then clip, so neighbouring names never run into one another.
-    let color = lerp_c32(SAGE, CREAM, on_t.max(hover_t));
-    // A few pixels short of the card, so adjacent names keep a visible gap.
-    let room = r.width() - 6.0;
-    // Glyphs snap to the pixel grid, so measure each size rather than scale.
-    let width = |size: f32| ui.painter().layout_no_wrap(name.to_owned(), FontId::monospace(size), color).size().x;
-    let mut size = 11.0;
-    while size > 7.0 && width(size) > room {
-        size -= 0.5;
-    }
-    ui.painter().with_clip_rect(r.with_max_x(r.min.x + room)).text(
-        Pos2::new(preview.min.x, r.max.y - 7.0),
-        egui::Align2::LEFT_CENTER,
-        name,
-        FontId::monospace(size),
-        color,
-    );
-    focus_ring(ui, &resp, r);
-    resp
-}
-
-fn look_card(
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+fn style_card(
     ui: &mut egui::Ui,
     width: f32,
-    look: Look,
+    name: &str,
     on: bool,
     thumb: Option<&Thumb>,
     reduced: bool,
@@ -1770,8 +1524,8 @@ fn look_card(
         ui.painter().text(
             preview.center(),
             egui::Align2::CENTER_CENTER,
-            look.name(),
-            FontId::monospace(11.0),
+            name,
+            FontId::monospace(12.0),
             SAGE,
         );
     }
@@ -1785,8 +1539,8 @@ fn look_card(
     ui.painter().text(
         Pos2::new(r.center().x, r.max.y - 10.0),
         egui::Align2::CENTER_CENTER,
-        look.name(),
-        FontId::monospace(11.0),
+        name,
+        FontId::monospace(12.0),
         lerp_c32(SAGE, CREAM, on_t),
     );
     focus_ring(ui, &resp, r);
@@ -1977,32 +1731,9 @@ fn glyph_mesh(ui: &egui::Ui, rect: Rect, cols: u32, rows: u32, grid: &[Cell]) ->
     mesh
 }
 
-fn help_icon(ui: &mut egui::Ui, help: &str) {
-    ui.add(
-        egui::Label::new(RichText::new("(?)").family(FontFamily::Monospace).size(11.0).color(SAGE.gamma_multiply(0.7)))
-            .sense(Sense::hover()),
-    )
-    .on_hover_ui(|ui| {
-        ui.set_max_width(240.0);
-        Frame::new()
-            .fill(CHARCOAL)
-            .inner_margin(Margin::same(8))
-            .show(ui, |ui| {
-                ui.label(RichText::new(help).family(FontFamily::Monospace).size(12.0).color(CREAM));
-            });
-    });
-}
-
-fn section_help(name: &str) -> Option<&'static str> {
-    match name {
-        "Preset" => Some("A complete starting point for a photo: look, mark, palette, detail and tuning. Change anything afterwards."),
-        "Look" => Some("Pick the pattern. Cells are square tiles, Shaded tiles show density, Chars use text glyphs."),
-        "Colour" => Some("Pick a palette. It stays when you change look. Hover a swatch for its name."),
-        "Detail" => Some("More columns add detail and make a larger grid."),
-        "Tune" => Some("Fine adjustments for the current look, palette and source image. Reset tuning undoes them all."),
-        "Save" => Some("Download the result, or copy it to the clipboard."),
-        _ => None,
-    }
+/// What a control does, said in the open rather than behind a hover.
+fn help_line(ui: &mut egui::Ui, text: &str) {
+    ui.add(egui::Label::new(RichText::new(text).family(FontFamily::Monospace).size(12.0).color(SAGE)).wrap());
 }
 
 fn subhead(ui: &mut egui::Ui, name: &str) {
@@ -2013,20 +1744,6 @@ fn subhead(ui: &mut egui::Ui, name: &str) {
             .size(11.0)
             .color(CREAM.gamma_multiply(0.7)),
     );
-}
-
-fn toggle_with_help(ui: &mut egui::Ui, label: &str, value: &mut bool, help: &str, reduced: bool) -> bool {
-    ui.horizontal(|ui| {
-        let width = (ui.available_width() - 30.0).max(1.0);
-        let text = if *value { format!("{label} on") } else { label.to_owned() };
-        let clicked = chip(ui, width, &text, *value, reduced).clicked();
-        if clicked {
-            *value = !*value;
-        }
-        help_icon(ui, help);
-        clicked
-    })
-    .inner
 }
 
 fn swatch(ui: &mut egui::Ui, width: f32, s: &Settings, kind: ColorKind, on: bool, reduced: bool) -> egui::Response {
@@ -2075,7 +1792,6 @@ fn section(ui: &mut egui::Ui, name: &str, value: Option<&str>) {
                 .color(CREAM.gamma_multiply(0.86))
                 .extra_letter_spacing(1.4),
         );
-        if let Some(help) = section_help(name) { help_icon(ui, help); }
         if let Some(value) = value {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.label(RichText::new(value).family(FontFamily::Monospace).size(12.0).color(AMBER));
@@ -2262,58 +1978,6 @@ fn mark_chip(ui: &mut egui::Ui, width: f32, label: &str, symbol: MarkSymbol, on:
     resp
 }
 
-/// A preset row: the still in that preset, or its palette before a still is
-/// loaded, then the preset's name.
-fn preset_chip(
-    ui: &mut egui::Ui,
-    width: f32,
-    preset: Preset,
-    on: bool,
-    thumb: Option<&Thumb>,
-    reduced: bool,
-) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 40.0), Sense::click());
-    let s = press_scale(ui, resp.id, resp.is_pointer_button_down_on(), reduced);
-    let on_t = anim_bool(ui, resp.id.with("on"), on, 0.16, reduced, ease_out_ui);
-    let hover_t = anim_bool(
-        ui,
-        resp.id.with("hover"),
-        resp.hovered() && !resp.is_pointer_button_down_on(),
-        0.12,
-        reduced,
-        ease_color,
-    );
-    let r = Rect::from_center_size(rect.center(), rect.size() * s);
-    let idle = Color32::from_rgb(0x0c, 0x0d, 0x10);
-    let hover = Color32::from_rgb(0x1b, 0x20, 0x25);
-    let fill = lerp_c32(lerp_c32(idle, hover, hover_t), CHARCOAL, on_t);
-    let stroke = lerp_c32(CREAM.gamma_multiply(0.28), CREAM, on_t.max(hover_t * 0.45));
-    ui.painter().rect_filled(r, CornerRadius::same(2), fill);
-    ui.painter().rect_stroke(
-        r,
-        CornerRadius::same(2),
-        Stroke::new(1.0 + 0.6 * on_t, stroke),
-        egui::StrokeKind::Middle,
-    );
-    // A little narrower than the specimen, which keeps its sphere and its
-    // ramp and leaves the name room for a whole word per line.
-    let preview = Rect::from_min_size(r.min + Vec2::splat(4.0), Vec2::new(1.6 * (r.height() - 8.0), r.height() - 8.0));
-    ui.painter().rect_filled(preview, 0, GROUND);
-    if let Some(thumb) = thumb {
-        thumb.paint(ui, preview);
-    }
-    // Long names wrap to a second line rather than run past the card.
-    let wrap = r.max.x - preview.max.x - 14.0;
-    let name = ui.painter().layout(preset.name().to_owned(), FontId::monospace(11.0), lerp_c32(SAGE, CREAM, on_t), wrap);
-    ui.painter().galley(
-        Pos2::new(preview.max.x + 8.0, r.center().y - name.size().y / 2.0),
-        name,
-        CREAM,
-    );
-    focus_ring(ui, &resp, r);
-    resp
-}
-
 fn duo_picker(
     ui: &mut egui::Ui,
     width: f32,
@@ -2380,24 +2044,6 @@ fn archive_dial(
                 .size(12.0)
                 .color(CREAM),
         );
-        let help = match label {
-            "cols" => Some("Sets how many cells or characters fit across the image."),
-            "weight" => Some("Adjusts contrast before the look maps tones to marks."),
-            "glow" => Some("Brightens or darkens the image before marks are chosen."),
-            "chroma" => Some("Controls how much source colour is retained."),
-            "ink density" => Some("Controls how much ink the irregular dots deposit. Highlights stay bare paper."),
-            "shadow" => Some("Sets the tone below which Stipple places no dots. Raise it for deeper blacks."),
-            "strength" => Some("Increases the selected filter; zero keeps its original appearance."),
-            "brightness" => Some("Lightens or darkens source tones across all looks."),
-            "contrast" => Some("Widens or narrows the difference between light and dark tones."),
-            "gamma" => Some("Adjusts midtones while keeping black and white at their endpoints."),
-            "texture" => Some("Adds an ordered stipple to the Visor look. Zero keeps the original marks."),
-            "spectrum shift" => Some("Moves tones through the Visor spectrum without changing the marks."),
-            "spectrum range" => Some("Controls how much of the Visor spectrum is used."),
-            "image mix" => Some("Blends adjusted image colours into the spectrum. Some looks desaturate the image."),
-            _ => None,
-        };
-        if let Some(help) = help { help_icon(ui, help); }
         ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
             ui.label(
                 RichText::new(display)
@@ -2599,149 +2245,59 @@ mod drop_url_tests {
     use super::*;
 
     #[test]
-    fn thumbnails_use_current_colour_and_mark_and_preserve_selected_look_settings() {
-        let mut settings = Settings::default();
-        settings.mark = Mark::Chars;
-        settings.color_kind = ColorKind::Teal;
-        settings.visor_texture = 0.8;
-        settings.contrast = 1.7;
-        let selected = thumbnail_settings(&settings, Look::Visor);
-        assert!(selected.mark == Mark::Chars);
-        assert!(selected.color_kind == ColorKind::Teal);
-        assert_eq!(selected.visor_texture, 0.8);
-        assert_eq!(selected.contrast, 1.7);
-        let other = thumbnail_settings(&settings, Look::Crt);
-        assert!(other.color_kind == ColorKind::Teal);
-        assert!(other.mark == Mark::Chars);
-        assert_eq!(other.contrast, 1.0);
-        assert_eq!(other.cols, THUMB_CHAR_COLS, "characters get fewer, larger columns");
-    }
-
-    #[test]
-    fn reset_tuning_keeps_choices_and_restores_adjustments() {
-        let mut s = Settings::default();
-        Look::Crt.apply(&mut s);
-        s.color_kind = ColorKind::Duo;
-        s.duo_ink = [1, 2, 3];
-        s.mark = Mark::Chars;
-        s.cols = 200;
-        s.brightness = 0.4;
-        s.invert = true;
-        s.tone_gamma = 2.0;
-        s.auto_levels = true;
-        s.spectrum_mix = 0.5;
-        reset_tuning(&mut s);
-        assert!(s.look == Look::Crt && s.color_kind == ColorKind::Duo && s.mark == Mark::Chars);
-        assert_eq!((s.cols, s.duo_ink), (200, [1, 2, 3]));
-        assert_eq!((s.brightness, s.tone_gamma, s.spectrum_mix), (0.0, 1.0, 0.0));
-        assert!(!s.invert && s.auto_levels);
-        Look::InkPaper.apply(&mut s);
-        s.auto_levels = true;
-        reset_tuning(&mut s);
-        assert!(!s.auto_levels, "Ink opens without levels, so its reset does too");
-    }
-
-    #[test]
     fn first_still_opens_in_the_lead_and_a_replacement_keeps_what_was_chosen() {
         let ctx = egui::Context::default();
         let mut app = App::blank(true);
         app.set_source(RgbaImage::from_pixel(60, 40, image::Rgba([90, 60, 40, 255])), "a".into(), &ctx);
         app.rebuild();
-        assert!(app.settings == first_look::lead() && app.look == app.settings.look);
-        assert_eq!(app.cols, first_look::lead().cols);
+        assert!(app.settings == Style::lead() && app.style == Style::LEAD);
+        assert_eq!(app.cols, Style::lead().cols);
 
-        let (_, stipple) = first_look::alternatives()[2];
-        app.apply_settings(stipple);
+        app.apply_style(Style::Stipple);
         app.settings.cols = 200;
         let chosen = app.settings;
         app.set_source(RgbaImage::from_pixel(30, 50, image::Rgba([10, 10, 10, 255])), "b".into(), &ctx);
         app.rebuild();
-        assert!(app.settings == chosen && app.look == Look::Stipple);
+        assert!(app.settings == chosen && app.style == Style::Stipple);
         assert_eq!(app.cols, 200);
     }
 
+    /// The web sidebar's style cards are fixed PNGs drawn from the same
+    /// specimen, so every style shows the same subject. `STYLE_SPECIMENS=write`
+    /// redraws them after a style changes.
     #[test]
-    fn look_and_preset_cards_show_the_specimen_before_and_after_an_upload() {
-        let ctx = egui::Context::default();
-        let mut app = App::blank(true);
-        app.ensure_thumbs(&ctx);
-        app.ensure_preset_thumbs(&ctx);
-        let looks = app.thumbs.as_ref().unwrap().1.clone();
-        let presets = app.preset_thumbs.clone().unwrap();
-        assert_eq!((looks.len(), presets.len()), (Look::ALL.len(), Preset::ALL.len()));
-        let print = |t: &Thumb| t.grid.iter().map(|c| (c.ch, c.color, c.ink.is_some())).collect::<Vec<_>>();
-        for (i, a) in looks.iter().enumerate() {
-            for b in &looks[i + 1..] {
-                assert!(print(a) != print(b), "every look card differs from the others");
+    fn web_style_specimens_exist_for_every_style() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/styles");
+        let write = std::env::var("STYLE_SPECIMENS").as_deref() == Ok("write");
+        for style in Style::ALL {
+            let path = dir.join(format!("{}.png", style.slug()));
+            if write {
+                let s = style.settings(96);
+                let samples = ascii::sample_image(specimen(), &s);
+                let (cols, rows, grid) = ascii::convert_samples(&samples, &s);
+                let png = io::encode(io::ExportKind::Png, cols, rows, &grid, s.mark).unwrap();
+                let full = image::load_from_memory(&png).unwrap();
+                let card = full.resize_to_fill(384, 192, image::imageops::FilterType::Triangle);
+                std::fs::create_dir_all(&dir).unwrap();
+                card.save(&path).unwrap();
             }
+            let card = image::open(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            assert_eq!((card.width(), card.height()), (384, 192), "{}", style.slug());
         }
-
-        app.set_source(RgbaImage::from_pixel(60, 40, image::Rgba([200, 30, 30, 255])), "red".into(), &ctx);
-        app.ensure_thumbs(&ctx);
-        app.ensure_preset_thumbs(&ctx);
-        assert!(Arc::ptr_eq(&looks, &app.thumbs.as_ref().unwrap().1), "an upload leaves look cards alone");
-        assert!(Arc::ptr_eq(&presets, app.preset_thumbs.as_ref().unwrap()));
     }
 
     #[test]
-    fn alternative_cards_render_once_per_still_from_the_still_itself() {
+    fn style_cards_render_once_from_the_specimen() {
         let ctx = egui::Context::default();
         let mut app = App::blank(true);
-        app.ensure_alt_thumbs(&ctx);
-        assert!(app.alt_thumbs.is_none(), "no still, no cards");
-        let half = RgbaImage::from_fn(64, 48, |x, _| image::Rgba(if x < 32 { [250, 250, 250, 255] } else { [0, 0, 0, 255] }));
-        app.set_source(half, "half".into(), &ctx);
-        app.ensure_alt_thumbs(&ctx);
-        let first = app.alt_thumbs.as_ref().unwrap().1.clone();
-        assert_eq!(first.len(), first_look::alternatives().len());
-        // Changing settings is not a new still: the same cards stay.
-        app.apply_settings(first_look::alternatives()[3].1);
-        app.ensure_alt_thumbs(&ctx);
-        assert!(Arc::ptr_eq(&first, &app.alt_thumbs.as_ref().unwrap().1));
-        for (card, (_, s)) in first.iter().zip(first_look::alternatives()) {
-            assert_eq!(card.cols, alt_cols(s.mark));
-            // The light half of the still inks; the dark half stays darker.
-            let row = &card.grid[..card.cols as usize];
-            let lum = |c: &Cell| c.color.iter().map(|&v| v as u32).sum::<u32>() * (c.ch != ' ') as u32;
-            assert!(lum(&row[2]) > lum(&row[card.cols as usize - 3]));
-        }
-        app.set_source(RgbaImage::new(8, 8), "next".into(), &ctx);
-        app.ensure_alt_thumbs(&ctx);
-        assert!(!Arc::ptr_eq(&first, &app.alt_thumbs.as_ref().unwrap().1));
-    }
-
-    #[test]
-    fn preset_gives_the_same_settings_from_any_prior_and_keeps_the_still() {
-        let mut scrambled = Settings::default();
-        Look::Hatch.apply(&mut scrambled);
-        scrambled.mark = Mark::Chars;
-        scrambled.shade_cells = true;
-        scrambled.cols = 333;
-        scrambled.color_kind = ColorKind::Coral;
-        scrambled.duo_ink = [1, 2, 3];
-        scrambled.invert = true;
-        scrambled.tone_gamma = 2.2;
-        scrambled.visor_texture = 0.1;
-        scrambled.spectrum_mix = 0.9;
-        scrambled.filter_strength = 0.7;
-        scrambled.stipple_shadow = 0.55;
-        let priors = [Settings::default(), scrambled]
-            .into_iter()
-            .chain(Preset::ALL.map(Preset::settings));
-        for prior in priors {
-            for preset in Preset::ALL {
-                let mut app = App::blank(true);
-                app.source = Some(RgbaImage::new(40, 30));
-                app.source_gen = 7;
-                app.settings = prior;
-                app.look = prior.look;
-                app.apply_preset(preset);
-                assert!(app.settings == preset.settings(), "{}", preset.name());
-                assert!(app.look == app.settings.look && app.dirty);
-                assert!(app.source.is_some() && app.source_gen == 7);
-                assert_eq!(Preset::matching(&app.settings), Some(preset));
-            }
-        }
+        app.ensure_style_thumbs(&ctx);
+        let cards = app.style_thumbs.clone().unwrap();
+        assert_eq!(cards.len(), Style::ALL.len());
+        app.set_source(RgbaImage::from_pixel(60, 40, image::Rgba([200, 10, 10, 255])), "a".into(), &ctx);
+        app.rebuild();
+        app.apply_style(Style::Hatch);
+        app.ensure_style_thumbs(&ctx);
+        assert!(Arc::ptr_eq(&cards, app.style_thumbs.as_ref().unwrap()), "an upload or a choice leaves the cards alone");
     }
 
     #[test]
@@ -2825,69 +2381,6 @@ mod drop_url_tests {
             still_name_from_url("https://i.pinimg.com/originals/ab/cd/ef.jpg?foo=1"),
             "ef.jpg"
         );
-    }
-}
-
-#[cfg(test)]
-mod first_upload_survey {
-    use super::*;
-    use image::imageops;
-
-    /// Opens every still in `SURVEY_SOURCES` the way an upload does and writes
-    /// into `SURVEY_OUT/<still>/`: what Save PNG gives untouched (`0-lead`),
-    /// each alternative card cropped as the strip paints it at `card_w` x 54
-    /// (`card-N`), each alternative applied (`alt-N`), Ink on paper, and the lead
-    /// after Reset tuning.
-    #[test]
-    #[ignore]
-    fn write_first_upload_survey() {
-        let (Ok(src), Ok(out)) = (std::env::var("SURVEY_SOURCES"), std::env::var("SURVEY_OUT")) else {
-            return;
-        };
-        let card_w: f32 = std::env::var("SURVEY_CARD_W").ok().and_then(|v| v.parse().ok()).unwrap_or(150.0);
-        let ctx = egui::Context::default();
-        let mut paths: Vec<_> = std::fs::read_dir(&src).unwrap().flatten().map(|e| e.path()).collect();
-        paths.sort();
-        for path in paths {
-            let stem = path.file_stem().unwrap().to_string_lossy().into_owned();
-            let dir = Path::new(&out).join(&stem);
-            std::fs::create_dir_all(&dir).unwrap();
-            let save = |app: &App, name: &str| {
-                std::fs::write(dir.join(format!("{name}.png")), io::to_png(app.cols, app.rows, &app.grid, app.settings.mark).unwrap()).unwrap();
-            };
-            let mut app = App::blank(true);
-            app.set_source(io::load_path(&path).unwrap(), stem.clone(), &ctx);
-            app.rebuild();
-            assert!(app.settings == first_look::lead());
-            app.source.as_ref().unwrap().save(dir.join("source.png")).unwrap();
-            save(&app, "0-lead");
-            app.ensure_alt_thumbs(&ctx);
-            for (i, card) in app.alt_thumbs.as_ref().unwrap().1.iter().enumerate() {
-                // Mirrors Thumb::paint at 2x: between contain and cover, centred on the ground.
-                let m = io::mosaic_cells(card.cols, card.rows, &card.grid, card.mark);
-                let (cw, ch) = (card_w * 2.0, 108.0_f32);
-                let (sx, sy) = (cw / m.width() as f32, ch / m.height() as f32);
-                let scale = sx.max(sy).min(sx.min(sy) * 2.0);
-                let (w, h) = ((m.width() as f32 * scale) as u32, (m.height() as f32 * scale) as u32);
-                let scaled = imageops::resize(&m, w, h, imageops::FilterType::Nearest);
-                let mut out = RgbaImage::from_pixel(cw as u32, ch as u32, image::Rgba(GROUND.to_array()));
-                imageops::overlay(&mut out, &scaled, (cw as i64 - w as i64) / 2, (ch as i64 - h as i64) / 2);
-                out.save(dir.join(format!("card-{i}.png"))).unwrap();
-            }
-            for (i, (_, s)) in first_look::alternatives().iter().enumerate().skip(1) {
-                app.apply_settings(*s);
-                app.rebuild();
-                save(&app, &format!("alt-{i}"));
-            }
-            app.apply_preset(Preset::InkPaper);
-            app.rebuild();
-            save(&app, "ink");
-            app.apply_settings(first_look::lead());
-            reset_tuning(&mut app.settings);
-            app.dirty = true;
-            app.rebuild();
-            save(&app, "lead-reset");
-        }
     }
 }
 
@@ -2990,7 +2483,7 @@ mod glyph_mesh_tests {
 
     #[test]
     fn paper_preview_is_drawn_at_the_requested_size_within_the_texture_limit() {
-        let mut s = Preset::InkPaper.settings();
+        let mut s = Style::Ink.settings(320);
         s.cols = 320;
         let input = image::RgbaImage::from_fn(480, 320, |x, _| image::Rgba([(x / 2) as u8; 4]));
         let (c, r, grid) = ascii::convert(&input, &s);
@@ -3014,10 +2507,8 @@ mod glyph_mesh_tests {
     fn every_card_texture_stays_card_sized() {
         let ctx = egui::Context::default();
         let mut app = App::blank(true);
-        app.ensure_thumbs(&ctx);
-        app.ensure_preset_thumbs(&ctx);
-        let looks = app.thumbs.as_ref().unwrap().1.clone();
-        for t in looks.iter().chain(app.preset_thumbs.as_ref().unwrap().iter()) {
+        app.ensure_style_thumbs(&ctx);
+        for t in app.style_thumbs.as_ref().unwrap().iter() {
             let [w, h] = t.mosaic.size();
             assert!(w.max(h) <= THUMB_TEXTURE_SIDE, "card texture {w}x{h}");
         }

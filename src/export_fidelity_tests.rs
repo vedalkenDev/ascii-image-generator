@@ -214,7 +214,7 @@ fn chars_export_matches_the_glyph_preview() {
 #[test]
 fn lead_cells_export_matches_the_preview_at_400_columns() {
     let source = banded(800, 600);
-    let s = Settings { cols: 400, ..first_look::lead() };
+    let s = Settings { cols: 400, ..crate::style::Style::lead() };
     let (c, r, grid) = ascii::convert(&source, &s);
     assert_eq!(c, 400);
     let (mean, worst, side) = compare(c, r, &grid, Mark::Cells, "lead-400");
@@ -237,7 +237,7 @@ fn stipple_export_matches_the_preview() {
 
 #[test]
 fn ink_on_paper_export_matches_the_preview() {
-    let mut s = Preset::InkPaper.settings();
+    let mut s = crate::style::Style::Ink.settings(320);
     s.cols = 200;
     let (c, r, grid) = ascii::convert(&banded(800, 600), &s);
     // The preview draws its own dots at screen size, so only their edges

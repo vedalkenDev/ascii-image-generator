@@ -29,42 +29,27 @@ xattr -dr com.apple.quarantine "/Applications/Cosmic Archive ASCII.app"
 
 A paid Apple Developer ID and notarization would remove that dialog. This repo does not have those. Linux still builds from source below.
 
-## Looks
+## Styles
 
-The sidebar is a catalog of the loaded still, not a settings form.
-
-| Look | What you get |
+| Style | What you get |
 | --- | --- |
-| **Visor** | Block glyphs with adjustable ordered texture |
-| **Blocks** | Block glyphs in the still’s own colour |
-| **Crt** | Amber phosphor punctuation, terminal-style |
-| **Ansi** | Letter and number glyphs in the still’s colour |
-| **Dither** | Bayer stipple, occupied or empty |
-| **Hatch** | Diagonal occupancy, sage phosphor |
-| **Scan** | Interlace rows, teal phosphor |
+| **Colour** | Shaded blocks in the still's own colour |
+| **Spectrum** | Tone mapped to a light spectrum |
+| **Terminal** | Green characters on a dark screen |
+| **Amber CRT** | Amber punctuation with phosphor glow |
+| **Newsprint** | Ordered dither in paper tones |
+| **Hatch** | Pen hatching in sage |
+| **Scan** | Scanlines in teal |
+| **Stipple** | Cream dots sized by tone |
+| **Ink on paper** | Halftone ink dots on paper |
 
-The sidebar asks four things in order: **Look**, **Colour**, **Detail**, **Save**. Everything that refines the result lives behind **Tune**.
+The sidebar runs top to bottom: **Style**, **Adjust**, **Export**. On the web it is plain HTML beside the canvas, so it works with a keyboard and a screen reader.
 
-- **Look**: pick a pattern from the thumbnails, then **Cells** (square mosaic, the default), **Shaded** (cells that show glyph density) or **Chars** (glyphs).
-- **Colour**: one row of palette swatches (**Source**, **Spectrum**, **Amber**, **Sage**, **Cream**, **Teal**, **Coral**, **Duo**). Hover a swatch for its name. Colour stays put when you switch looks.
-- **Detail**: columns, **16–700**, default **150**.
-- **Save**: PNG, SVG, TXT, JPEG, WEBP, ANSI, plus copy text or image.
+- **Style**: the nine styles above, each shown on the same fixed specimen. Picking a style keeps your detail.
+- **Adjust**: **Detail** (columns, **16–700**, default **150**), **Brightness** and **Contrast**, plus the one or two controls the current style needs. Mark and palette appear only where they change the result. **Advanced** (collapsed) holds the rest.
+- **Export**: pick a format (PNG, SVG, TXT, JPEG, WEBP, ANSI); the sidebar shows the output size before you export. Copy text or image sits underneath.
 
-## Looks and colour
-
-A look determines the mark pattern. Colour is independent and can be used with any look. Look thumbnails reflect the active colour, mark and tuning.
-
-Hover over a question mark next to a section or slider label for a description.
-
-## Tune
-
-Open **Show tuning** for everything that refines rather than chooses:
-
-- **The current look**: its one knob (weight **0.4–4.0**, glow, or chroma), Visor texture (zero restores the original Visor marks), and invert.
-- **The current palette**, when it has settings: Spectrum shift, range and image mix; Cream, Teal or Coral strength (starts at zero to keep the original palette); Duo **Ink** and **Paper** pickers.
-- **The image**: auto levels, brightness, contrast and gamma, applied to the still before the look.
-
-**Reset tuning** returns all of these to neutral. It keeps your look, palette, mark, detail and Duo colours.
+Once you change anything, the style reads **Custom** and **Reset** returns to the style you picked. Opening another image keeps your settings.
 
 ## Run on Linux
 

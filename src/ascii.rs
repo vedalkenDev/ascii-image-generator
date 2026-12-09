@@ -12,7 +12,7 @@ const VISOR_RAMP: [[u8; 3]; 6] = [
     [0xc1, 0x8d, 0x5d],
     [0xd9, 0x63, 0x50],
 ];
-const CREAM_RGB: [u8; 3] = [0xf4, 0xf3, 0xe8];
+pub(crate) const CREAM_RGB: [u8; 3] = [0xf4, 0xf3, 0xe8];
 const GROUND_RGB: [u8; 3] = [0x05, 0x05, 0x08];
 const CHARCOAL_RGB: [u8; 3] = [0x24, 0x2a, 0x30];
 const SAGE_RGB: [u8; 3] = [0x93, 0x9e, 0x7a];
@@ -56,7 +56,7 @@ impl Charset {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ColorKind {
     Source,
     Visor,
@@ -112,6 +112,7 @@ pub enum Look {
 }
 
 impl Look {
+    #[cfg(test)]
     pub const ALL: [Look; 9] = [
         Look::Visor,
         Look::Blocks,
@@ -124,6 +125,7 @@ impl Look {
         Look::InkPaper,
     ];
 
+    #[cfg(test)]
     pub fn name(self) -> &'static str {
         match self {
             Self::Visor => "Visor",
@@ -181,84 +183,6 @@ impl Look {
         if matches!(self, Self::Crt) {
             s.saturation = 0.0;
         }
-    }
-}
-
-/// A complete starting point for a photo: look, mark, palette, detail and
-/// tuning in one step. Each starts from the defaults, so nothing chosen
-/// before a preset leaks into it.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Preset {
-    StipplePortrait,
-    InkPaper,
-    Terminal,
-    Newsprint,
-    AmberCrt,
-}
-
-impl Preset {
-    pub const ALL: [Preset; 5] = [
-        Preset::StipplePortrait,
-        Preset::InkPaper,
-        Preset::Terminal,
-        Preset::AmberCrt,
-        Preset::Newsprint,
-    ];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::StipplePortrait => "Stipple portrait",
-            Self::InkPaper => "Ink on paper",
-            Self::Terminal => "Terminal",
-            Self::Newsprint => "Newsprint",
-            Self::AmberCrt => "Amber CRT",
-        }
-    }
-
-    pub fn settings(self) -> Settings {
-        let mut s = Settings::default();
-        let look = match self {
-            Self::StipplePortrait => Look::Stipple,
-            Self::InkPaper => Look::InkPaper,
-            Self::Terminal => Look::Ansi,
-            Self::Newsprint => Look::Dither,
-            Self::AmberCrt => Look::Crt,
-        };
-        look.apply(&mut s);
-        s.auto_levels = true;
-        match self {
-            Self::StipplePortrait => s.cols = 160,
-            Self::InkPaper => {
-                s.cols = 320;
-                s.auto_levels = false;
-            }
-            Self::Terminal => {
-                s.mark = Mark::Chars;
-                s.cols = 100;
-                s.color_kind = ColorKind::Duo;
-                s.duo_ink = [0x0a, 0x3a, 0x1a];
-                s.duo_paper = [0x8c, 0xff, 0xa6];
-            }
-            // Undrawn cells show the dark ground, which reads as the ink, so
-            // drawn cells all take one paper tone and the Bayer screen sets
-            // how much paper shows.
-            Self::Newsprint => {
-                s.cols = 160;
-                s.color_kind = ColorKind::Duo;
-                s.duo_ink = [0xd8, 0xd2, 0xc0];
-                s.duo_paper = [0xee, 0xe9, 0xda];
-            }
-            Self::AmberCrt => {
-                s.mark = Mark::Chars;
-                s.cols = 100;
-            }
-        }
-        s
-    }
-
-    /// The preset whose settings match exactly, so any later tweak clears it.
-    pub fn matching(s: &Settings) -> Option<Preset> {
-        Self::ALL.into_iter().find(|preset| preset.settings() == *s)
     }
 }
 
@@ -1229,7 +1153,8 @@ mod tests {
     #[test]
     fn paper_detail_is_finer_and_bounded_without_changing_glyph_sampling() {
         let img = RgbaImage::from_pixel(24, 18, image::Rgba([128; 4]));
-        let mut s = Preset::InkPaper.settings();
+        let mut s = Settings::default();
+        Look::InkPaper.apply(&mut s);
         for (detail, expected) in [(8, 32), (320, 640), (700, 1400), (1000, 1400)] {
             s.cols = detail;
             let samples = sample_image(&img, &s);
@@ -1360,51 +1285,5 @@ mod tests {
             let (_, _, cells) = convert(&img, &s);
             assert!(cells.iter().all(|c| c.color == CREAM_RGB), "{:?} {:?}", kind.name(), cells[0].color);
         }
-    }
-
-    #[test]
-    fn presets_are_distinct_starting_points_cleared_by_any_tweak() {
-        for (i, a) in Preset::ALL.iter().enumerate() {
-            assert_eq!(Preset::matching(&a.settings()), Some(*a));
-            for b in &Preset::ALL[i + 1..] {
-                assert!(a.settings() != b.settings(), "{} = {}", a.name(), b.name());
-                assert_ne!(a.name(), b.name());
-            }
-        }
-        let mut s = Preset::Terminal.settings();
-        s.cols += 1;
-        assert_eq!(Preset::matching(&s), None);
-    }
-
-    #[test]
-    fn preset_output_matches_its_name() {
-        let ramp = RgbaImage::from_fn(320, 200, |x, _| {
-            let v = (x * 255 / 319) as u8;
-            image::Rgba([v, v, v, 255])
-        });
-        let cells = |preset: Preset, img: &RgbaImage| convert(img, &preset.settings()).2;
-        let inks = |cells: Vec<Cell>| {
-            cells.into_iter().filter(|c| c.ch != ' ').map(|c| c.color).collect::<Vec<_>>()
-        };
-
-        let terminal = inks(cells(Preset::Terminal, &ramp));
-        assert!(!terminal.is_empty() && terminal.iter().all(|c| c[1] > c[0] && c[1] > c[2]));
-
-        let amber = inks(cells(Preset::AmberCrt, &ramp));
-        assert!(!amber.is_empty() && amber.iter().all(|c| c[0] >= c[1] && c[1] >= c[2]));
-
-        // Newsprint: drawn cells are paper, the ground between them the ink,
-        // so a light tone shows more paper than a dark one.
-        let news = cells(Preset::Newsprint, &ramp);
-        assert!(inks(news.clone()).iter().all(|c| c.iter().all(|&v| v >= 0xc0)));
-        let cols = Preset::Newsprint.settings().cols as usize;
-        let paper_share = |band: std::ops::Range<usize>| {
-            let band: Vec<_> = news.iter().enumerate().filter(|(i, _)| band.contains(&(i % cols))).collect();
-            band.iter().filter(|(_, c)| c.ch != ' ').count() as f32 / band.len() as f32
-        };
-        assert!(paper_share(0..cols / 4) + 0.3 < paper_share(3 * cols / 4..cols));
-
-        let portrait = cells(Preset::StipplePortrait, &ramp);
-        assert!(portrait.iter().all(|c| c.ch == ' ' || (c.ch == STIPPLE_DOT && c.color == CREAM_RGB)));
     }
 }

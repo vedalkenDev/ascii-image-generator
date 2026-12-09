@@ -102,7 +102,9 @@ pub fn install(tx: Sender<Job>, ctx: egui::Context) {
     listen(&panel, "click", move |event| {
         let Some(target) = event.target().and_then(|t| t.dyn_into::<Element>().ok()) else { return };
         let Ok(Some(button)) = target.closest("button[name]") else { return };
-        if button.has_attribute("disabled") {
+        // Reset stays focusable while there is nothing to reset, so it says
+        // so with `aria-disabled` instead of leaving the keyboard stranded.
+        if button.has_attribute("disabled") || button.get_attribute("aria-disabled").as_deref() == Some("true") {
             return;
         }
         let name = button.get_attribute("name").unwrap_or_default();
@@ -205,15 +207,15 @@ fn write(doc: &Document, old: Option<&View>, view: &View, edited: &[String]) {
     }
     if let Some(el) = by_id("ca-style-note") {
         let note = if view.custom {
-            format!("{}. Tuned by hand; Reset returns to {}.", view.style.note(), view.style.name())
+            format!("{}. Tuned by hand; Reset returns to {}, keeping detail.", view.style.note(), view.style.name())
         } else {
             format!("{}.", view.style.note())
         };
         set_text(&el, &note);
     }
     if let Some(reset) = by_id("ca-reset") {
-        set_flag(&reset, "hidden", !view.custom);
-        set_attr(&reset, "aria-label", &format!("Reset to {}", view.style.name()));
+        set_text(&reset, &format!("Reset to {}", view.style.name()));
+        set_attr(&reset, "aria-disabled", if view.custom { "false" } else { "true" });
     }
 
     for (name, chosen) in [("mark", view.mark), ("colour", view.colour)] {
@@ -242,42 +244,49 @@ fn write(doc: &Document, old: Option<&View>, view: &View, edited: &[String]) {
         }
         let value = item.value(&view.settings);
         let changed = old.is_none_or(|o| item.value(&o.settings) != value) || look_changed;
-        let Some(field) = doc
-            .query_selector(&format!("input[name=\"{key}\"]"))
-            .ok()
-            .flatten()
-            .and_then(|e| e.dyn_into::<HtmlInputElement>().ok())
-        else {
-            continue;
-        };
-        if let Tune::Dial(dial) = item {
-            if look_changed {
+        // A dial has a slider and an exact number field under one name.
+        let fields = all(&format!("input[name=\"{key}\"]")).into_iter().filter_map(|e| e.dyn_into::<HtmlInputElement>().ok());
+        for field in fields {
+            if let (Tune::Dial(dial), true) = (item, look_changed) {
                 // The knob moves a different field per look: name, range, help.
                 let range = dial.range(look);
                 field.set_min(&format!("{:.2}", range.start()));
                 field.set_max(&format!("{:.2}", range.end()));
                 field.set_step(&dial_step(dial).to_string());
-                if let Some(label) = doc.query_selector(&format!("label[for=\"ca-{key}\"]")).ok().flatten() {
-                    set_text(&label, dial.label(look));
-                }
-                if let (Some(help), Some(text)) = (by_id(&format!("ca-help-{key}")), dial.help(look)) {
-                    set_text(&help, text);
+                if field.type_() == "number" {
+                    set_attr(field.unchecked_ref(), "aria-label", &format!("{} value", dial.label(look)));
                 }
             }
-            if let Some(out) = by_id(&format!("ca-{key}-value")) {
-                set_text(&out, &value);
+            if !writes(field.unchecked_ref(), key, changed) {
+                continue;
+            }
+            match item {
+                Tune::Switch(_) => field.set_checked(value == "true"),
+                _ => field.set_value(&value),
             }
         }
-        if !writes(field.unchecked_ref(), key, changed) {
-            continue;
-        }
-        match item {
-            Tune::Switch(_) => field.set_checked(value == "true"),
-            _ => field.set_value(&value),
+        if let (Tune::Dial(dial), true) = (item, look_changed) {
+            if let Some(label) = doc.query_selector(&format!("label[for=\"ca-{key}\"]")).ok().flatten() {
+                set_text(&label, dial.label(look));
+            }
+            if let (Some(help), Some(text)) = (by_id(&format!("ca-help-{key}")), dial.help(look)) {
+                set_text(&help, text);
+            }
         }
     }
-    if let Some(details) = by_id("ca-advanced") {
-        set_flag(&details, "open", view.advanced_open);
+    if let Some(el) = by_id("ca-advanced-changed") {
+        let text = match view.advanced_changed {
+            0 => String::new(),
+            n => format!("· {n} changed"),
+        };
+        set_text(&el, &text);
+    }
+    // Written only when the app's choice changes: the `toggle` event lands
+    // after the click, so a frame in between must not undo the person's click.
+    if old.is_none_or(|o| o.advanced_open != view.advanced_open) {
+        if let Some(details) = by_id("ca-advanced") {
+            set_flag(&details, "open", view.advanced_open);
+        }
     }
 
     // Export: one action for the chosen format, with what it will measure.

@@ -299,7 +299,8 @@ impl Tune {
     }
 }
 
-/// Every adjustment either surface can show, in the order they appear.
+/// Every adjustment either surface can show, in the order they appear:
+/// tone, then the palette's own controls, then the advanced ones.
 pub const TUNES: [Tune; 13] = [
     Tune::Dial(Dial::Brightness),
     Tune::Dial(Dial::Contrast),
@@ -307,45 +308,50 @@ pub const TUNES: [Tune; 13] = [
     Tune::Dial(Dial::Strength),
     Tune::Duo(Duo::Ink),
     Tune::Duo(Duo::Paper),
+    Tune::Dial(Dial::Shift),
+    Tune::Dial(Dial::Range),
+    Tune::Dial(Dial::Mix),
     Tune::Switch(Switch::AutoLevels),
     Tune::Dial(Dial::Gamma),
     Tune::Switch(Switch::Invert),
     Tune::Dial(Dial::Texture),
-    Tune::Dial(Dial::Shift),
-    Tune::Dial(Dial::Range),
-    Tune::Dial(Dial::Mix),
 ];
 
-/// What Adjust offers for these settings. `main` sits in the open: tone,
-/// the style's own knob, and the palette's colours or strength. `advanced`
-/// is collapsed: level stretching, gamma, inversion and the spectrum's
-/// finer controls. Anything the settings would ignore is left out.
+/// Where each group of `TUNES` sits in the sidebar.
+pub const TONE: std::ops::Range<usize> = 0..3;
+pub const PALETTE: std::ops::Range<usize> = 3..9;
+pub const ADVANCED: std::ops::Range<usize> = 9..13;
+
+/// What Adjust offers for these settings. `tone` and `palette` sit in the
+/// open: tone and the style's own knob above Mark and Palette, the chosen
+/// palette's strength, colours or spectrum below them. `advanced` is
+/// collapsed: level stretching, gamma, inversion and the Visor's texture.
+/// Anything the settings would ignore is left out.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Adjust {
-    pub main: Vec<Tune>,
+    pub tone: Vec<Tune>,
+    pub palette: Vec<Tune>,
     pub advanced: Vec<Tune>,
 }
 
 impl Adjust {
     pub fn of(s: &Settings) -> Self {
-        let mut main = vec![Tune::Dial(Dial::Brightness), Tune::Dial(Dial::Contrast), Tune::Dial(Dial::Knob)];
-        match s.color_kind {
-            ColorKind::Cream | ColorKind::Teal | ColorKind::Coral => main.push(Tune::Dial(Dial::Strength)),
-            ColorKind::Duo => main.extend([Tune::Duo(Duo::Ink), Tune::Duo(Duo::Paper)]),
-            _ => {}
-        }
+        let tone = TUNES[TONE].to_vec();
+        let palette = match s.color_kind {
+            ColorKind::Cream | ColorKind::Teal | ColorKind::Coral => vec![Tune::Dial(Dial::Strength)],
+            ColorKind::Duo => vec![Tune::Duo(Duo::Ink), Tune::Duo(Duo::Paper)],
+            ColorKind::Visor => vec![Tune::Dial(Dial::Shift), Tune::Dial(Dial::Range), Tune::Dial(Dial::Mix)],
+            _ => Vec::new(),
+        };
         let mut advanced = vec![Tune::Switch(Switch::AutoLevels), Tune::Dial(Dial::Gamma), Tune::Switch(Switch::Invert)];
         if s.look == Look::Visor {
             advanced.push(Tune::Dial(Dial::Texture));
         }
-        if s.color_kind == ColorKind::Visor {
-            advanced.extend([Tune::Dial(Dial::Shift), Tune::Dial(Dial::Range), Tune::Dial(Dial::Mix)]);
-        }
-        Self { main, advanced }
+        Self { tone, palette, advanced }
     }
 
     pub fn offers(&self, item: Tune) -> bool {
-        self.main.contains(&item) || self.advanced.contains(&item)
+        [&self.tone, &self.palette, &self.advanced].iter().any(|group| group.contains(&item))
     }
 }
 
@@ -474,6 +480,9 @@ pub struct View {
     pub colour: Option<usize>,
     pub settings: Settings,
     pub adjust: Adjust,
+    /// Advanced controls tuned away from the style, so a collapsed section
+    /// still says it holds changes.
+    pub advanced_changed: usize,
     pub advanced_open: bool,
     pub has_still: bool,
     pub format: ExportKind,
@@ -489,6 +498,9 @@ impl View {
         let choosing = chooses_mark_and_colour(&s);
         let has_still = app.source.is_some() && !app.grid.is_empty();
         let custom = app.style.is_custom(&s);
+        let adjust = Adjust::of(&s);
+        let base = app.style.settings(s.cols);
+        let advanced_changed = adjust.advanced.iter().filter(|t| t.value(&s) != t.value(&base)).count();
         let style_name = if custom { format!("{} (custom)", app.style.name()) } else { app.style.name().to_string() };
         let (readiness, status) = if let Some(busy) = app.busy {
             (Readiness::Busy, busy.to_string())
@@ -515,7 +527,8 @@ impl View {
             mark: choosing.then(|| MarkChoice::ALL.iter().position(|m| *m == MarkChoice::of(&s)).unwrap_or(0)),
             colour: choosing.then(|| COLOURS.iter().position(|k| *k == s.color_kind).unwrap_or(0)),
             settings: s,
-            adjust: Adjust::of(&s),
+            adjust,
+            advanced_changed,
             advanced_open: app.advanced_open,
             has_still,
             format: app.format,
@@ -623,14 +636,14 @@ fn tune_markup(item: Tune) -> String {
                 format!("<p class=\"ca-help\" id=\"{help_id}\">{}</p>", escape(h))
             });
             let described = if help.is_empty() { String::new() } else { format!(" aria-describedby=\"{help_id}\"") };
+            // The number field takes an exact value; it has no `inputmode`
+            // so phone keyboards keep the minus sign.
+            let (label, lo, hi, step) = (dial.label(Look::Blocks), range.start(), range.end(), dial_step(dial));
             format!(
                 "<div class=\"ca-dial\" data-tune=\"{key}\"><div class=\"ca-dial-head\">\
-                 <label for=\"ca-{key}\">{}</label><output for=\"ca-{key}\" id=\"ca-{key}-value\"></output></div>\
-                 <input type=\"range\" id=\"ca-{key}\" name=\"{key}\" min=\"{:.2}\" max=\"{:.2}\" step=\"{}\"{described}>{help}</div>",
-                dial.label(Look::Blocks),
-                range.start(),
-                range.end(),
-                dial_step(dial),
+                 <label for=\"ca-{key}\">{label}</label><input type=\"number\" class=\"ca-exact\" id=\"ca-{key}-number\" \
+                 name=\"{key}\" min=\"{lo:.2}\" max=\"{hi:.2}\" step=\"{step}\" aria-label=\"{label} value\"></div>\
+                 <input type=\"range\" id=\"ca-{key}\" name=\"{key}\" min=\"{lo:.2}\" max=\"{hi:.2}\" step=\"{step}\"{described}>{help}</div>",
             )
         }
         Tune::Switch(switch) => format!(
@@ -661,9 +674,8 @@ pub fn markup() -> String {
             )
         })
         .collect();
-    let (main, advanced) = (TUNES[..6].iter(), TUNES[6..].iter());
-    let main: String = main.map(|&t| tune_markup(t)).collect();
-    let advanced: String = advanced.map(|&t| tune_markup(t)).collect();
+    let group = |range: std::ops::Range<usize>| -> String { TUNES[range].iter().map(|&t| tune_markup(t)).collect() };
+    let (tone, palette, advanced) = (group(TONE), group(PALETTE), group(ADVANCED));
     let formats: String = FORMATS
         .iter()
         .map(|k| format!("<option value=\"{}\">{}</option>", k.ext(), format_name(*k)))
@@ -677,18 +689,20 @@ pub fn markup() -> String {
          </section>\
          <section class=\"ca-section\" aria-labelledby=\"ca-adjust-title\">\
            <div class=\"ca-head\"><h2 id=\"ca-adjust-title\">Adjust</h2>\
-             <button type=\"button\" class=\"ca-link\" id=\"ca-reset\" name=\"reset\" hidden>Reset</button></div>\
+             <button type=\"button\" class=\"ca-link\" id=\"ca-reset\" name=\"reset\" aria-disabled=\"true\">Reset</button></div>\
            <div class=\"ca-dial\"><div class=\"ca-dial-head\"><label for=\"ca-columns\">Detail</label>\
              <span class=\"ca-columns\"><input type=\"number\" id=\"ca-columns-number\" name=\"columns\" min=\"{lo}\" max=\"{hi}\" step=\"1\" \
              inputmode=\"numeric\" aria-label=\"Detail in columns\"><span aria-hidden=\"true\">cols</span></span></div>\
              <input type=\"range\" id=\"ca-columns\" name=\"columns\" min=\"{lo}\" max=\"{hi}\" step=\"1\" aria-describedby=\"ca-help-columns\">\
-             <p class=\"ca-help\" id=\"ca-help-columns\">Columns across the still, {lo} to {hi}. More columns, finer detail.</p></div>\
-           {main}\
+             <p class=\"ca-help\" id=\"ca-help-columns\">Columns across the still, {lo} to {hi}. More columns, finer detail. Kept when you change style.</p></div>\
+           {tone}\
            <fieldset class=\"ca-group\" data-when=\"choosing\"><legend>Mark</legend>\
              <div class=\"ca-options ca-mark\">{marks}</div></fieldset>\
            <fieldset class=\"ca-group\" data-when=\"choosing\"><legend>Palette</legend>\
              <div class=\"ca-options ca-colour\">{colours}</div></fieldset>\
-           <details class=\"ca-advanced\" id=\"ca-advanced\"><summary>Advanced</summary><div>{advanced}</div></details>\
+           {palette}\
+           <details class=\"ca-advanced\" id=\"ca-advanced\"><summary>Advanced<span id=\"ca-advanced-changed\"></span></summary>\
+             <div>{advanced}</div></details>\
          </section>\
          <section class=\"ca-section\" aria-labelledby=\"ca-export-title\">\
            <div class=\"ca-head\"><h2 id=\"ca-export-title\">Export</h2></div>\
@@ -806,7 +820,7 @@ mod tests {
         assert!(app.settings == ink, "Ink has no mark, palette, texture or spectrum to change");
         let view = View::of(&app);
         assert_eq!((view.mark, view.colour), (None, None));
-        assert!(view.adjust.main.contains(&Tune::Duo(Duo::Paper)));
+        assert!(view.adjust.palette.contains(&Tune::Duo(Duo::Paper)));
 
         post(&mut app, &ctx, "knob", "1.5");
         assert_eq!(app.settings.ink_density, 1.5, "the knob moves the look's own field");
@@ -822,23 +836,56 @@ mod tests {
     }
 
     #[test]
-    fn adjust_shows_tone_first_and_keeps_the_rest_contextual() {
+    fn adjust_shows_tone_then_the_palette_and_keeps_advanced_small() {
         let keys = |items: &[Tune]| items.iter().map(|i| i.key()).collect::<Vec<_>>();
         let colour = Adjust::of(&Style::Colour.settings(150));
-        assert_eq!(keys(&colour.main), ["brightness", "contrast", "knob"]);
+        assert_eq!(keys(&colour.tone), ["brightness", "contrast", "knob"]);
+        assert!(colour.palette.is_empty());
         assert_eq!(keys(&colour.advanced), ["auto-levels", "gamma", "invert"]);
         let spectrum = Adjust::of(&Style::Spectrum.settings(150));
-        assert_eq!(keys(&spectrum.advanced), ["auto-levels", "gamma", "invert", "texture", "shift", "range", "mix"]);
+        assert_eq!(keys(&spectrum.palette), ["shift", "range", "mix"], "a spectrum's own controls stay in the open");
+        assert_eq!(keys(&spectrum.advanced), ["auto-levels", "gamma", "invert", "texture"]);
         let stipple = Adjust::of(&Style::Stipple.settings(150));
-        assert_eq!(keys(&stipple.main), ["brightness", "contrast", "knob", "strength"]);
+        assert_eq!(keys(&stipple.palette), ["strength"]);
         let news = Adjust::of(&Style::Newsprint.settings(150));
-        assert_eq!(keys(&news.main), ["brightness", "contrast", "knob", "ink", "paper"]);
+        assert_eq!(keys(&news.palette), ["ink", "paper"]);
         assert_eq!(Dial::Knob.label(Look::Crt), "Glow");
-        // Every control any style can show is in the static markup.
+        // Every control any style can show is in the static markup, in its own group.
         for style in Style::ALL {
             let a = Adjust::of(&style.settings(150));
-            assert!(a.main.iter().chain(&a.advanced).all(|t| TUNES.contains(t)), "{}", style.name());
+            for (group, range) in [(&a.tone, TONE), (&a.palette, PALETTE), (&a.advanced, ADVANCED)] {
+                assert!(group.iter().all(|t| TUNES[range.clone()].contains(t)), "{}", style.name());
+            }
         }
+        assert_eq!(TONE.end, PALETTE.start);
+        assert_eq!((PALETTE.end, ADVANCED.end), (ADVANCED.start, TUNES.len()));
+    }
+
+    #[test]
+    fn every_dial_takes_an_exact_value_and_reset_stays_in_place() {
+        let html = markup();
+        for dial in Dial::ALL {
+            let key = dial.key();
+            assert!(html.contains(&format!("type=\"number\" class=\"ca-exact\" id=\"ca-{key}-number\" name=\"{key}\"")), "{key}");
+            assert!(html.contains(&format!("type=\"range\" id=\"ca-{key}\" name=\"{key}\"")), "{key}");
+        }
+        assert!(html.contains("id=\"ca-reset\" name=\"reset\" aria-disabled=\"true\""), "Reset is never hidden from focus");
+        assert!(!html.contains("inputmode=\"decimal\""), "phone keyboards keep the minus sign");
+    }
+
+    #[test]
+    fn a_collapsed_advanced_section_counts_its_changes() {
+        let (mut app, ctx) = loaded();
+        post(&mut app, &ctx, "style", &style_index(Style::Spectrum));
+        assert_eq!(View::of(&app).advanced_changed, 0);
+        post(&mut app, &ctx, "shift", "0.2");
+        assert_eq!(View::of(&app).advanced_changed, 0, "palette controls are in the open");
+        post(&mut app, &ctx, "gamma", "1.7");
+        post(&mut app, &ctx, "invert", "true");
+        let view = View::of(&app);
+        assert!(view.custom && view.advanced_changed == 2);
+        post(&mut app, &ctx, "reset", "");
+        assert_eq!(View::of(&app).advanced_changed, 0);
     }
 
     #[test]

@@ -531,14 +531,18 @@ impl App {
         help_line(ui, view.style.note());
 
         section(ui, "Adjust", None);
-        if view.custom && chip(ui, ui.available_width(), "Reset to style", false, reduced).clicked() {
-            commands.push(Command::Reset);
-        }
+        // Always in place, so the control does not jump; enabled once tuned.
+        ui.add_enabled_ui(view.custom, |ui| {
+            let label = format!("Reset to {}", view.style.name());
+            if chip(ui, ui.available_width(), &label, false, reduced).clicked() {
+                commands.push(Command::Reset);
+            }
+        });
         let mut cols = self.settings.cols;
         if archive_dial_u32(ui, "Detail", &mut cols, ascii::COLUMNS) {
             commands.push(Command::Columns(cols));
         }
-        help_line(ui, "Columns across the still. More columns, finer detail.");
+        help_line(ui, "Columns across the still. More columns, finer detail. Kept when you change style.");
         let look = self.settings.look;
         let tune = |ui: &mut egui::Ui, items: &[Tune], commands: &mut Vec<Command>| {
             let mut s = self.settings;
@@ -578,7 +582,7 @@ impl App {
                 });
             }
         };
-        tune(ui, &view.adjust.main, &mut commands);
+        tune(ui, &view.adjust.tone, &mut commands);
 
         if let (Some(mark), Some(colour)) = (view.mark, view.colour) {
             // Mark and palette refine the style, so they sit apart from the dials.
@@ -605,10 +609,16 @@ impl App {
                 }
             });
         }
+        // The chosen palette's own controls follow the palette they belong to.
+        tune(ui, &view.adjust.palette, &mut commands);
 
         ui.add_space(space::SUBGROUP);
-        let label = if view.advanced_open { "Hide advanced" } else { "Advanced" };
-        if chip(ui, ui.available_width(), label, view.advanced_open, reduced).clicked() {
+        let label = match (view.advanced_open, view.advanced_changed) {
+            (true, _) => "Hide advanced".to_string(),
+            (false, 0) => "Advanced".to_string(),
+            (false, n) => format!("Advanced ({n} changed)"),
+        };
+        if chip(ui, ui.available_width(), &label, view.advanced_open, reduced).clicked() {
             commands.push(Command::ShowAdvanced(!view.advanced_open));
         }
         if view.advanced_open {

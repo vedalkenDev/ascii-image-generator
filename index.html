@@ -223,6 +223,11 @@
         text-decoration: underline;
         text-underline-offset: 3px;
       }
+      .ca-link[aria-disabled="true"] {
+        color: var(--subtle);
+        text-decoration: none;
+        cursor: default;
+      }
       .ca-sr {
         position: absolute;
         width: 1px;
@@ -306,18 +311,17 @@
         gap: 10px;
         min-height: 28px;
       }
-      .ca-dial output {
-        color: var(--value);
-        font-variant-numeric: tabular-nums;
-      }
       .ca-columns {
         display: flex;
         align-items: center;
         gap: 6px;
         color: var(--subtle);
       }
-      .ca-columns input {
+      .ca-columns input,
+      .ca-exact {
         width: 64px;
+        min-height: 28px;
+        font-variant-numeric: tabular-nums;
         padding: 4px 6px;
         border: 1px solid var(--rule);
         border-radius: 0;
@@ -434,6 +438,17 @@
       .ca-advanced[open] > summary::before {
         content: "\2212";
       }
+      #ca-advanced-changed {
+        margin-left: 1ch;
+        color: var(--value);
+      }
+      @media (pointer: coarse) {
+        .ca-columns input,
+        .ca-exact,
+        .ca-link {
+          min-height: 40px;
+        }
+      }
       .ca-output {
         margin: 0 0 10px;
         color: var(--subtle);
@@ -467,7 +482,7 @@
         .ca-style:hover {
           border-color: var(--text);
         }
-        .ca-link:hover {
+        .ca-link:not([aria-disabled="true"]):hover {
           color: var(--text);
         }
       }

@@ -38,6 +38,20 @@ pub fn format_name(kind: ExportKind) -> &'static str {
     }
 }
 
+/// What a file of this format holds, under the format list. Mosaics are
+/// opaque, so no format claims transparency.
+pub fn format_note(kind: ExportKind) -> &'static str {
+    match kind {
+        ExportKind::Png => "Lossless image of the preview.",
+        ExportKind::Jpeg => "Smaller lossy image, quality 92.",
+        ExportKind::Webp => "Lossless WebP image.",
+        ExportKind::Svg => "Vector drawing that scales to any size.",
+        ExportKind::Txt => "The characters only, no colour.",
+        ExportKind::Ansi => "Characters with 24-bit terminal colour codes.",
+        ExportKind::Html => "Characters in a web page.",
+    }
+}
+
 /// The short name on the Export button.
 pub fn format_short(kind: ExportKind) -> &'static str {
     match kind {
@@ -456,6 +470,62 @@ pub fn describe(kind: ExportKind, bytes: &[u8], cols: u32, rows: u32) -> String 
     }
 }
 
+/// What went to the clipboard.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Copied {
+    Text,
+    Image,
+}
+
+impl Copied {
+    pub fn noun(self) -> &'static str {
+        match self {
+            Self::Text => "text",
+            Self::Image => "image",
+        }
+    }
+}
+
+/// The last thing that finished, said in the status line.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Notice {
+    Saved(String),
+    Copied(Copied),
+}
+
+impl Notice {
+    pub fn status(&self) -> String {
+        match self {
+            Self::Saved(name) => format!("saved {name}"),
+            Self::Copied(what) => format!("copied {}", what.noun()),
+        }
+    }
+}
+
+/// What this browser lets the page put on the clipboard. Native copies both.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Clipboard {
+    pub text: bool,
+    pub image: bool,
+}
+
+/// The line under the Export button: a copy that landed, or what failed.
+/// Saved files show as the download link instead.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Feedback {
+    Copied(Copied),
+    Error(String),
+}
+
+impl Feedback {
+    pub fn text(&self) -> String {
+        match self {
+            Self::Copied(what) => format!("Copied {} to the clipboard.", what.noun()),
+            Self::Error(error) => error.clone(),
+        }
+    }
+}
+
 /// Where the still is, which agents and assistive tech wait on.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Readiness {
@@ -490,6 +560,8 @@ pub struct View {
     pub output: Option<String>,
     pub exporting: bool,
     pub export: Option<Export>,
+    pub feedback: Option<Feedback>,
+    pub clipboard: Clipboard,
 }
 
 impl View {
@@ -520,7 +592,10 @@ impl View {
         Self {
             readiness,
             status,
-            notice: if app.error.is_none() { app.notice.clone().unwrap_or_default() } else { String::new() },
+            notice: match (&app.error, &app.notice) {
+                (None, Some(notice)) => notice.status(),
+                _ => String::new(),
+            },
             open_label,
             style: app.style,
             custom,
@@ -535,6 +610,12 @@ impl View {
             output: has_still.then(|| output_size(app.format, app.cols, app.rows, s.mark)),
             exporting: app.busy == Some("Exporting…"),
             export: app.last_export.clone(),
+            feedback: match (&app.error, &app.notice) {
+                (Some(error), _) => Some(Feedback::Error(error.clone())),
+                (None, Some(Notice::Copied(what))) => Some(Feedback::Copied(*what)),
+                _ => None,
+            },
+            clipboard: crate::clipboard_support(),
         }
     }
 
@@ -706,13 +787,20 @@ pub fn markup() -> String {
          </section>\
          <section class=\"ca-section\" aria-labelledby=\"ca-export-title\">\
            <div class=\"ca-head\"><h2 id=\"ca-export-title\">Export</h2></div>\
-           <label class=\"ca-select\" for=\"ca-format\"><span>Format</span><select id=\"ca-format\" name=\"format\">{formats}</select></label>\
-           <p class=\"ca-output\" id=\"ca-output\">Load a still to see the output size.</p>\
-           <button type=\"button\" class=\"ca-primary\" id=\"ca-export\" name=\"export\" disabled>Export PNG</button>\
+           <label class=\"ca-select\" for=\"ca-format\"><span>Format</span>\
+             <select id=\"ca-format\" name=\"format\" aria-describedby=\"ca-format-note\">{formats}</select></label>\
+           <p class=\"ca-help\" id=\"ca-format-note\">{note}</p>\
            <div class=\"ca-copies\"><button type=\"button\" class=\"ca-secondary\" name=\"copy\" value=\"text\" disabled>Copy text</button>\
              <button type=\"button\" class=\"ca-secondary\" name=\"copy\" value=\"image\" disabled>Copy image</button></div>\
+           <p class=\"ca-help\" id=\"ca-copy-note\" hidden></p>\
+         </section>\
+         <div class=\"ca-dock\" role=\"group\" aria-labelledby=\"ca-export-title\">\
+           <p class=\"ca-output\" id=\"ca-output\">Load a still to see the output size.</p>\
+           <button type=\"button\" class=\"ca-primary\" id=\"ca-export\" name=\"export\" aria-describedby=\"ca-output\" disabled>Export PNG</button>\
+           <p class=\"ca-feedback\" id=\"ca-feedback\" hidden></p>\
            <p class=\"ca-artifact\" id=\"ca-artifact\" hidden></p>\
-         </section>",
+         </div>",
+        note = format_note(FORMATS[0]),
         lo = COLUMNS.start(),
         hi = COLUMNS.end(),
         marks = radio_options("mark", MarkChoice::ALL.map(MarkChoice::name)),
@@ -950,6 +1038,29 @@ mod tests {
         }
         assert_eq!(describe(ExportKind::Txt, &[0; 10], 4, 3), "4 × 3 characters, 10 B");
         assert_eq!(describe(ExportKind::Svg, &[0; 2048], 4, 3), "4 × 3 cells, vector, 2 KB");
+    }
+
+    #[test]
+    fn copies_report_only_what_landed_and_errors_show_by_export() {
+        let (mut app, ctx) = loaded();
+        assert_eq!(View::of(&app).feedback, None);
+        post(&mut app, &ctx, "copy", "text");
+        let view = View::of(&app);
+        assert_eq!((view.notice.as_str(), view.feedback), ("copied text", Some(Feedback::Copied(Copied::Text))));
+        app.notice = Some(Notice::Saved("photo.png".into()));
+        let view = View::of(&app);
+        assert_eq!(view.notice, "saved photo.png");
+        assert_eq!(view.feedback, None, "a saved file shows as its link, not a copy line");
+        app.error = Some("Could not copy image.".into());
+        let view = View::of(&app);
+        assert!(view.notice.is_empty() && view.feedback == Some(Feedback::Error("Could not copy image.".into())));
+        for kind in FORMATS {
+            assert!(!format_note(kind).to_lowercase().contains("transparen"), "mosaics are opaque");
+        }
+        let html = markup();
+        let dock = html.find("class=\"ca-dock\"").unwrap();
+        assert!(html.rfind("</section>").unwrap() < dock, "the export action docks after every section");
+        assert!(html[dock..].contains("id=\"ca-export\""));
     }
 
     #[test]

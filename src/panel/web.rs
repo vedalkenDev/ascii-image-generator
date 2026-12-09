@@ -13,7 +13,7 @@ use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
 use web_sys::{Document, Element, Event, HtmlInputElement, HtmlSelectElement};
 
-use super::{dial_step, escape, format_short, markup, parse, Readiness, Tune, View, TUNES};
+use super::{dial_step, escape, format_note, format_short, markup, parse, Feedback, Readiness, Tune, View, TUNES};
 use crate::{App, Job};
 
 thread_local! {
@@ -295,6 +295,9 @@ fn write(doc: &Document, old: Option<&View>, view: &View, edited: &[String]) {
             select.set_value(view.format.ext());
         }
     }
+    if let Some(el) = by_id("ca-format-note") {
+        set_text(&el, format_note(view.format));
+    }
     if let Some(el) = by_id("ca-output") {
         let text = match &view.output {
             Some(size) => format!("Output {size}"),
@@ -309,8 +312,33 @@ fn write(doc: &Document, old: Option<&View>, view: &View, edited: &[String]) {
         set_flag(&export, "disabled", !can);
         set_attr(&export, "aria-busy", if view.exporting { "true" } else { "false" });
     }
+    // A copy this browser cannot make stays visible but off, with the reason.
     for copy in all("button[name=\"copy\"]") {
-        set_flag(&copy, "disabled", !can);
+        let allowed = match copy.get_attribute("value").as_deref() {
+            Some("image") => view.clipboard.image,
+            _ => view.clipboard.text,
+        };
+        set_flag(&copy, "disabled", !can || !allowed);
+    }
+    if let Some(el) = by_id("ca-copy-note") {
+        let note = match (view.clipboard.text, view.clipboard.image) {
+            (true, true) => "",
+            (true, false) => "This browser cannot copy images. Export a PNG instead.",
+            (false, true) => "This browser cannot copy text. Export plain text instead.",
+            (false, false) => "This browser does not allow copying. Use Export instead.",
+        };
+        set_text(&el, note);
+        set_flag(&el, "hidden", note.is_empty());
+    }
+    // What the last copy or failure did, beside the action that caused it.
+    if let Some(el) = by_id("ca-feedback") {
+        let tone = match &view.feedback {
+            Some(Feedback::Error(_)) => "error",
+            _ => "done",
+        };
+        set_attr(&el, "data-tone", tone);
+        set_text(&el, &view.feedback.as_ref().map(Feedback::text).unwrap_or_default());
+        set_flag(&el, "hidden", view.feedback.is_none());
     }
     if old.is_none_or(|o| o.export != view.export) {
         if let Some(artifact) = by_id("ca-artifact") {

@@ -44,6 +44,9 @@ enum Job {
     Failed(String),
     Idle,
     Saved(String),
+    /// The clipboard accepted a copy. The web build sends it once the
+    /// browser's write resolves, never before.
+    Copied(panel::Copied),
     Busy(&'static str),
     /// A choice made on the page's semantic controls.
     Command(panel::Command),
@@ -188,7 +191,7 @@ struct App {
     /// the native style cards. Built once.
     style_thumbs: Option<Arc<Vec<Thumb>>>,
     samples: Option<(u64, u32, Mark, ascii::Samples)>,
-    notice: Option<String>,
+    notice: Option<panel::Notice>,
     /// The web build's last saved file, kept downloadable from the panel.
     last_export: Option<panel::Export>,
 }
@@ -313,7 +316,11 @@ impl App {
                 }
                 Job::Saved(name) => {
                     self.busy = None;
-                    self.notice = Some(format!("saved {name}"));
+                    self.notice = Some(panel::Notice::Saved(name));
+                    self.error = None;
+                }
+                Job::Copied(what) => {
+                    self.notice = Some(panel::Notice::Copied(what));
                     self.error = None;
                 }
                 Job::Busy(s) => {
@@ -380,14 +387,30 @@ impl App {
         spawn_pick(self.jobs_tx.clone());
     }
 
+    /// Copies the grid as text. The web build reports the copy only once
+    /// the browser accepts it, and says why when it does not.
     fn copy_txt(&mut self, ctx: &egui::Context) {
+        use panel::Copied;
         if self.grid.is_empty() {
             self.error = Some("Load a still first.".into());
             return;
         }
-        ctx.copy_text(io::to_txt(self.cols, self.rows, &self.grid));
-        self.notice = Some("copied text".into());
+        if !clipboard_support().text {
+            self.error = Some(no_clipboard(Copied::Text));
+            return;
+        }
+        let text = io::to_txt(self.cols, self.rows, &self.grid);
         self.error = None;
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.notice = None;
+            web_copy_text(&text, self.jobs_tx.clone(), ctx.clone());
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            ctx.copy_text(text);
+            self.notice = Some(panel::Notice::Copied(Copied::Text));
+        }
     }
 
     fn export_grid(&self, _kind: io::ExportKind) -> (u32, u32, Vec<Cell>) {
@@ -395,20 +418,23 @@ impl App {
     }
 
     fn copy_image(&mut self, ctx: &egui::Context) {
+        use panel::Copied;
         if self.grid.is_empty() {
             self.error = Some("Load a still first.".into());
+            return;
+        }
+        if !clipboard_support().image {
+            self.error = Some(no_clipboard(Copied::Image));
             return;
         }
         let mark = self.settings.mark;
         #[cfg(target_arch = "wasm32")]
         {
             match io::to_png(self.cols, self.rows, &self.grid, mark) {
-                Ok(bytes) => match web_copy_png(&bytes, self.jobs_tx.clone()) {
+                Ok(bytes) => match web_copy_png(&bytes, self.jobs_tx.clone(), ctx.clone()) {
                     Ok(()) => {
-                        self.notice = Some("copied image".into());
+                        self.notice = None;
                         self.error = None;
-                        ctx.request_repaint();
-                        ctx.request_repaint_after(std::time::Duration::from_millis(250));
                     }
                     Err(e) => self.error = Some(e),
                 },
@@ -419,7 +445,7 @@ impl App {
         {
             match native_copy_image(self.cols, self.rows, &self.grid, mark) {
                 Ok(()) => {
-                    self.notice = Some("copied image".into());
+                    self.notice = Some(panel::Notice::Copied(Copied::Image));
                     self.error = None;
                     ctx.request_repaint();
                 }
@@ -478,7 +504,7 @@ impl App {
                 .and_then(|bytes| web_download(&name, kind.mime(), &bytes).map(|url| (bytes, url)));
             match written {
                 Ok((bytes, url)) => {
-                    self.notice = Some(format!("saved {name}"));
+                    self.notice = Some(panel::Notice::Saved(name.clone()));
                     self.error = None;
                     let detail = panel::describe(kind, &bytes, cols, rows);
                     if let Some(previous) = self.last_export.replace(panel::Export { name, detail, url }) {
@@ -638,6 +664,7 @@ impl App {
         if format != view.format {
             commands.push(Command::Format(format));
         }
+        help_line(ui, panel::format_note(view.format));
         help_line(ui, view.output.as_deref().unwrap_or("Load a still to see the output size."));
         ui.add_enabled_ui(view.can_export(), |ui| {
             let label = if view.exporting { "Exporting…".to_string() } else { format!("Export {}", panel::format_short(view.format)) };
@@ -1327,9 +1354,8 @@ fn native_copy_image(cols: u32, rows: u32, grid: &[Cell], mark: Mark) -> Result<
 }
 
 #[cfg(target_arch = "wasm32")]
-fn web_copy_png(bytes: &[u8], tx: Sender<Job>) -> Result<(), String> {
-    let window = web_sys::window().ok_or_else(|| "Could not copy image.".to_string())?;
-    let clipboard = window.navigator().clipboard();
+fn web_copy_png(bytes: &[u8], tx: Sender<Job>, ctx: egui::Context) -> Result<(), String> {
+    let clipboard = web_clipboard().ok_or_else(|| no_clipboard(panel::Copied::Image))?;
     let array = js_sys::Uint8Array::from(bytes);
     let parts = js_sys::Array::of1(&array);
     let props = web_sys::BlobPropertyBag::new();
@@ -1346,15 +1372,68 @@ fn web_copy_png(bytes: &[u8], tx: Sender<Job>) -> Result<(), String> {
     let item = web_sys::ClipboardItem::new_with_record_from_str_to_blob_promise(&map)
         .map_err(|_| "Could not copy image.".to_string())?;
     let items = js_sys::Array::of1(&item);
-    let write = clipboard.write(&JsValue::from(items));
-    wasm_bindgen_futures::spawn_local(async move {
-        if wasm_bindgen_futures::JsFuture::from(write).await.is_err() {
-            let _ = tx.send(Job::Failed(
-                "Could not copy image. Allow clipboard access.".into(),
-            ));
-        }
-    });
+    report_copy(clipboard.write(&JsValue::from(items)), panel::Copied::Image, tx, ctx);
     Ok(())
+}
+
+#[cfg(target_arch = "wasm32")]
+fn web_copy_text(text: &str, tx: Sender<Job>, ctx: egui::Context) {
+    match web_clipboard() {
+        Some(clipboard) => report_copy(clipboard.write_text(text), panel::Copied::Text, tx, ctx),
+        None => {
+            let _ = tx.send(Job::Failed(no_clipboard(panel::Copied::Text)));
+            ctx.request_repaint();
+        }
+    }
+}
+
+/// Waits for the browser's clipboard write and reports what happened.
+#[cfg(target_arch = "wasm32")]
+fn report_copy(write: js_sys::Promise, what: panel::Copied, tx: Sender<Job>, ctx: egui::Context) {
+    wasm_bindgen_futures::spawn_local(async move {
+        let job = match wasm_bindgen_futures::JsFuture::from(write).await {
+            Ok(_) => Job::Copied(what),
+            Err(_) => Job::Failed(format!(
+                "Could not copy {}. Allow clipboard access, or use Export.",
+                what.noun()
+            )),
+        };
+        let _ = tx.send(job);
+        ctx.request_repaint();
+    });
+}
+
+/// The page's clipboard, absent outside secure contexts and in some browsers.
+#[cfg(target_arch = "wasm32")]
+fn web_clipboard() -> Option<web_sys::Clipboard> {
+    let navigator = web_sys::window()?.navigator();
+    let clipboard = js_sys::Reflect::get(&navigator, &JsValue::from_str("clipboard")).ok()?;
+    (!clipboard.is_undefined() && !clipboard.is_null()).then(|| clipboard.unchecked_into())
+}
+
+/// What this browser lets the page copy, checked once.
+fn clipboard_support() -> panel::Clipboard {
+    #[cfg(target_arch = "wasm32")]
+    {
+        static SUPPORT: std::sync::OnceLock<panel::Clipboard> = std::sync::OnceLock::new();
+        *SUPPORT.get_or_init(|| {
+            let has = |target: &JsValue, name: &str| js_sys::Reflect::has(target, &JsValue::from_str(name)).unwrap_or(false);
+            let clipboard = web_clipboard().map(JsValue::from);
+            panel::Clipboard {
+                text: clipboard.as_ref().is_some_and(|c| has(c, "writeText")),
+                image: clipboard.as_ref().is_some_and(|c| has(c, "write")) && has(&js_sys::global(), "ClipboardItem"),
+            }
+        })
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    panel::Clipboard { text: true, image: true }
+}
+
+fn no_clipboard(what: panel::Copied) -> String {
+    match what {
+        panel::Copied::Text => "This browser does not let the page copy text. Export plain text instead.".into(),
+        panel::Copied::Image => "This browser does not let the page copy images. Export a PNG instead.".into(),
+    }
 }
 
 #[cfg(target_arch = "wasm32")]

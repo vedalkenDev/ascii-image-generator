@@ -85,12 +85,6 @@ function render(status) {
     case "sent":
       title = `Sent ${name}`;
       body = [size(status.size), "now in the generator"].filter(Boolean).join(" · ");
-      if (status.capture) {
-        body = "The site would not share the original file, so this is a screen capture of it.";
-        if (blocked.length) {
-          actions.append(button(`Allow ${blocked[0]} and send the original`, () => allowAndRetry(blocked)));
-        }
-      }
       break;
     case "error":
       title = "Not sent";

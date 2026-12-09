@@ -12,7 +12,7 @@
 
 import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
-import { mkdtempSync, readFileSync, rmSync, existsSync, mkdirSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, extname, join, normalize } from "node:path";
@@ -113,7 +113,19 @@ const PAGES = {
     `<img id=target alt=blob width=300 height=200>`,
     `fetch('/img/blobbed.png').then(r=>r.blob()).then(b=>{document.getElementById('target').src=URL.createObjectURL(b);document.title='blob-ready'});`,
   ),
-  "/locked.html": page("locked", `<img id=target alt=locked width=320 height=240 src="/img/locked.png">`),
+  // Hotlink-protected art under the kind of chrome galleries draw on top:
+  // a provenance badge, round buttons and a creator line, all plain HTML
+  // in pure red so any of it leaking into an import is easy to detect.
+  "/locked.html": page(
+    "locked",
+    `<div style="position:relative;width:320px;height:240px">
+       <img id=target alt=locked width=320 height=240 src="/img/locked.png">
+       <span style="position:absolute;left:8px;bottom:8px;padding:4px 8px;border-radius:12px;background:#f00;color:#fff">AI modified</span>
+       <button style="position:absolute;right:8px;bottom:8px;width:32px;height:32px;border-radius:50%;border:0;background:#f00">+</button>
+       <button style="position:absolute;right:48px;bottom:8px;width:32px;height:32px;border-radius:50%;border:0;background:#f00">?</button>
+       <div style="position:absolute;left:8px;top:8px;color:#f00;font-weight:700">creator</div>
+     </div>`,
+  ),
   // Tries to talk to the generator from another origin, in a frame.
   "/evil.html": page(
     "evil",
@@ -127,7 +139,7 @@ const PAGES = {
 
 const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".wasm": "application/wasm", ".png": "image/png", ".json": "application/json", ".zip": "application/zip" };
 
-const gate = { wasmDelay: 0 };
+const gate = { wasmDelay: 0, slowDelay: 0 };
 const PREFIX = "/ascii-image-generator/";
 
 function serveGenerator(req, res) {
@@ -155,6 +167,10 @@ function serveFixtures(req, res) {
   if (url.pathname === "/img/locked.png" && !req.headers.referer) {
     // Hotlink protection: only pages of this site may load it.
     res.writeHead(403, { "content-type": "text/plain" }).end("forbidden");
+    return;
+  }
+  if (url.pathname === "/img/slow.png") {
+    setTimeout(() => res.writeHead(200, { "content-type": "image/png" }).end(IMAGES["/img/photo-400.png"]), gate.slowDelay);
     return;
   }
   if (url.pathname === "/img/huge.png") {
@@ -221,8 +237,8 @@ execFileSync(process.execPath, [
   join(ROOT, "scripts", "build-extension.mjs"),
   "--test",
   "--generator", GEN,
-  // Test only: the capture fallback needs the right to screenshot the tab,
-  // which a person gives by clicking the toolbar button (activeTab).
+  // Test only: the fixtures send no CORS headers, so reading them needs the
+  // host access a person grants from the popup's Allow button.
   "--grant", "<all_urls>",
   "--out", extOut,
 ]);
@@ -251,7 +267,9 @@ try {
   const watchAcks = (gen) =>
     gen.evaluate(() => {
       window.__acks = [];
+      window.__stills ??= [];
       addEventListener("message", (e) => {
+        if (e.source === window && e.data?.channel === "send-to-ascii" && e.data.kind === "still") window.__stills.push({ name: e.data.name, bytes: Array.from(new Uint8Array(e.data.bytes)) });
         if (e.source === window && e.data?.channel === "cosmic-archive" && e.data.kind === "ack") window.__acks.push(e.data);
       });
     });
@@ -272,6 +290,12 @@ try {
       return text?.includes(s.name) ? text : null;
     }, `generator does not show ${s.name}`);
     return { s, shown };
+  }
+
+  // The bytes the generator was handed for a transfer equal the source file.
+  async function sameBytes(gen, name, file) {
+    const got = await gen.evaluate((n) => window.__stills.findLast((x) => x.name === n)?.bytes, name);
+    assert(got && Buffer.from(got).equals(IMAGES[file]), `${name} bytes differ from ${file}`);
   }
 
   async function pickOn(path, { button = "left", at } = {}) {
@@ -303,7 +327,7 @@ try {
   await check("generator listens and sees the extension", async () => {
     await gen.waitForFunction(() => document.documentElement.dataset.sendToAscii === "1", null, { timeout: 60000 });
     const v = await gen.evaluate(() => document.documentElement.dataset.sendToAsciiExtension);
-    assert(v === "1.0.0", `bridge marker is ${v}`);
+    assert(v === "1.0.1", `bridge marker is ${v}`);
     return `subpath ${PREFIX}, bridge v${v}`;
   });
   await watchAcks(gen);
@@ -331,6 +355,7 @@ try {
     const p = await pickOn("/overlay.html");
     const { s } = await delivered("overlay");
     assert(s.name === "photo-800.png", `name ${s.name}`);
+    await sameBytes(gen, s.name, "/img/photo-800.png");
     assert((await p.title()) !== "overlay-clicked", "the page saw the click");
     await p.close();
     return `${s.name}; page click swallowed`;
@@ -340,6 +365,7 @@ try {
     const p = await pickOn("/background.html");
     const { s } = await delivered("background");
     assert(s.name === "backdrop.png", `name ${s.name}`);
+    await sameBytes(gen, s.name, "/img/backdrop.png");
     await p.close();
     return s.name;
   });
@@ -359,19 +385,53 @@ try {
   await check("pick mode: blob: image is read in the page", async () => {
     const p = await pickOn("/blob.html");
     const { s } = await delivered("blob");
-    assert(s.size === IMAGES["/img/blobbed.png"].length, `size ${s.size}: ${JSON.stringify(s)}`);
+    await sameBytes(gen, s.name, "/img/blobbed.png");
     await p.close();
     return `${s.name}, ${s.size} bytes, byte-identical`;
   });
 
-  await check("pick mode: hotlink-blocked image falls back to a labelled screen capture", async () => {
+  await check("pick mode: unreadable original under page chrome is never imported", async () => {
+    const before = await gen.evaluate(() => (window.__stills ??= []).length);
     const p = await pickOn("/locked.html");
-    const { s } = await delivered("locked");
-    assert(s.capture === true, "not marked as a capture");
-    assert(/\(screen\)\.png$/.test(s.name), `name ${s.name}`);
+    const s = await until(async () => {
+      const s = await status();
+      return s.at > since && (s.state === "sent" || s.state === "error") ? s : null;
+    }, "no result for locked");
+    since = s.at;
+    await sleep(500);
+    const stills = await gen.evaluate((n) => window.__stills.slice(n), before);
+    if (SHOTS) for (const x of stills) writeFileSync(join(SHOTS, `leaked-${x.name}`), Buffer.from(x.bytes));
+    assert(stills.length === 0, `the generator received ${stills.map((x) => x.name)}`);
+    assert(s.state === "error" && !s.capture, `expected a refusal, got ${JSON.stringify(s)}`);
+    assert(!(await pending()), "a transfer was queued");
     assert(s.blocked.includes(new URL(FIX).host), `blocked hosts ${s.blocked}`);
+    assert(s.retry?.[0] === FIX + "/img/locked.png", `retry ${s.retry}`);
+    // Retrying from the popup while the site still refuses fails the same way.
+    const again = await bg(() => __test.handle({ type: "retry" }, { id: chrome.runtime.id, url: chrome.runtime.getURL("popup.html") }));
+    assert(!again.ok && again.blocked.length, `retry: ${JSON.stringify(again)}`);
+    assert(!(await pending()), "retry queued a transfer");
+    assert((await gen.evaluate((n) => window.__stills.length - n, before)) === 0, "retry reached the generator");
+    const strip = await p.evaluate(() => document.querySelector("send-to-ascii-ui") != null);
+    assert(strip, "no in-page message");
     await p.close();
-    return `${s.name}; blocked ${s.blocked.join(",")}`;
+    return `${s.message} | retry ${s.retry.length} address, blocked ${s.blocked.join(",")}`;
+  });
+
+  await check("cancel: an in-flight read leaves no transfer behind", async () => {
+    gate.slowDelay = 3000;
+    const r = bg(async (u) => {
+      const sent = __test.handle({ type: "picked", candidates: [u] }, { id: chrome.runtime.id, tab: { id: -1, url: u }, frameId: 1 });
+      await new Promise((ok) => setTimeout(ok, 300));
+      await __test.cancel();
+      return sent;
+    }, FIX + "/img/slow.png");
+    const out = await r;
+    gate.slowDelay = 0;
+    assert(out.cancelled, JSON.stringify(out));
+    assert(!(await pending()), "slot not empty after cancel");
+    const s = await status();
+    assert(s.state === "idle", `state ${s.state}`);
+    return "cancelled, slot empty, status idle";
   });
 
   await check("pick mode: Escape cancels and restores the page", async () => {
@@ -525,7 +585,6 @@ try {
       pending: { state: "pending", stage: "reading", name: "photo-800.png" },
       waiting: { state: "pending", stage: "waiting", name: "photo-800.png" },
       sent: { state: "sent", name: "photo-800.png", size: 11745 },
-      capture: { state: "sent", name: "locked (screen).png", capture: true, blocked: ["images.example.com"], retry: ["https://images.example.com/a.png"] },
       error: { state: "error", name: "a.png", message: "The site answered 403 for that image.", blocked: ["images.example.com"], retry: ["https://images.example.com/a.png"] },
     };
     const seen = [];

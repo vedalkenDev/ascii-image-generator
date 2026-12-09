@@ -175,14 +175,7 @@
 
   async function payload(found) {
     const list = await inline(found.list, found.el);
-    const r = found.rect;
-    return {
-      type: "picked",
-      name: nameOf(found.list, found.el),
-      candidates: list,
-      rect: { x: r.left, y: r.top, width: r.width, height: r.height },
-      viewport: { width: window.innerWidth },
-    };
+    return { type: "picked", name: nameOf(found.list, found.el), candidates: list };
   }
 
   // ------------------------------------------------------------ interface
@@ -461,12 +454,8 @@
       result = { ok: false, error: "The extension stopped responding. Try again." };
     }
     if (result?.ok) {
-      const body = result.capture
-        ? "The original was locked, so this is a screen capture."
-        : result.opened
-          ? "Opening the generator."
-          : "Switching to the generator.";
-      say("sent", `Sent ${result.name}`, body, { action: "Close", key: false, hideAfter: result.capture ? 5000 : 1800 });
+      const body = result.opened ? "Opening the generator." : "Switching to the generator.";
+      say("sent", `Sent ${result.name}`, body, { action: "Close", key: false, hideAfter: 1800 });
     } else if (!result?.cancelled) {
       toast(result?.error ?? "Could not send that image.", "error");
     } else {

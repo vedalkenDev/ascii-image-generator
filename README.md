@@ -135,7 +135,7 @@ The signed `.xpi` can then be linked from the site, and Firefox shows its normal
 
 - It sends the image the page actually shows: the chosen `srcset` candidate, a CSS background, or a `blob:` image (read inside the page). It does not guess at larger originals a site does not serve.
 - Images up to 25 MB. Larger ones, and addresses that return a web page instead of an image, are refused with a message in the toolbar popup.
-- Permissions: `activeTab` for the page you act on, only for that action, plus the generator site. When a site refuses to share an image (hotlink protection), the extension sends a screen capture of it, labelled `(screen)`, and the popup offers to ask for access to that one host and send the original.
+- Permissions: `activeTab` for the page you act on, only for that action, plus the generator site. It only ever sends the image file itself, never a screenshot, so badges, buttons and captions a site draws over an image stay out of the art. When a site refuses to share the file (hotlink protection), nothing is sent: the popup offers to ask for access to that one host and send the original.
 - Nothing is uploaded. Images go from the page to the generator tab.
 
 ### Troubleshooting
@@ -147,7 +147,7 @@ The signed `.xpi` can then be linked from the site, and Firefox shows its normal
 
 ### Tested
 
-Chrome for Testing (headless) runs `extension/test/e2e.mjs` against local fixtures: a plain image, an image under an overlay, a CSS background, a site with its own right-click menu, a `blob:` image, a hotlink-protected image, and refusals (junk addresses, oversized files, wrong senders, cross-origin frames, malformed posts). Live sites such as Cosmos, and Zen and other Chromium or Firefox forks, have not been tested end to end.
+Chrome for Testing (headless) runs `extension/test/e2e.mjs` against local fixtures: a plain image, an image under an overlay, a CSS background, a site with its own right-click menu, a `blob:` image (each checked byte for byte), a hotlink-protected image under page badges and buttons (refused, never imported), cancelling a read, and refusals (junk addresses, oversized files, wrong senders, cross-origin frames, malformed posts). Live sites such as Cosmos, and Zen and other Chromium or Firefox forks, have not been tested end to end.
 
 ```bash
 node scripts/build-extension.mjs     # extension/build/ and downloads/

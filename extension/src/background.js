@@ -272,22 +272,6 @@ async function readFirst(candidates, signal) {
   throw error;
 }
 
-// The last resort: what is on screen inside the picked element's box.
-async function captureRegion(tab, rect, viewport) {
-  const dataUrl = await api.tabs.captureVisibleTab(tab.windowId, { format: "png" });
-  const shot = await createImageBitmap(await (await fetch(dataUrl)).blob());
-  const scale = shot.width / Math.max(1, viewport.width);
-  const sx = Math.max(0, Math.round(rect.x * scale));
-  const sy = Math.max(0, Math.round(rect.y * scale));
-  const sw = Math.min(shot.width - sx, Math.round(rect.width * scale));
-  const sh = Math.min(shot.height - sy, Math.round(rect.height * scale));
-  if (sw < 4 || sh < 4) throw new Refused("The picked image is not on screen.");
-  const canvas = new OffscreenCanvas(sw, sh);
-  canvas.getContext("2d").drawImage(shot, sx, sy, sw, sh, 0, 0, sw, sh);
-  const blob = await canvas.convertToBlob({ type: "image/png" });
-  return blob.arrayBuffer();
-}
-
 // ---------------------------------------------------------------- generator tab
 
 async function generatorTab(source) {
@@ -325,34 +309,21 @@ async function send(tab, pick) {
   inflight?.abort();
   const controller = new AbortController();
   inflight = controller;
-  const candidates = cleanCandidates(pick.candidates, tab?.url);
+  const page = pick.page ?? tab?.url;
+  const candidates = cleanCandidates(pick.candidates, page);
   const label = pick.name || nameFrom(candidates[0]);
   await setStatus({ state: "pending", stage: "reading", name: label });
   try {
-    let result;
-    try {
-      if (candidates.length === 0) throw new Refused("There is no readable image address there.");
-      result = await readFirst(candidates, controller.signal);
-    } catch (e) {
-      if (controller.signal.aborted || !pick.rect || !tab) throw e;
-      // The original was not readable; send what is on screen, and say so.
-      const buffer = await captureRegion(tab, pick.rect, pick.viewport).catch(() => {
-        throw e;
-      });
-      result = { buffer, kind: "png", href: null, capture: true, blocked: e.blocked ?? [], reason: e.message };
-    }
+    if (candidates.length === 0) throw new Refused("There is no readable image address there.");
+    const result = await readFirst(candidates, controller.signal);
     if (controller.signal.aborted) throw new Refused("Cancelled.");
-    const name = result.capture
-      ? `${stem(label)} (screen).png`
-      : result.href.startsWith("data:") && pick.name
-        ? `${stem(pick.name)}.${result.kind}`
-        : nameFrom(result.href, result.kind);
+    const name =
+      result.href.startsWith("data:") && pick.name ? `${stem(pick.name)}.${result.kind}` : nameFrom(result.href, result.kind);
     const transfer = {
       id: crypto.randomUUID(),
       name,
       bytes: result.buffer,
       size: result.buffer.byteLength,
-      capture: !!result.capture,
       at: Date.now(),
     };
     await putPending(transfer);
@@ -362,18 +333,20 @@ async function send(tab, pick) {
       id: transfer.id,
       name,
       size: transfer.size,
-      capture: transfer.capture,
       label,
-      blocked: result.blocked ?? [],
-      retry: result.capture ? retryable(candidates) : null,
     });
     const woke = await wakeGenerator(tab);
-    return { ok: true, name, capture: transfer.capture, opened: woke.opened };
+    return { ok: true, name, opened: woke.opened };
   } catch (e) {
-    const message = e instanceof Refused ? e.message : "Could not read that image.";
+    let message = e instanceof Refused ? e.message : "Could not read that image.";
     if (message === "Cancelled.") return { ok: false, cancelled: true, error: message };
     const blocked = e.blocked ?? [];
-    await setStatus({ state: "error", name: label, label, message, blocked, retry: retryable(candidates) });
+    // Never fall back to a screenshot: it would carry the page's badges and
+    // buttons into the art. Say how to let the original through instead.
+    if (blocked.length) {
+      message += ` Nothing was sent. To send the original, allow ${blocked[0]} from the Send to ASCII toolbar button.`;
+    }
+    await setStatus({ state: "error", name: label, label, message, blocked, retry: retryable(candidates), page });
     return { ok: false, error: message, blocked };
   } finally {
     if (inflight === controller) inflight = null;
@@ -423,8 +396,6 @@ async function fromContextMenu(info, tab) {
   } catch {
     // Restricted page: fall back to the address the browser reported.
   }
-  // Frames other than the top one cannot be cropped from a tab capture.
-  if (info.frameId) delete pick.rect;
   const result = await send(tab, pick);
   if (!result.ok && !result.cancelled) {
     await api.scripting
@@ -483,8 +454,6 @@ async function handle(message, sender) {
       return send(sender.tab, {
         candidates: message.candidates,
         name: typeof message.name === "string" ? message.name.slice(0, 80) : "",
-        rect: sender.frameId === 0 ? validRect(message.rect) : null,
-        viewport: validViewport(message.viewport),
       });
     }
     case "start-pick": {
@@ -499,7 +468,7 @@ async function handle(message, sender) {
       if (!fromPopup(sender)) return null;
       const status = await getStatus();
       if (!status.retry?.length) return { ok: false, error: "Nothing to retry." };
-      return send(null, { candidates: status.retry, name: status.label ?? status.name });
+      return send(null, { candidates: status.retry, name: status.label ?? status.name, page: status.page });
     }
     case "open": {
       if (!fromPopup(sender)) return null;
@@ -519,15 +488,6 @@ async function handle(message, sender) {
     default:
       return null;
   }
-}
-
-function validRect(r) {
-  const ok = r && ["x", "y", "width", "height"].every((k) => Number.isFinite(r[k]));
-  return ok && r.width > 0 && r.height > 0 ? { x: r.x, y: r.y, width: r.width, height: r.height } : null;
-}
-
-function validViewport(v) {
-  return v && Number.isFinite(v.width) && v.width > 0 ? { width: v.width } : { width: 1 };
 }
 
 api.runtime.onMessage.addListener((message, sender, sendResponse) => {

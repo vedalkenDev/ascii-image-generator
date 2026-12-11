@@ -2330,7 +2330,7 @@ mod drop_url_tests {
         app.set_source(RgbaImage::from_pixel(60, 40, image::Rgba([90, 60, 40, 255])), "a".into(), &ctx);
         app.rebuild();
         assert!(app.settings == Style::lead() && app.style == Style::LEAD);
-        assert_eq!(app.grid.cols, Style::lead().cols);
+        assert_eq!(app.grid.cols, 500);
 
         app.apply_style(Style::Stipple);
         app.settings.cols = 200;

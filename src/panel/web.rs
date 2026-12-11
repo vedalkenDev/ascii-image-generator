@@ -20,9 +20,6 @@ use super::{
 use crate::ascii::COLUMNS;
 use crate::{App, Job};
 
-/// How far the Columns stepper moves.
-const COLUMN_STEP: u32 = 10;
-
 thread_local! {
     /// The view last written to the page.
     static SHOWN: RefCell<Option<View>> = const { RefCell::new(None) };
@@ -87,9 +84,13 @@ pub fn install(tx: Sender<Job>, ctx: egui::Context) {
     // Ranges post as they move; typed numbers wait for `change`, so a
     // half-typed value is not clamped while the person is still typing.
     let post = send.clone();
+    let hint = doc.get_element_by_id("ca-columns-hint");
     listen(&root, "input", move |event| {
         let Some(input) = event.target().and_then(|t| t.dyn_into::<HtmlInputElement>().ok()) else { return };
         if input.type_() == "range" {
+            if let (Some(hint), "columns") = (&hint, input.name().as_str()) {
+                set_text(hint, "");
+            }
             post(&input.name(), &input.value());
         }
     });
@@ -99,6 +100,9 @@ pub fn install(tx: Sender<Job>, ctx: egui::Context) {
     listen(&root, "change", move |event| {
         let Some(input) = event.target().and_then(|t| t.dyn_into::<HtmlInputElement>().ok()) else { return };
         let name = input.name();
+        if input.type_() == "range" && name == "columns" {
+            return;
+        }
         let value = if input.type_() == "checkbox" { input.checked().to_string() } else { input.value() };
         if matches!(input.type_().as_str(), "number" | "range") {
             EDITED.with(|e| e.borrow_mut().push(name.clone()));
@@ -110,8 +114,6 @@ pub fn install(tx: Sender<Job>, ctx: egui::Context) {
     });
 
     let post = send.clone();
-    // The stepper lands inside the range, so it clears a typed value's hint.
-    let hint = doc.get_element_by_id("ca-columns-hint");
     listen(&root, "click", move |event| {
         let Some(target) = event.target().and_then(|t| t.dyn_into::<Element>().ok()) else { return };
         let Ok(Some(button)) = target.closest("button[name]") else { return };
@@ -121,9 +123,6 @@ pub fn install(tx: Sender<Job>, ctx: egui::Context) {
             return;
         }
         let name = button.get_attribute("name").unwrap_or_default();
-        if let (Some(hint), "columns") = (&hint, name.as_str()) {
-            set_text(hint, "");
-        }
         if name == "open" {
             // Opened here, inside the click, or the browser blocks the picker.
             crate::click_still_input();
@@ -271,17 +270,12 @@ fn write(doc: &Document, old: Option<&View>, view: &View, edited: &[String]) {
 
     let cols = view.settings.cols.to_string();
     let cols_changed = old.is_none_or(|o| o.settings.cols != view.settings.cols);
-    if let Some(field) = by_id("ca-columns-number").and_then(|e| e.dyn_into::<HtmlInputElement>().ok()) {
+    for field in all("input[name=\"columns\"]").into_iter().filter_map(|e| e.dyn_into::<HtmlInputElement>().ok()) {
         if writes(&field, "columns", cols_changed) {
             field.set_value(&cols);
-        }
-    }
-    // The stepper's buttons carry the value they post.
-    let (lo, hi, now) = (*COLUMNS.start(), *COLUMNS.end(), view.settings.cols);
-    for (id, to) in [("ca-cols-down", now.saturating_sub(COLUMN_STEP).max(lo)), ("ca-cols-up", (now + COLUMN_STEP).min(hi))] {
-        if let Some(button) = by_id(id) {
-            set_attr(&button, "value", &to.to_string());
-            set_flag(&button, "disabled", to == now);
+            if field.type_() == "range" {
+                fill(&field);
+            }
         }
     }
 

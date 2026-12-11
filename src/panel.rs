@@ -839,11 +839,10 @@ pub fn panel_markup() -> String {
     format!(
         "<div class=\"ca-tune\" role=\"group\" aria-label=\"Adjust\">\
            <div class=\"ca-cols\">\
-             <label class=\"ca-cols-label\" for=\"ca-columns-number\">Columns<small>{lo} – {hi}</small></label>\
-             <button type=\"button\" class=\"ca-step\" id=\"ca-cols-down\" name=\"columns\" aria-label=\"Fewer columns\">−</button>\
+             <label class=\"ca-cols-label\" for=\"ca-columns\">Columns<small>{lo} – {hi}</small></label>\
+             <input type=\"range\" id=\"ca-columns\" name=\"columns\" min=\"{lo}\" max=\"{hi}\" step=\"1\" aria-label=\"Columns\">\
              <input type=\"number\" id=\"ca-columns-number\" name=\"columns\" min=\"{lo}\" max=\"{hi}\" step=\"1\" \
-               inputmode=\"numeric\" aria-describedby=\"ca-columns-hint\">\
-             <button type=\"button\" class=\"ca-step\" id=\"ca-cols-up\" name=\"columns\" aria-label=\"More columns\">+</button>\
+               inputmode=\"numeric\" aria-label=\"Columns value\" aria-describedby=\"ca-columns-hint\">\
              <p class=\"ca-hint\" id=\"ca-columns-hint\" aria-live=\"polite\"></p>\
            </div>\
            {tone}\
@@ -1077,6 +1076,7 @@ mod tests {
     fn readiness_and_export_follow_the_still() {
         let mut app = App::blank(true);
         let empty = View::of(&app);
+        assert_eq!(empty.settings.cols, 500);
         assert_eq!((empty.readiness, empty.status.as_str(), empty.open_label), (Readiness::Empty, "No image loaded", "Choose image"));
         assert!(!empty.can_export() && empty.output.is_none() && empty.output_short.is_none());
         let ctx = egui::Context::default();
@@ -1091,7 +1091,7 @@ mod tests {
         let (mut app, ctx) = loaded();
         let ready = View::of(&app);
         assert_eq!((ready.readiness, ready.open_label), (Readiness::Ready, "Replace"));
-        assert!(ready.status.starts_with(&format!("photo.jpg · 150 × {} cells · Colour", app.grid.rows)), "{}", ready.status);
+        assert!(ready.status.starts_with(&format!("photo.jpg · 500 × {} cells · Colour", app.grid.rows)), "{}", ready.status);
         assert!(ready.can_export());
         assert_eq!(ready.output.as_deref(), Some(output_size(ExportKind::Png, app.grid.cols, app.grid.rows, Mark::Cells).as_str()));
         let (w, h) = io::output_px(app.grid.cols, app.grid.rows, Mark::Cells);

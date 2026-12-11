@@ -218,7 +218,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            cols: 150,
+            cols: 500,
             charset: Charset::Blocks,
             mark: Mark::Cells,
             shade_cells: false,

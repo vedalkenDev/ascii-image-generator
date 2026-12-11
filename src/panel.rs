@@ -771,7 +771,6 @@ fn glyph(style: Style) -> &'static str {
         Style::Hatch => "//",
         Style::Scan => "≡≡",
         Style::Stipple => ":.",
-        Style::Ink => "█▄",
     }
 }
 
@@ -917,7 +916,7 @@ mod tests {
             assert_eq!(html.matches(&format!("data-glyph=\"{}\"", style.slug())).count(), 1, "{}", style.name());
         }
         let lower = html.to_lowercase();
-        for retired in ["blueprint", "preset", "name=\"look\"", "tuning", "name=\"save\""] {
+        for retired in ["ink on paper", "data-glyph=\"ink\"", "blueprint", "preset", "name=\"look\"", "tuning", "name=\"save\""] {
             assert!(!lower.contains(retired), "{retired} should be gone");
         }
         assert_eq!(html.matches("name=\"style\"").count(), Style::ALL.len());
@@ -932,6 +931,9 @@ mod tests {
                 assert!(parse(name, &i.to_string()).is_some(), "{name} {i}");
             }
             assert!(parse(name, &count.to_string()).is_none(), "{name} past the end");
+        }
+        for retired in ["8", "9", "ink", "Ink on paper"] {
+            assert!(parse("style", retired).is_none(), "retired style {retired}");
         }
         for kind in FORMATS {
             assert_eq!(parse("format", kind.ext()), Some(Command::Format(kind)));
@@ -971,7 +973,7 @@ mod tests {
     #[test]
     fn controls_the_style_does_not_offer_are_absent_and_ignored() {
         let (mut app, ctx) = loaded();
-        post(&mut app, &ctx, "style", &style_index(Style::Ink));
+        Look::InkPaper.apply(&mut app.settings);
         let ink = app.settings;
         post(&mut app, &ctx, "mark", "2");
         post(&mut app, &ctx, "colour", "0");
@@ -1105,7 +1107,7 @@ mod tests {
     #[test]
     fn output_size_matches_what_export_writes() {
         let (mut app, ctx) = loaded();
-        for (style, cols) in [(Style::Colour, 150), (Style::AmberCrt, 137), (Style::Ink, 333), (Style::Colour, 700), (Style::Colour, 16)] {
+        for (style, cols) in [(Style::Colour, 150), (Style::AmberCrt, 137), (Style::Newsprint, 333), (Style::Colour, 700), (Style::Colour, 16)] {
             post(&mut app, &ctx, "style", &style_index(style));
             post(&mut app, &ctx, "columns", &cols.to_string());
             let png = io::encode(ExportKind::Png, app.grid.cols, app.grid.rows, &app.grid.cells, app.settings.mark).unwrap();
@@ -1192,7 +1194,7 @@ mod tests {
         check(&app, &mut seen, "first");
         let duo = COLOURS.iter().position(|k| *k == ColorKind::Duo).unwrap().to_string();
         let steps = [
-            ("style", style_index(Style::Ink)),
+            ("style", style_index(Style::Newsprint)),
             ("style", style_index(Style::Colour)),
             ("columns", "400".into()),
             ("columns", "700".into()),
@@ -1209,7 +1211,7 @@ mod tests {
             ("reset", String::new()),
             ("style", style_index(Style::Stipple)),
             ("style", style_index(Style::Terminal)),
-            ("style", style_index(Style::Ink)),
+            ("style", style_index(Style::Newsprint)),
             ("columns", "700".into()),
             ("style", style_index(Style::Terminal)),
             ("columns", "150".into()),

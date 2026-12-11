@@ -2562,7 +2562,8 @@ mod glyph_mesh_tests {
 
     #[test]
     fn paper_preview_is_drawn_at_the_requested_size_within_the_texture_limit() {
-        let mut s = Style::Ink.settings(320);
+        let mut s = crate::ascii::Settings::default();
+        crate::ascii::Look::InkPaper.apply(&mut s);
         s.cols = 320;
         let input = image::RgbaImage::from_fn(480, 320, |x, _| image::Rgba([(x / 2) as u8; 4]));
         let (c, r, grid) = ascii::convert(&input, &s);

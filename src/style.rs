@@ -15,11 +15,10 @@ pub enum Style {
     Hatch,
     Scan,
     Stipple,
-    Ink,
 }
 
 impl Style {
-    pub const ALL: [Style; 9] = [
+    pub const ALL: [Style; 8] = [
         Style::Colour,
         Style::Spectrum,
         Style::Terminal,
@@ -28,7 +27,6 @@ impl Style {
         Style::Hatch,
         Style::Scan,
         Style::Stipple,
-        Style::Ink,
     ];
 
     /// Every still opens in this one.
@@ -44,7 +42,6 @@ impl Style {
             Self::Hatch => "Hatch",
             Self::Scan => "Scan",
             Self::Stipple => "Stipple",
-            Self::Ink => "Ink on paper",
         }
     }
 
@@ -59,7 +56,6 @@ impl Style {
             Self::Hatch => "hatch",
             Self::Scan => "scan",
             Self::Stipple => "stipple",
-            Self::Ink => "ink",
         }
     }
 
@@ -74,7 +70,6 @@ impl Style {
             Self::Hatch => "Pen hatching in sage",
             Self::Scan => "Scanlines in teal",
             Self::Stipple => "Cream dots sized by tone",
-            Self::Ink => "Halftone ink dots on paper",
         }
     }
 
@@ -88,7 +83,6 @@ impl Style {
             Self::Hatch => Look::Hatch,
             Self::Scan => Look::Scan,
             Self::Stipple => Look::Stipple,
-            Self::Ink => Look::InkPaper,
         }
     }
 
@@ -98,9 +92,8 @@ impl Style {
         let mut s = Settings::default();
         self.look().apply(&mut s);
         // Auto levels stretch each still to its own range, so dark and flat
-        // photos open as readable as well-exposed ones. Ink keeps the raw
-        // tones: its dots already carry the tonal range on paper.
-        s.auto_levels = self != Self::Ink;
+        // photos open as readable as well-exposed ones.
+        s.auto_levels = true;
         match self {
             Self::Colour => s.shade_cells = true,
             Self::Terminal => {
@@ -181,11 +174,14 @@ mod tests {
     }
 
     #[test]
-    fn every_algorithm_has_exactly_one_style() {
-        for look in Look::ALL {
+    fn catalog_has_eight_styles_in_the_existing_order() {
+        assert_eq!(Style::ALL.map(Style::slug), [
+            "colour", "spectrum", "terminal", "amber-crt", "newsprint", "hatch", "scan", "stipple",
+        ]);
+        for look in Look::ALL.into_iter().filter(|look| *look != Look::InkPaper) {
             assert_eq!(Style::ALL.iter().filter(|s| s.look() == look).count(), 1, "{}", look.name());
         }
-        assert!(Style::ALL.iter().all(|s| !s.name().to_lowercase().contains("blueprint")));
+        assert!(Style::ALL.iter().all(|s| s.look() != Look::InkPaper));
     }
 
     #[test]

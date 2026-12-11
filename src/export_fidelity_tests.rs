@@ -237,7 +237,8 @@ fn stipple_export_matches_the_preview() {
 
 #[test]
 fn ink_on_paper_export_matches_the_preview() {
-    let mut s = crate::style::Style::Ink.settings(320);
+    let mut s = crate::ascii::Settings::default();
+    crate::ascii::Look::InkPaper.apply(&mut s);
     s.cols = 200;
     let (c, r, grid) = ascii::convert(&banded(800, 600), &s);
     // The preview draws its own dots at screen size, so only their edges

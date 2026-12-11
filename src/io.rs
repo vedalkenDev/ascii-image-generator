@@ -1001,7 +1001,8 @@ mod tests {
 
     #[test]
     fn paper_ink_preserves_highlights_and_closes_shadows() {
-        let mut s = crate::style::Style::Ink.settings(320);
+        let mut s = crate::ascii::Settings::default();
+        crate::ascii::Look::InkPaper.apply(&mut s);
         s.cols = 64;
         let mut shares = Vec::new();
         for level in [255, 224, 128, 0] {
@@ -1026,7 +1027,9 @@ mod tests {
 
     #[test]
     fn paper_dot_geometry_is_irregular_and_density_is_editable() {
-        let s = crate::style::Style::Ink.settings(320);
+        let mut s = crate::ascii::Settings::default();
+        crate::ascii::Look::InkPaper.apply(&mut s);
+        s.cols = 320;
         let img = RgbaImage::from_pixel(64, 48, Rgba([128, 128, 128, 255]));
         let (c, r, a) = crate::ascii::convert(&img, &s);
         let svg = to_svg(c, r, &a, s.mark);

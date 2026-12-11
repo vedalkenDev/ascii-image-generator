@@ -822,11 +822,6 @@
       [data-glyph="scan"] .ca-glyph {
         color: var(--sage);
       }
-      [data-glyph="ink"] .ca-glyph {
-        padding: 0 2px;
-        background: var(--cream);
-        color: var(--charcoal);
-      }
 
       /* Toast: what just finished, over the artwork. */
       .ca-toast {
@@ -1612,7 +1607,9 @@
           } else if (event.key === "h" || event.key === "H") {
             setImmersive(!app.hasAttribute("data-immersive"));
           } else if (/^[1-9]$/.test(event.key)) {
-            panel.querySelectorAll('input[name="style"]')[Number(event.key) - 1]?.click();
+            const style = panel.querySelectorAll('input[name="style"]')[Number(event.key) - 1];
+            if (!style) return;
+            style.click();
           } else {
             return;
           }

@@ -41,11 +41,10 @@ A paid Apple Developer ID and notarization would remove that dialog. This repo d
 | **Hatch** | Pen hatching in sage |
 | **Scan** | Scanlines in teal |
 | **Stipple** | Cream dots sized by tone |
-| **Ink on paper** | Halftone ink dots on paper |
 
 The sidebar runs top to bottom: **Style**, **Adjust**, **Export**. On the web it is plain HTML beside the canvas, so it works with a keyboard and a screen reader.
 
-- **Style**: the nine styles above, each shown on the same fixed specimen. Picking a style keeps your detail.
+- **Style**: the eight styles above, each shown on the same fixed specimen. Picking a style keeps your detail.
 - **Adjust**: **Detail** (columns, **16–700**, default **500**), **Brightness** and **Contrast**, plus the one or two controls the current style needs. Mark and palette appear only where they change the result. **Advanced** (collapsed) holds the rest.
 - **Export**: pick a format (PNG, SVG, TXT, JPEG, WEBP, ANSI); the sidebar shows the output size before you export. Copy text or image sits underneath.
 

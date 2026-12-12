@@ -327,7 +327,7 @@ try {
   await check("generator listens and sees the extension", async () => {
     await gen.waitForFunction(() => document.documentElement.dataset.sendToAscii === "1", null, { timeout: 60000 });
     const v = await gen.evaluate(() => document.documentElement.dataset.sendToAsciiExtension);
-    assert(v === "1.0.1", `bridge marker is ${v}`);
+    assert(v === "1.0.2", `bridge marker is ${v}`);
     return `subpath ${PREFIX}, bridge v${v}`;
   });
   await watchAcks(gen);

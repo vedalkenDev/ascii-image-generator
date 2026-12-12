@@ -1,18 +1,18 @@
 {
   "name": "Send to ASCII",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "files": [
     {
       "browser": "chromium",
       "file": "send-to-ascii-chromium.zip",
-      "bytes": 20649,
-      "sha256": "6510938e6a94f30d2f291505732f1275a4e703607640e234ea66694bfcc68637"
+      "bytes": 20683,
+      "sha256": "82aa6507d391d3658f09d83c2e3cb113ecf4c0f8eaf5977c9cee371f917bbc88"
     },
     {
       "browser": "firefox",
       "file": "send-to-ascii-firefox.zip",
-      "bytes": 20716,
-      "sha256": "862a1e29061dd6c64f7b293842ca6dbcc59435c397cf6eba2a5a0063fd833611"
+      "bytes": 20747,
+      "sha256": "d6e2ddd23c021e10a61899c1b0bf984c3599f1f14249fd2e7354f5e213bd5729"
     }
   ]
 }

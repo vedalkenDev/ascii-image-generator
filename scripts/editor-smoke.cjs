@@ -229,6 +229,16 @@ async function check(browser, dist, shots) {
   await serve(touch);
   await touch.goto("https://archive.test/");
   await touch.waitForSelector('#ca-status[data-state="ready"]', {state:"attached"});
+  await touch.locator("#ca-pin").tap();
+  await touch.locator("#ca-compare:enabled").waitFor();
+  assert(await touch.locator(".ca-tools").evaluate(el=>el.scrollWidth<=el.clientWidth),"pinned toolbar overflow");
+  assert(await touch.locator(".ca-tune").evaluate(el=>el.clientHeight<64),"Adjust wrapped");
+  await touch.locator("#still-input").setInputFiles({
+    name:"broken.png", mimeType:"image/png", buffer:Buffer.from("broken")
+  });
+  await touch.locator("#ca-toast[data-tone=error]").getByText(/Try a PNG/).waitFor();
+  await touch.locator("#still-input").setInputFiles(path.resolve("sample.png"));
+  await touch.locator('#ca-studio[data-name="sample.png"]').waitFor();
   await touch.locator(".ca-more").tap();
   await touch.locator("#ca-options").waitFor();
   assert(await touch.evaluate(() => [".ca-bar",".ca-tools","#ca-options"].every(s=>{

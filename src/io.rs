@@ -124,7 +124,13 @@ fn peek_size(bytes: &[u8]) -> Result<(u32, u32), String> {
 fn decode_rgba(bytes: &[u8]) -> Result<RgbaImage, String> {
     image::load_from_memory(bytes)
         .map(|img| img.to_rgba8())
-        .map_err(|e| format!("Could not load image: {e}"))
+        .map_err(|error| match error {
+            image::ImageError::Unsupported(_) =>
+                "Unrecognized image format. Try a PNG, JPEG or WebP file.".to_owned(),
+            image::ImageError::Decoding(_) =>
+                "This image may be incomplete. Try downloading it again.".to_owned(),
+            other => format!("Could not load image: {other}"),
+        })
 }
 
 fn load_jpeg_scaled(bytes: &[u8]) -> Result<RgbaImage, String> {

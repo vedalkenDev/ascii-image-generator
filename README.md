@@ -109,8 +109,8 @@ It is not in the Chrome Web Store or on addons.mozilla.org yet, so both installs
 
 | File | SHA-256 |
 | --- | --- |
-| `send-to-ascii-chromium.zip` | `a324e1f2eb12fe5d44cc8f804eb251d0b8b3505c532c8d34dff53c6cdaa27718` |
-| `send-to-ascii-firefox.zip` | `034224db4eabcd1af6e414e383fe615f51bb5ae18ff278c811d924e99af16110` |
+| `send-to-ascii-chromium.zip` | `82aa6507d391d3658f09d83c2e3cb113ecf4c0f8eaf5977c9cee371f917bbc88` |
+| `send-to-ascii-firefox.zip` | `d6e2ddd23c021e10a61899c1b0bf984c3599f1f14249fd2e7354f5e213bd5729` |
 
 ### Chrome, Edge, Brave, Arc (Chromium 121 or later)
 

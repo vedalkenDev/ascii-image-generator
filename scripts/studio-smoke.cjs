@@ -28,10 +28,14 @@ async function test(browser) {
   await click("Studio");
   await proofs();
   await shot("explore");
+  const sheet = await p.locator(".proofs canvas").elementHandles();
   await click("Press"); await click("Editor");
   await click("Explore"); await proofs();
   assert(await p.locator("#print-undo").isDisabled(),"active press must not consume history");
   const detail = (await p.locator("#ca-studio").getAttribute("data-recipe")).split("|")[2];
+  for (const proof of sheet) assert(await proof.evaluate(el=>el.isConnected),"unchanged proofs should be reused");
+  console.log("All eight proofs reused after returning from Press.");
+  await p.locator("#studio-variations summary").click();
   await click("Detail");
   await click("Generate variations");
   await p.waitForFunction(()=>document.querySelectorAll(".proofs canvas").length===6 && document.querySelectorAll(".proofs button").length===6);
@@ -40,6 +44,7 @@ async function test(browser) {
   console.log("Six studies preserved locked Detail at",detail);
   await click("Study 03");
   await click("Layout");
+  await p.locator("#studio-type summary").click();
   for(let cycle=0;cycle<4;cycle++) {
     await p.locator("#studio select[name=size]").selectOption({index:cycle%2});
     const caption=cycle===3?"Transit / 01":"Caption "+cycle;
@@ -143,6 +148,7 @@ async function test(browser) {
   await p.waitForFunction(()=>document.querySelectorAll("#studio article").length===2);
   await shot("archive");
   await click("Transit / 01");
+  await p.locator("#studio-type summary").click();
   await p.locator("#studio [name=caption]").waitFor();
   await click("Explore");
   await proofs();
@@ -168,7 +174,8 @@ async function test(browser) {
   await p.waitForSelector('#ca-studio[data-name="sample.png"]');
   await click("Studio"); await click("Archive");
   await openFile("print.cosmic",portable);
-  await p.locator('#studio [name=caption]').waitFor();
+  await p.locator("#studio-type summary").click();
+  await p.locator("#studio [name=caption]").waitFor();
   await p.getByText(/Restored. Save an edition/).waitFor();
   assert.equal(await fingerprint(),saved);
   console.log("Portable print matched exactly. Truncated input preserved the open print.");
@@ -264,6 +271,7 @@ async function test(browser) {
   await click("Archive");
   await p.locator("#controls input[type=checkbox]").check();
   await click("Layout");
+  await p.locator("#studio-type summary").click();
   await p.locator("#studio input[name=caption]").fill("Recovery test");
   await p.waitForSelector("#ca-studio[data-saved]",{state:"attached"});
   const draft = () => p.evaluate(async()=> (await (await import("/studio/archive.js")).read("draft"))?.layout.caption);

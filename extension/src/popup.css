@@ -1,12 +1,12 @@
 :root {
-  --surface: #050508;
-  --raised: #16191d;
-  --press: #242a30;
-  --text: #f4f3e8;
-  --subtle: #a4ae8c;
-  --accent: #3fb6af;
-  --value: #c18d5d;
-  --error: #e0705e;
+  --surface: #121311;
+  --raised: #181a17;
+  --press: #242820;
+  --text: #ece4cf;
+  --subtle: #a2af99;
+  --accent: #62c3c0;
+  --value: #e9a23b;
+  --error: #f18072;
   --rule: rgba(244, 243, 232, 0.38);
   --hairline: rgba(244, 243, 232, 0.14);
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
@@ -55,7 +55,7 @@ button:active:not(:disabled) { transform: scale(0.97); }
 button:disabled { cursor: default; opacity: 0.45; }
 @media (hover: hover) and (pointer: fine) {
   button:hover:not(:disabled) { border-color: var(--text); }
-  .primary:hover:not(:disabled) { background: var(--press); }
+  .primary:hover:not(:disabled) { background: #f2b552; border-color: #f2b552; }
 }
 
 .primary {
@@ -66,8 +66,14 @@ button:disabled { cursor: default; opacity: 0.45; }
   width: 100%;
   min-height: 40px;
   padding: 0 12px;
-  background: var(--raised);
-  border-color: var(--text);
+  background: var(--value);
+  border-color: var(--value);
+  color: var(--surface);
+  font-weight: 600;
+}
+.primary kbd {
+  color: inherit;
+  border-color: currentColor;
 }
 kbd {
   font: inherit;

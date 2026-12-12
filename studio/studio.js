@@ -21,7 +21,9 @@ const api = () => window.wasmBindings;
 let project, source, generation, tab, pending, version = 0, restoring = false;
 const defaults = () => ({size:"Original", fit:"Cover", margin:0, zoom:1, x:50, y:50, paper:"#efe6cf", ink:"#1a201d",
   caption:"", type:"Mono", marks:false, serial:"", effect:"Editor", strength:1, seed:1, mask:"Off",radius:35,focusX:50,focusY:50});
-function report(message) { status.textContent = message; }
+function report(message) {
+  if (status.textContent !== message) status.textContent = message;
+}
 function guard(fn) {
   return async (...args) => {
     try { await fn(...args); }
@@ -36,10 +38,10 @@ function action(label, fn, parent = panel) {
   parent.append(el);
   return el;
 }
-function line(text, tag="p") {
+function line(text, tag="p", parent=panel) {
   const el = document.createElement(tag);
   el.textContent = text;
-  panel.append(el);
+  parent.append(el);
   return el;
 }
 function commit() {
@@ -199,23 +201,34 @@ function projectFiles() {
   });
   action("Open project or style",()=>input.click(),files);
   files.append(input);
-  files.append(line("Projects include your image. Styles save only the treatment and mask."));
+  line("Projects include your image. Styles save only the treatment and mask.","p",files);
 }
 async function library() {
   line("Local archive", "h2");
   projectFiles();
-  line("Clearing site data removes saved editions.");
+
   const toggle = document.createElement("input");
   toggle.type = "checkbox";
   toggle.checked = remember;
-  line(" Recover my last session","label").prepend(toggle);
+  line("Recover my last session","label").append(toggle);
+  line("Saved in this browser. Clearing site data removes your editions.","small");
   toggle.onchange = guard(async () => {
+    try {
+      localStorage.setItem("archive-recovery", toggle.checked ? "on":"off");
+    } catch {
+      toggle.checked = remember;
+      return report("Browser storage is blocked. Download a project file to keep your work.");
+    }
     remember = toggle.checked;
-    localStorage.setItem("archive-recovery", remember ? "on":"off");
     if (remember) draft();
     else { nextDraft = null; await archive.remove("draft"); await show("Archive"); }
   });
-  const items = await archive.list();
+  let items;
+  try { items = await archive.list(); }
+  catch {
+    if (toggle.isConnected) line("Archive unavailable. Open Project and style files to download a backup.");
+    return;
+  }
   if (tab !== "Archive" || !toggle.isConnected) return;
   if (!items.length) line("Save an edition to start your collection.");
   for (const item of items.sort((a,b) => Number(!!b.star)-Number(!!a.star))) {
@@ -279,13 +292,21 @@ function variant(lightness) {
   }).join("|");
 }
 let variations = [];
+// Keep only the current sheet of small canvases while Studio is open.
+let proofSource;
+const proofCache = new Map();
 function sheet() {
   const cols = +project.recipe.split("|")[2];
   line(variations.length ? "Variations" : "Contact sheet","h2");
-  line("Choose a proof to apply it in the editor.");
+
   const group = document.createElement("div");
   group.className = "proofs";
   const options = variations.length ? variations : styles.map((name,i)=>[name,api().studio_recipe(i,cols)]);
+  if (proofSource !== source) proofCache.clear();
+  proofSource = source;
+  for (const recipe of proofCache.keys()) {
+    if (!options.some(option=>option[1]===recipe)) proofCache.delete(recipe);
+  }
   const buttons = options.map(([name,recipe]) => {
     const b = action(name, async () => {
       project.recipe = recipe;
@@ -301,21 +322,32 @@ function sheet() {
   const drawSheet = guard(async () => {
     for (const [i,[,recipe]] of options.entries()) {
       if (!group.isConnected) return;
+      const cached = proofCache.get(recipe);
+      if (cached && !cached.isConnected) {
+        buttons[i].prepend(cached);
+        continue;
+      }
       const bitmap = await render(source, recipe, defaults(), 256);
+      if (!group.isConnected) { bitmap.close(); return; }
       const thumb = document.createElement("canvas");
       thumb.width = bitmap.width;
       thumb.height = bitmap.height;
       thumb.getContext("2d").drawImage(bitmap,0,0);
       bitmap.close();
+      if (!proofCache.has(recipe)) proofCache.set(recipe,thumb);
       buttons[i].prepend(thumb);
       await new Promise(resolve => requestAnimationFrame(resolve));
     }
   });
-  line("Lock when varying","h3");
+  panel.append(group);
+  drawSheet();
+  if (variations.length) action("All styles", () => { variations=[]; show("Explore"); });
+  const variationOptions = disclosure("variations","Variation settings");
   const lockRow = document.createElement("div");
   lockRow.setAttribute("role","group");
   lockRow.setAttribute("aria-label","Locked settings");
-  panel.append(lockRow);
+  line("Keep these settings when generating variations.","p",variationOptions);
+  variationOptions.append(lockRow);
   for (const key of ["Detail","Palette","Tone","Grain"]) {
     const toggle = action(key, () => {
       if (locks.has(key)) locks.delete(key); else locks.add(key);
@@ -338,15 +370,19 @@ function sheet() {
     show("Explore");
     panel.querySelector(".proofs button")?.focus();
   });
-  panel.append(group);
-  drawSheet();
-  if (variations.length) action("All styles", () => { variations=[]; show("Explore"); });
+}
 
+function disclosure(id,label) {
+  const section = document.createElement("details");
+  section.id = "studio-"+id;
+  line(label,"summary",section);
+  panel.append(section);
+  return section;
 }
 
 let layoutFrame = 0;
-function field(key,label,choices) {
-  const row = line(label,"label");
+function field(key,label,choices,parent=panel) {
+  const row = line(label,"label",parent);
   const input = document.createElement(Array.isArray(choices)?"select":"input");
   if (Array.isArray(choices)) for (const item of choices) input.add(new Option(item,item));
   else Object.assign(input,choices);
@@ -398,16 +434,18 @@ function layoutControls() {
   line("Print layout","h2");
   field("size","Format",Object.keys(sizes));
   field("fit","Image fit",["Cover","Contain"]);
-  for (const [key,label,min,max,step] of [["margin","Border",0,25,1],["zoom","Crop",1,3,.05],
-    ["x","Horizontal",0,100,1],["y","Vertical",0,100,1]]) {
-    field(key,label,{type:"range",min,max,step});
-  }
+  field("margin","Border",{type:"range",min:0,max:25,step:1});
   field("paper","Paper",{type:"color"});
-  field("ink","Type colour",{type:"color"});
-  field("caption","Caption",{type:"text",maxLength:72});
-  field("serial","Edition",{type:"text",maxLength:24,placeholder:"No. 01 / 25"});
-  field("type","Typeface",["Mono","Serif","Sans"]);
-  field("marks","Registration marks",{type:"checkbox"});
+  const crop = disclosure("crop","Crop and position");
+  field("zoom","Crop",{type:"range",min:1,max:3,step:.05},crop);
+  field("x","Horizontal",{type:"range",min:0,max:100,step:1},crop);
+  field("y","Vertical",{type:"range",min:0,max:100,step:1},crop);
+  const type = disclosure("type","Caption and print marks");
+  field("caption","Caption",{type:"text",maxLength:72},type);
+  field("serial","Edition",{type:"text",maxLength:24,placeholder:"No. 01 / 25"},type);
+  field("type","Typeface",["Mono","Serif","Sans"],type);
+  field("ink","Type colour",{type:"color"},type);
+  field("marks","Registration marks",{type:"checkbox"},type);
   action("Reset layout", () => {
     const {effect,strength,seed,mask,radius,focusX,focusY} = project.layout;
     project.layout = {...defaults(),effect,strength,seed,mask,radius,focusX,focusY};
@@ -452,6 +490,7 @@ async function show(name, restart=false) {
   if (name==="Motion" && exitMotion && !restart) return;
   exitMotion?.();
   exitMotion = null;
+  const expanded = tab===name ? [...panel.querySelectorAll("details[open][id]")].map(el=>el.id) : [];
   tab = name;
   for (const b of box.querySelectorAll("nav button")) b.setAttribute("aria-pressed",String(b.textContent===tab));
   panel.replaceChildren();
@@ -460,6 +499,10 @@ async function show(name, restart=false) {
   if (name==="Explore") sheet();
   if (name==="Layout") layoutControls();
   if (name==="Press") press();
+  for (const id of expanded) {
+    const section = document.getElementById(id);
+    if (section) section.open = true;
+  }
   if (name==="Motion") exitMotion = motion({panel,canvas,project,report,download,action,guard});
 }
 function download(blob,name) {
@@ -479,7 +522,7 @@ function download(blob,name) {
     }).catch(() => report("Download started. Could not record it in the archive."));
   }
   draft();
-  report("Exported "+name);
+  report("Download started · "+name);
 }
 async function settled() {
   while (true) {
@@ -492,10 +535,18 @@ async function settled() {
   }
 }
 $("#print").onclick = guard(async () => {
-  await settled();
-  const name = source.name.replace(/\.[^.]+$/,"")+"-print.png";
-  const blob = await new Promise(resolve=>canvas.toBlob(resolve));
-  download(blob,name);
+  const print = $("#print");
+  print.disabled = true;
+  print.textContent = "Preparing…";
+  try {
+    await settled();
+    const name = source.name.replace(/\.[^.]+$/,"")+"-print.png";
+    const blob = await new Promise(resolve=>canvas.toBlob(resolve));
+    download(blob,name);
+  } finally {
+    print.textContent = "Download PNG";
+    print.disabled = false;
+  }
 });
 $("#save").onclick = guard(async () => {
   await settled();
@@ -523,7 +574,9 @@ for (const name of ["Explore","Press","Layout","Motion","Archive"]) action(name,
 
 function press() {
   line("Print process","h2");
-  line("Editor uses your recipe. Other presses start with the photo.");
+  const presses = document.createElement("section");
+  presses.className = "presses";
+  panel.append(presses);
   for(const name of treatments) {
     const b = action(name, () => {
       if (project.layout.effect === name) return;
@@ -532,10 +585,11 @@ function press() {
       show("Press");
       panel.querySelector('[aria-pressed="true"]')?.focus({preventScroll:true});
       return refresh();
-    });
+    },presses);
     b.setAttribute("aria-pressed",String(name===project.layout.effect));
   }
   if (project.layout.effect!=="Editor") {
+    line("Printing from the original photo.","small");
     field("strength","Pressure",{type:"range",min:.55,max:1.6,step:.05});
   }
   field("mask","Keep original",["Off","Keep centre","Keep edges"]);
@@ -553,6 +607,8 @@ box.addEventListener("close", () => {
   cancelAnimationFrame(layoutFrame);
   layoutFrame = 0;
   panel.replaceChildren();
+  proofCache.clear();
+  proofSource = null;
   dispose();
   base?.close();
   original?.close();

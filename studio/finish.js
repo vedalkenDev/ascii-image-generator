@@ -30,6 +30,7 @@ document.addEventListener("click",async event=>{
   document.getElementById("ca-export-menu").hidePopover();
   clearProof();
   const id=ticket;
+  document.getElementById("proof-title").textContent=name;
   note.textContent="Preparing file…";
   proof.showModal();
   try {
@@ -62,6 +63,7 @@ document.addEventListener("click",async event=>{
       if (bytes.length>16384) surface.append("Preview limited to the first 16 KiB.");
     }
     note.textContent=dimensions+" · "+bytes.length.toLocaleString()+" bytes";
+    save.textContent="Download "+name.split(".").pop().toUpperCase();
     save.hidden=false;
   } catch(error) {
     if(id!==ticket) return;

@@ -9,11 +9,15 @@
     <meta name="description" content="Turn a photo into ASCII, stipple or newsprint. Compare styles and export images, vectors or text. Processing stays in your browser." />
     <meta property="og:title" content="Cosmic Archive · ASCII image studio" />
     <meta property="og:description" content="Eight ways to print a photo in characters, dots and lines. Try them on the opening artwork or bring your own." />
+    <meta property="og:site_name" content="Cosmic Archive" />
+    <meta property="og:url" content="https://vedalkendev.github.io/ascii-image-generator/" />
     <meta property="og:type" content="website" />
     <meta property="og:image" content="https://vedalkendev.github.io/ascii-image-generator/archive-card.png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta property="og:image:alt" content="Cosmic Archive with a gold ringed planet rendered in blocks" />
+    <meta name="twitter:image" content="https://vedalkendev.github.io/ascii-image-generator/archive-card.png" />
+    <meta name="twitter:image:alt" content="Cosmic Archive beside a ringed planet printed in gold and cream blocks" />
     <meta name="twitter:card" content="summary_large_image" />
     <link data-trunk rel="copy-file" href="assets/orbit.svg" />
     <link data-trunk rel="copy-file" href="assets/archive-card.png" />
@@ -41,13 +45,13 @@
         --panel-glass: rgba(24, 26, 23, 0.95);
         --selected: #1e1c15;
         --cream: #ece4cf;
-        --sage: #8f9d86;
+        --sage: #a2af99;
         --dim: #899280;
         --amber: #e9a23b;
         --amber-ink: #4a3410;
         --cyan: #62c3c0;
         --line: #2b2e2a;
-        --error: #d9534f;
+        --error: #f18072;
         /* The extension dialog's names for the same palette. */
         --surface: var(--charcoal);
         --raised: var(--selected);
@@ -1067,7 +1071,25 @@
         .ca-tools button { padding: 0 clamp(3px, 1.1vw, 7px); min-height: 40px; }
         .ca-magnify { margin-left: 0; }
         .ca-tools { gap: 0; }
-        .ca-tune { flex: none; padding: 8px 12px; gap: 8px; }
+        .ca-tune { flex: none; flex-wrap: nowrap; padding: 5px 10px; gap: 8px; }
+        .ca-cols { flex: 1 1 0; min-width: 0; }
+        #ca-columns { min-width: 0; height: 40px; }
+        #ca-columns-number { width: 54px; height: 38px; }
+        .ca-more { height: 40px; padding-inline: 8px; }
+        #ca-compare:disabled { display: none; }
+        .ca-tools button { min-height: 42px; }
+        .ca-tools #ca-fit { min-width: 40px; padding: 0 1px; }
+        .ca-tools :is(#ca-undo,#ca-redo) { font-size: 0; width: 34px; padding: 0; }
+        .ca-tools :is(#ca-undo,#ca-redo)::before {
+          content: "";
+          display: inline-block;
+          width: 18px;
+          height: 18px;
+          background: currentColor;
+          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M7 4 3 8l4 4M3 8h9a5 5 0 0 1 5 5v2' stroke='black' stroke-width='1.6' fill='none'/%3E%3C/svg%3E") center/contain;
+        }
+        .ca-tools #ca-redo::before { transform: scaleX(-1); }
+        .ca-magnify button { min-width: 32px; }
         .ca-dock { flex: none; }
         .ca-options {
           inset: auto 8px 8px auto;
@@ -1443,8 +1465,18 @@
       .ca-boot a { color: var(--cyan); pointer-events: auto; }
       #ca-app:has(#ca-status:not([data-state="loading"])) .ca-boot { display: none; }
       @media (prefers-reduced-motion: no-preference) {
-        #ca-app[data-intro] canvas { animation: plate-in 340ms var(--ease-out); }
-        @keyframes plate-in { from { opacity: .3; clip-path: inset(7% 0); } to { opacity: 1; clip-path: inset(0); } }
+        /* Reveal the actual sample through a sheet of glyphs, without a second render. */
+        #ca-app[data-intro] .ca-work:has(#ca-panel[data-demo])::after {
+          content: "";
+          position: absolute;
+          inset: 0;
+          pointer-events: none;
+          background: var(--stage);
+          mask: linear-gradient(black 0 0), url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='24'%3E%3Ctext font-family='monospace' font-weight='bold' font-size='11'%3E%3Ctspan x='0' y='10'%3E.%2B%23%40%3A*%2B%3C/tspan%3E%3Ctspan x='0' y='22'%3E%23%3A*%2B%40.%2B%3C/tspan%3E%3C/text%3E%3C/svg%3E");
+          mask-composite: exclude;
+          animation: plate-in 460ms var(--ease-out) both;
+        }
+        @keyframes plate-in { from { opacity: .88; } to { opacity: 0; } }
       }
       #ca-app:has(#ca-panel[data-demo]) #ca-state::before {
         content: "Sample  /  ";
@@ -1655,6 +1687,26 @@
         .ca-toast-close { margin-left: auto; }
       }
       .ca-boot, .ca-drop { text-align: center; }
+      :is(.ca-dims,#ca-output,#ca-fit,#ca-state,#file-proof output,#studio output) { font-variant-numeric: tabular-nums; }
+      @media (min-width: 760px) {
+        .ca-tools, .ca-tune, .ca-dock { border-color: transparent; }
+        .ca-tools, .ca-tune { background: transparent; }
+        .ca-tools, .ca-tune { padding-inline: 0; }
+        .ca-tools :is(#ca-suggest,#ca-original) { border-left: 1px solid var(--line); }
+        .ca-dock { border-block: 1px solid var(--line); background: var(--charcoal); }
+      }
+      @media (max-width: 759px) {
+        .ca-tools { justify-content: space-evenly; padding-inline: 3px; }
+        .ca-style { scroll-snap-align: start; min-height: 42px; }
+        .ca-dock { scroll-snap-type: x proximity; }
+        #ca-app .ca-bar :is(#ca-open,#ca-studio,.ca-export,.ca-caret) { min-height: 40px; }
+      }
+      @media (max-width: 374px) {
+        .ca-tools :is(#ca-undo,#ca-redo), .ca-magnify button { min-width: 27px; width: 27px; }
+        .ca-tools button { padding-inline: 2px; }
+        .ca-tools { padding-inline: 0; }
+        .ca-cols-label { margin-right: 0; }
+      }
       @media (max-width: 759px) {
         #ca-panel[data-demo] ~ .ca-sample-tip {
           display: block;
@@ -1662,6 +1714,7 @@
           top: 12px;
           left: 50%;
           translate: -50% 0;
+          z-index: 1;
           color: var(--sage);
           font-size: 11px;
           white-space: nowrap;
@@ -1779,7 +1832,7 @@
       <noscript>Enable JavaScript to open the editor.</noscript>
     </div>
     <canvas id="the_canvas_id" aria-label="Archive preview"></canvas>
-    <span class="ca-sample-tip">Swipe styles · Hold Original to compare</span>
+    <span class="ca-sample-tip">Swipe the style strip · Hold Original to compare</span>
     <span class="ca-original-label" aria-hidden="true">Original</span>
     </main>
     </div>
@@ -1798,14 +1851,14 @@
           <path d="M7 3h6v6h-2V6.4L5.7 11.7 4.3 10.3 9.6 5H7z" fill="#f4f3e8" />
           <rect x="11" y="11" width="3" height="3" fill="#3fb6af" />
         </svg>
-        <h2 id="sx-title">Install the Send to ASCII extension</h2>
+        <h2 id="sx-title">Send to ASCII · Browser extension</h2>
         <button class="sx-close" type="button" data-close aria-label="Close">
           <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1 1l8 8M9 1L1 9" stroke="currentColor" stroke-width="1.5" /></svg>
         </button>
       </div>
       <div class="sx-body">
         <p class="sx-lede">
-          Right-click an image and choose <strong>Send to ASCII</strong> to open it here.
+          Right-click an image and choose <strong>Send to ASCII</strong> to open it in Cosmic Archive.
           If a site hides that menu, use the extension’s image picker.
         </p>
 
@@ -1850,8 +1903,8 @@
         </p>
       </div>
       <p class="sx-foot">
-        <span>v<span id="sx-version">1.0.1</span></span>
-        <span>sha256 <code id="sx-hash" title="">f43a388c…1a20</code></span>
+        <span>v<span id="sx-version">1.0.2</span></span>
+        <span hidden>sha256 <code id="sx-hash"></code></span>
         <a href="downloads/SHA256SUMS">Checksums</a>
         <a href="https://github.com/vedalkenDev/ascii-image-generator/tree/main/extension">Source</a>
         <span>Nothing is uploaded. Images go from the page straight to this tab.</span>
@@ -1877,6 +1930,7 @@
           $("sx-download-label").textContent = `Download for ${NAMES[browser]}`;
           $("sx-download-size").textContent = file ? kb(file.bytes) : "ZIP";
           if (listing) $("sx-version").textContent = listing.version;
+          $("sx-hash").parentElement.hidden = !file;
           if (file) {
             $("sx-hash").textContent = `${file.sha256.slice(0, 8)}…${file.sha256.slice(-4)}`;
             $("sx-hash").title = file.sha256;
@@ -1973,7 +2027,7 @@
           clearTimeout(slow);
           if (status.dataset.state === "ready" && panel.hasAttribute("data-demo")) {
             app.setAttribute("data-intro", "");
-            setTimeout(() => app.removeAttribute("data-intro"), 360);
+            setTimeout(() => app.removeAttribute("data-intro"), 500);
           }
         });
         ready.observe(status, {attributes:true, attributeFilter:["data-state"]});

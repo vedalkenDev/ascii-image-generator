@@ -1,0 +1,56 @@
+    Finished `release` profile [optimized] target(s) in 33.88s
+2026-12-12T04:04:38.279500Z  INFO applying new distribution
+2026-12-12T04:04:38.282396Z  INFO ✅ success
+Stipple PNG { clear: 1451304, opaque: 123336, warm: 0, peak: 244 }
+Amber 390 { clear: 0, opaque: 41145, warm: 6993, peak: 130 }
+Amber 360 { clear: 0, opaque: 37980, warm: 5930, peak: 130 }
+Amber 768 { clear: 0, opaque: 81024, warm: 23933, peak: 130 }
+Startup, reduced motion, drop hints, shortcuts, focused download, selected style and touch drawer passed.
+Editor smoke passed, including saved recipe, A/B, history, original, zoom, PNG and narrow layouts.
+All eight proofs reused after returning from Press.
+Six studies preserved locked Detail at 500
+Four caption cycles passed, including three undo and redo checks. Active press left history empty.
+Editor undo reverted one complete print drag.
+Mask changed the centre, preserved the edge and reverted exactly.
+Restoring an edition cleared the previous studies.
+Module worker loaded. Saved, restored and downloaded print hashes match.
+Portable print matched exactly. Truncated input preserved the open print.
+Mobile Motion menus and playback passed. Riso grain stayed fixed during Source only playback.
+GIF downloaded
+WebM downloaded
+MP4 downloaded
+Undo and redo retained the playing clip.
+Uploaded WebM advanced in Source only with deterministic Teletext and exported to GIF.
+Moved Keep edges mask and radius survived both file formats.
+Style applied to a second photo without replacing source or caption.
+Uploaded photo recovery, draft deletion and fake camera shutdown passed.
+Contact sheet, variations, five print processes, layout, archive, reload and PNG passed.
+Simulated decode error followed by immediate close retained identical bytes.
+brightness reset to 0
+contrast reset to 1
+grain reset to 0
+knob reset to 0.2
+JPEG, WebP, SVG, text, ANSI and HTML file previews passed.
+Quick export matched. Slider reset, pan, zoom, fit and narrow menu passed.
+ok   generator listens and sees the extension  (subpath /ascii-image-generator/, bridge v1.0.2)
+ok   context menu: plain image arrives in the open generator tab  (photo-800.png, 11745 bytes, reused tab, app: "photo-800.png · 500 × 375 cells · Colour")
+ok   pick mode: image under a transparent overlay  (photo-800.png; page click swallowed)
+ok   pick mode: CSS background image  (backdrop.png)
+ok   pick mode: site with its own context menu, picked by right-click  (photo-400.png; site menu untouched during pick, restored after)
+ok   pick mode: blob: image is read in the page  (blob.png, 2639 bytes, byte-identical)
+ok   pick mode: unreadable original under page chrome is never imported  (The site answered 403 for that image. Nothing was sent. To send the original, allow 127.0.0.1:52049 from the Send to ASCII toolbar button. | retry 1 address, blocked 127.0.0.1:52049)
+ok   cancel: an in-flight read leaves no transfer behind  (cancelled, slot empty, status idle)
+ok   pick mode: Escape cancels and restores the page  (listeners removed)
+ok   pending transfer survives while the generator loads  (held through 5 s wasm delay (stage "delivering"), then photo-800.png sent)
+ok   refused: page-sourced junk addresses  (There is no readable image address there.)
+ok   refused: a web page posing as an image  (That address returned a web page, not an image.)
+ok   refused: over the 25 MB limit, from the declared length  (That image is 26 MB. The generator takes up to 25 MB.)
+ok   refused: background messages from the wrong sender  (takeFromSite, takeFromOtherExt, takeFromSubframe, resultFromSite, retryFromPage, statusFromPage, unknown)
+ok   refused: generator ignores a cross-origin frame  (no ack, state unchanged)
+ok   refused: malformed same-origin posts get a failed ack or none  (empty-1: The extension sent an empty image. | big-1: That image is 26 MB. The generator takes up to 25 MB. | junk-1: Unrecognized image format. Try a PNG, JPEG or WebP file. | ../bad id: The extension sent a malformed transfer. | notbuf-1: The extension sent an empty image.)
+ok   duplicate delivery is answered from memory, not loaded twice  (two ok acks for one id)
+ok   popup: refused outside the toolbar, renders every state  (pending: Reading photo-800.png | waiting: Waiting for the generator | sent: Sent photo-800.png | error: Not sent)
+
+18/18 passed
+send-to-ascii-chromium.zip: OK
+send-to-ascii-firefox.zip: OK

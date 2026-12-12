@@ -18,7 +18,7 @@ import { crc32, deflateRawSync } from "node:zlib";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SRC = join(ROOT, "extension", "src");
-const VERSION = "1.0.1";
+const VERSION = "1.0.2";
 const PRODUCTION = "https://vedalkendev.github.io/ascii-image-generator/";
 const GECKO_ID = "send-to-ascii@vedalkendev.github.io";
 

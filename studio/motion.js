@@ -13,17 +13,33 @@ export function motion({panel,canvas,project,report,download,action,guard}) {
   const ctx = buffer.getContext("2d",{willReadFrequently:true});
   let url, camera, token=0, recorder, stream, disposed=false;
   panel.innerHTML = `
-    <h2>Motion</h2><p>Animate this still or process a short video locally. Clips are silent. Camera and video frames stay out of the archive.</p>
-    <label>Video file<input type="file" accept="video/*"></label>
-    <div id="live"></div>
-    <label>Movement<select><option>Exposure wave</option><option>Print flicker</option><option>Source only</option></select></label>
-    <p>Three seconds at 10 frames per second. Up to 640 px on the long edge.</p>
-    <div id="record"></div>
-    <p id="motion-note">Save edition and Download PNG use the still.</p>`;
+    <section id="motion-tools" aria-label="Motion">
+      <div id="transport">
+        <label>Movement<select><option>Exposure wave</option><option>Print flicker</option><option>Source only</option></select></label>
+      </div>
+      <details id="motion-source">
+        <summary>Source <span>Still image</span></summary>
+        <label>Video file<input type="file" accept="video/*"></label>
+        <div id="live"></div>
+        <p>Video and camera stay on this device and out of saved editions.</p>
+      </details>
+      <details id="motion-export">
+        <summary>Export clip <span>3 s · Silent</span></summary>
+        <div id="record"></div>
+        <p>10 fps · up to 640 px on the long edge</p>
+      </details>
+    </section>`;
   const input = panel.querySelector("input"), mode = panel.querySelector("select");
+  const source = panel.querySelector("#motion-source"), output = panel.querySelector("#motion-export");
+  const sourceName = source.querySelector("span");
+  const compact = matchMedia("(max-width:840px)");
+  if (compact.matches) source.name = output.name = "motion-options";
+  else source.open = output.open = true;
   function release() {
     camera?.getTracks().forEach(t=>t.stop());
     camera = null;
+    sourceName.textContent = "Still image";
+    still.hidden = true;
     video.pause();
     video.srcObject = null;
     video.removeAttribute("src");
@@ -32,6 +48,7 @@ export function motion({panel,canvas,project,report,download,action,guard}) {
   }
   function stop() {
     token++;
+    transport.textContent = "Play";
     if (recorder?.state==="recording") recorder.stop();
     stream?.getTracks().forEach(t=>t.stop());
     video.pause();
@@ -52,13 +69,15 @@ export function motion({panel,canvas,project,report,download,action,guard}) {
   window.addEventListener("pagehide",reset);
   preview.hidden=true;
   const live = panel.querySelector("#live");
-  action("Use still",reset,live);
+  const still = action("Use still",reset,live);
+  still.hidden = true;
   if (navigator.mediaDevices?.getUserMedia) action("Start camera",async()=>{
     reset();
     const id=token;
     const capture = await navigator.mediaDevices.getUserMedia({video:{width:{ideal:640}},audio:false});
     if (disposed || document.hidden || token!==id) { capture.getTracks().forEach(t=>t.stop()); return; }
     camera = capture;
+    sourceName.textContent = "Camera";
     video.srcObject = camera;
     try {
       await video.play();
@@ -73,8 +92,14 @@ export function motion({panel,canvas,project,report,download,action,guard}) {
     url=URL.createObjectURL(file);
     video.src=url;
     mode.value="Source only";
-    try { await video.play(); video.pause(); report("Video ready. Choose Play or a file format."); }
-    catch(error) { release(); throw error; }
+    try {
+      await video.play();
+      video.pause();
+      sourceName.textContent = file.name;
+      still.hidden = false;
+      if (compact.matches) source.open=false;
+      report("Video ready. Choose Play or Export clip.");
+    } catch(error) { release(); throw error; }
   });
 
   async function frame(n,id,settings) {
@@ -113,6 +138,8 @@ export function motion({panel,canvas,project,report,download,action,guard}) {
   async function run(format) {
     stop();
     const id=token, play=format==="Play";
+    if (compact.matches) source.open=false;
+    transport.textContent = "Stop";
     // Playback follows history. An export keeps the settings it started with.
     const settings=play ? project : {recipe:project.recipe,layout:{...project.layout}};
     const photo=project.source;
@@ -121,7 +148,7 @@ export function motion({panel,canvas,project,report,download,action,guard}) {
     buffer.width=Math.max(1,Math.round(w*scale));
     buffer.height=Math.max(1,Math.round(h*scale));
     for (const el of panel.querySelectorAll("button,input,select")) {
-      el.disabled = el!==cancel && !(play && el.closest("#record") && el.textContent!=="Play");
+      el.disabled = el!==transport && !(play && el.closest("#record"));
     }
     let frames, finished, capture;
     try {
@@ -185,8 +212,9 @@ export function motion({panel,canvas,project,report,download,action,guard}) {
       if(id===token) { stop(); if(camera) release(); }
     }
   }
-  const cancel=action("Stop",reset,live);
-  for(const format of ["Play","GIF","WebM","MP4"]) {
+  const transport=action("Play",()=>mode.disabled ? reset() : run("Play"),panel.querySelector("#transport"));
+  transport.removeAttribute("aria-label");
+  for(const format of ["GIF","WebM","MP4"]) {
     if(mediaTypes[format] && !window.MediaRecorder?.isTypeSupported(mediaTypes[format])) continue;
     action(format,()=>run(format),panel.querySelector("#record"));
   }

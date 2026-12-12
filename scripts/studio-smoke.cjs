@@ -174,7 +174,20 @@ async function test(browser) {
   console.log("Portable print matched exactly. Truncated input preserved the open print.");
   await click("Press"); await verifyMask(); await click("Riso");
   await p.waitForSelector('#stage canvas[data-process="Riso"]');
+  await p.setViewportSize({width:360,height:640});
   await click("Motion");
+  const sourceMenu=p.locator("#motion-source summary"), exportMenu=p.locator("#motion-export summary");
+  assert(await p.getByRole("button",{name:"Play",exact:true}).isVisible());
+  assert(await p.locator("#print").isHidden());
+  assert(await p.locator("#record").isHidden());
+  assert(await p.locator("#studio aside").evaluate(el=>el.scrollHeight<=el.clientHeight));
+  await sourceMenu.click();
+  assert(await p.getByLabel("Video file").isVisible());
+  await exportMenu.click();
+  assert(await p.getByLabel("Video file").isHidden());
+  assert(await p.locator("#record").isVisible());
+  await exportMenu.click();
+  await shot("motion-mobile");
   await p.getByLabel("Movement").selectOption({label:"Source only"});
   await click("Play");
   await p.getByText("Playing locally",{exact:true}).waitFor();
@@ -192,7 +205,8 @@ async function test(browser) {
     if(c.toDataURL()!==first) throw Error("Source only changed the texture");
   });
   await click("Stop");
-  console.log("Riso grain stayed fixed during Source only playback.");
+  await p.setViewportSize({width:1280,height:800});
+  console.log("Mobile Motion menus and playback passed. Riso grain stayed fixed during Source only playback.");
   await click("Press"); await click("Teletext");
   await p.waitForSelector('#stage canvas[data-process="Teletext"]');
   await click("Motion");
@@ -221,7 +235,7 @@ async function test(browser) {
   const [converted]=await Promise.all([p.waitForEvent("download",{timeout:45000}),click("GIF")]);
   await converted.saveAs(path.join(out,"source-only.gif"));
   console.log("Uploaded WebM advanced in Source only with deterministic Teletext and exported to GIF.");
-  await click("Stop");
+  await click("Use still");
   await click("Start camera");
   await p.getByText(/Camera on/).waitFor();
   await p.evaluate(()=>{

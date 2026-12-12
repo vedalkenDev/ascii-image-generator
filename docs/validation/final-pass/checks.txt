@@ -1,0 +1,54 @@
+Prior native tests, web-only changes since
+test result: ok. 116 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 47.25s
+Final release and browser checks after review
+warning: `ascii-image-generator` (manifest) generated 2 warnings
+    Finished `release` profile [optimized] target(s) in 1m 01s
+2026-12-12T03:11:54.402476Z  INFO applying new distribution
+2026-12-12T03:11:54.403537Z  INFO ✅ success
+chromium 158.0.8127.108 normal 767 ms scripted upload to verified download [ 2000, 1252 ] 776066 bytes
+Simulated decode error followed by immediate close retained identical bytes.
+brightness reset to 0
+contrast reset to 1
+grain reset to 0
+knob reset to 0.2
+JPEG, WebP, SVG, text, ANSI and HTML file previews passed.
+Quick export matched. Slider reset, pan, zoom, fit and narrow menu passed.
+webkit 27.2 normal 714 ms scripted upload to verified download [ 2000, 1252 ] 776066 bytes
+Simulated decode error followed by immediate close retained identical bytes.
+brightness reset to 0
+contrast reset to 1
+grain reset to 0
+knob reset to 0.2
+Quick export matched. Slider reset, pan, zoom, fit and narrow menu passed.
+chromium 158.0.8127.108 4x CPU throttle 1062 ms scripted upload to verified download [ 2000, 1252 ] 776066 bytes
+Simulated decode error followed by immediate close retained identical bytes.
+brightness reset to 0
+contrast reset to 1
+grain reset to 0
+knob reset to 0.2
+Quick export matched. Slider reset, pan, zoom, fit and narrow menu passed.
+Stipple PNG { clear: 1451304, opaque: 123336, warm: 0, peak: 244 }
+Amber 390 { clear: 0, opaque: 41145, warm: 6993, peak: 130 }
+Amber 360 { clear: 0, opaque: 37980, warm: 5930, peak: 130 }
+Amber 768 { clear: 0, opaque: 81024, warm: 23933, peak: 130 }
+Startup, reduced motion, drop hints, shortcuts, focused download, selected style and touch drawer passed.
+Editor smoke passed, including saved recipe, A/B, history, original, zoom, PNG and narrow layouts.
+Six studies preserved locked Detail at 500
+Four caption cycles passed, including three undo and redo checks. Active press left history empty.
+Editor undo reverted one complete print drag.
+Mask changed the centre, preserved the edge and reverted exactly.
+Restoring an edition cleared the previous studies.
+Module worker loaded. Saved, restored and downloaded print hashes match.
+Portable print matched exactly. Truncated input preserved the open print.
+Riso grain stayed fixed during Source only playback.
+GIF downloaded
+WebM downloaded
+MP4 downloaded
+Undo and redo retained the playing clip.
+Uploaded WebM advanced in Source only with deterministic Teletext and exported to GIF.
+Moved Keep edges mask and radius survived both file formats.
+Style applied to a second photo without replacing source or caption.
+Uploaded photo recovery, draft deletion and fake camera shutdown passed.
+Contact sheet, variations, five print processes, layout, archive, reload and PNG passed.
+send-to-ascii-chromium.zip: OK
+send-to-ascii-firefox.zip: OK

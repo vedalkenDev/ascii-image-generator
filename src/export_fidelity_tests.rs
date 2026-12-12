@@ -4,6 +4,7 @@
 //! PNG cell by cell.
 
 use super::*;
+use crate::ascii::Look;
 
 /// What the GPU would draw for one preview frame, at `ppp` 1, on a device
 /// whose largest texture side is `max_texture_side`.
@@ -36,7 +37,7 @@ fn preview_pixels(cols: u32, rows: u32, grid: &[Cell], mark: Mark, w: u32, h: u3
             let tex = texture.unwrap();
             let image = image_of(tex.id());
             let [tw, th] = image.size;
-            let linear = grid.first().is_some_and(|c| c.ink.is_some()) || [tw, th] != [w as usize, h as usize];
+            let linear = [tw, th] != [w as usize, h as usize];
             for y in 0..h {
                 for x in 0..w {
                     let u = (x as f32 + 0.5) / w as f32 * tw as f32;
@@ -235,25 +236,6 @@ fn stipple_export_matches_the_preview() {
     assert!(mean < 8.0 && worst < 30.0, "Stipple export drifts from the preview: mean {mean:.2} worst {worst:.2}");
 }
 
-#[test]
-fn ink_on_paper_export_matches_the_preview() {
-    let mut s = crate::ascii::Settings::default();
-    crate::ascii::Look::InkPaper.apply(&mut s);
-    s.cols = 200;
-    let (c, r, grid) = ascii::convert(&banded(800, 600), &s);
-    // The preview draws its own dots at screen size, so only their edges
-    // differ from the export's: whole cells must carry the same ink.
-    let (mean, worst, side) = compare_on(c, r, &grid, s.mark, "ink-200", 8192, (1, 1));
-    assert!(mean < 1.0 && worst < 6.0, "Ink export drifts from the preview: mean {mean:.2} worst {worst:.2}");
-    assert!(side >= 3200, "Ink export only {side}px on its long side");
-    // egui's default and WebGL's guaranteed minimum: the preview draws the
-    // same dots from a smaller texture, so only dot edges soften. Whole
-    // cells must still carry the export's ink; a dot moved or scaled by a
-    // cell would miss by ~100.
-    let (mean, worst, _) = compare_on(c, r, &grid, s.mark, "ink-200-2048", 2048, (1, 1));
-    assert!(mean < 2.0 && worst < 16.0, "Ink preview on a 2048 GPU drifts from the export: mean {mean:.2} worst {worst:.2}");
-}
-
 /// Mean tone of each `block` x `block` cell patch, from 0 (ground) to 1
 /// (`ink`), measured on the red channel over whole pixels.
 fn patch_tones(img: &RgbaImage, cols: u32, rows: u32, block: u32, ink: u8) -> Vec<f32> {
@@ -284,11 +266,11 @@ fn patch_tones(img: &RgbaImage, cols: u32, rows: u32, block: u32, ink: u8) -> Ve
 fn even_cell_fields_preview_without_beat_patterns() {
     let cream = [0xf4, 0xf3, 0xe8];
     for (cols, rows) in [(400u32, 300u32), (700, 525)] {
-        let dots = vec![Cell { ink: None, ch: ascii::STIPPLE_DOT, color: cream }; (cols * rows) as usize];
+        let dots = vec![Cell { ch: ascii::STIPPLE_DOT, color: cream }; (cols * rows) as usize];
         let checker: Vec<Cell> = (0..cols * rows)
-            .map(|i| Cell { ink: None, ch: if (i % cols + i / cols) % 2 == 0 { '█' } else { ' ' }, color: cream })
+            .map(|i| Cell { ch: if (i % cols + i / cols) % 2 == 0 { '█' } else { ' ' }, color: cream })
             .collect();
-        let solid = vec![Cell { ink: None, ch: '█', color: cream }; (cols * rows) as usize];
+        let solid = vec![Cell { ch: '█', color: cream }; (cols * rows) as usize];
         // Phone, laptop and 2x widths, shrinking and enlarging the grid.
         for w in [333u32, 517, 790, 1013, 1580, 2390] {
             let h = w * rows / cols;
@@ -319,7 +301,7 @@ fn even_cell_fields_preview_without_beat_patterns() {
 fn solid_glyph_fields_preview_without_seams() {
     let cream = [0xf4, 0xf3, 0xe8];
     let (cols, rows) = (400u32, 150u32);
-    let grid = vec![Cell { ink: None, ch: '█', color: cream }; (cols * rows) as usize];
+    let grid = vec![Cell { ch: '█', color: cream }; (cols * rows) as usize];
     for w in [517u32, 790, 1013, 1580] {
         let h = (w as f32 * rows as f32 / (cols as f32 * ascii::CHAR_ASPECT)).round() as u32;
         let img = preview_pixels(cols, rows, &grid, Mark::Chars, w, h, 8192);
@@ -336,7 +318,7 @@ fn solid_glyph_fields_preview_without_seams() {
 fn unresolvable_dots_preview_as_an_even_tone() {
     let cream = [0xf4, 0xf3, 0xe8];
     let (cols, rows) = (700u32, 525u32);
-    let dots = vec![Cell { ink: None, ch: ascii::STIPPLE_DOT, color: cream }; (cols * rows) as usize];
+    let dots = vec![Cell { ch: ascii::STIPPLE_DOT, color: cream }; (cols * rows) as usize];
     let tone = |v: f32| (v - GROUND.r() as f32) / (cream[0] as f32 - GROUND.r() as f32);
     for w in [517u32, 660, 790, 1013, 1300, 1400] {
         let h = w * rows / cols;

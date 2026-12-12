@@ -8,9 +8,8 @@ use eframe::egui::{self, Rect};
 use crate::ascii::{Cell, Settings};
 
 /// What the results kept off screen may hold, cells and previews together.
-/// An Ink grid at 700 columns on a tall still is about 70 MB, so it fits
-/// with a few cell grids beside it; the result on screen is not counted.
-pub const BUDGET: usize = 96 << 20;
+/// Active artwork is separate. A cache miss never discards a style's settings.
+pub const BUDGET: usize = 48 << 20;
 
 /// One still converted at one set of settings, with the preview drawn from
 /// it. The view, the cache and exports share the cells; none copies them.
@@ -119,7 +118,7 @@ mod tests {
     use super::*;
 
     fn result(source_gen: u64, cols: u32, cells: usize) -> Converted {
-        let cell = Cell { ink: None, ch: '#', color: [1, 2, 3] };
+        let cell = Cell { ch: '#', color: [1, 2, 3] };
         Converted {
             source_gen,
             settings: Settings { cols, ..Settings::default() },

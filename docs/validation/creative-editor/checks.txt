@@ -1,0 +1,10 @@
+test result: ok. 116 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 82.97s
+
+    Finished `release` profile [optimized] target(s) in 1m 33s
+2026-12-11T22:16:51.483356Z  INFO applying new distribution
+2026-12-11T22:16:51.485648Z  INFO ✅ success
+Stipple PNG { clear: 1451304, opaque: 123336, warm: 0, peak: 244 }
+Amber 390 { clear: 0, opaque: 41145, warm: 6993, peak: 130 }
+Amber 360 { clear: 0, opaque: 37980, warm: 5930, peak: 130 }
+Amber 768 { clear: 0, opaque: 81024, warm: 23990, peak: 130 }
+Editor smoke passed, including saved recipe, A/B, history, original, zoom, PNG and narrow layouts.

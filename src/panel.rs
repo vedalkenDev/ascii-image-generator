@@ -7,6 +7,8 @@
 
 use std::ops::RangeInclusive;
 
+pub mod recipe;
+
 use crate::ascii::{ColorKind, Look, Mark, Settings, COLUMNS};
 use crate::io::{self, ExportKind};
 use crate::style::Style;
@@ -14,6 +16,8 @@ use crate::{App, COLOURS};
 
 #[cfg(target_arch = "wasm32")]
 pub mod web;
+
+pub const SIDES: [u32; 3] = [1600, 3200, 4800];
 
 /// Export formats in the order the format list offers them.
 pub const FORMATS: [ExportKind; 7] = [
@@ -107,6 +111,7 @@ impl MarkChoice {
 /// A numeric adjustment. Which settings field the knob moves depends on the look.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Dial {
+    Grain,
     Brightness,
     Contrast,
     Knob,
@@ -119,7 +124,8 @@ pub enum Dial {
 }
 
 impl Dial {
-    pub const ALL: [Dial; 9] = [
+    pub const ALL: [Dial; 10] = [
+        Dial::Grain,
         Dial::Brightness,
         Dial::Contrast,
         Dial::Knob,
@@ -133,6 +139,7 @@ impl Dial {
 
     pub fn key(self) -> &'static str {
         match self {
+            Self::Grain => "grain",
             Self::Brightness => "brightness",
             Self::Contrast => "contrast",
             Self::Knob => "knob",
@@ -147,6 +154,7 @@ impl Dial {
 
     pub fn label(self, look: Look) -> &'static str {
         match self {
+            Self::Grain => "Grain",
             Self::Brightness => "Brightness",
             Self::Contrast => "Contrast",
             Self::Knob => match look {
@@ -154,7 +162,6 @@ impl Dial {
                 Look::Crt | Look::Scan => "Glow",
                 Look::Ansi => "Chroma",
                 Look::Stipple => "Shadow",
-                Look::InkPaper => "Ink density",
             },
             Self::Strength => "Palette strength",
             Self::Gamma => "Gamma",
@@ -168,16 +175,15 @@ impl Dial {
     /// A line under the control saying what it does, where the name alone does not.
     pub fn help(self, look: Look) -> Option<&'static str> {
         match self {
-            Self::Brightness | Self::Contrast => None,
+            Self::Grain | Self::Brightness | Self::Contrast => None,
             Self::Knob => Some(match look {
                 Look::Visor | Look::Blocks | Look::Dither | Look::Hatch => "How strongly tone separates dense marks from light ones.",
                 Look::Crt | Look::Scan => "Lifts or sinks the phosphor glow around each mark.",
                 Look::Ansi => "How much of the still's colour the characters carry.",
                 Look::Stipple => "How far dots shrink in the shadows.",
-                Look::InkPaper => "How much ink each dot lays down.",
             }),
             Self::Strength => Some("How far marks move toward the palette from grey."),
-            Self::Gamma => Some("Bends midtones. Below 1 opens shadows, above 1 deepens them."),
+            Self::Gamma => Some("Bends midtones. Above 1 opens shadows, below 1 deepens them."),
             Self::Texture => Some("Grain inside each spectrum cell."),
             Self::Shift => Some("Rotates which tones take which spectrum colour."),
             Self::Range => Some("How much of the spectrum the tones span."),
@@ -188,7 +194,7 @@ impl Dial {
     pub fn range(self, look: Look) -> RangeInclusive<f32> {
         match self {
             Self::Knob => look.knob().1,
-            Self::Texture | Self::Mix | Self::Strength => 0.0..=1.0,
+            Self::Grain | Self::Texture | Self::Mix | Self::Strength => 0.0..=1.0,
             Self::Shift | Self::Brightness => -0.5..=0.5,
             Self::Range => 0.0..=2.0,
             Self::Contrast => 0.4..=2.0,
@@ -203,8 +209,8 @@ impl Dial {
                 Look::Crt | Look::Scan => &mut s.brightness,
                 Look::Ansi => &mut s.saturation,
                 Look::Stipple => &mut s.stipple_shadow,
-                Look::InkPaper => &mut s.ink_density,
             },
+            Self::Grain => &mut s.grain,
             Self::Texture => &mut s.visor_texture,
             Self::Shift => &mut s.spectrum_shift,
             Self::Range => &mut s.spectrum_range,
@@ -316,10 +322,11 @@ impl Tune {
 
 /// Every adjustment either surface can show, in the order they appear:
 /// tone, then the palette's own controls, then the advanced ones.
-pub const TUNES: [Tune; 13] = [
+pub const TUNES: [Tune; 14] = [
     Tune::Dial(Dial::Brightness),
     Tune::Dial(Dial::Contrast),
     Tune::Dial(Dial::Knob),
+    Tune::Dial(Dial::Grain),
     Tune::Dial(Dial::Strength),
     Tune::Duo(Duo::Ink),
     Tune::Duo(Duo::Paper),
@@ -333,9 +340,9 @@ pub const TUNES: [Tune; 13] = [
 ];
 
 /// Where each group of `TUNES` sits in the sidebar.
-pub const TONE: std::ops::Range<usize> = 0..3;
-pub const PALETTE: std::ops::Range<usize> = 3..9;
-pub const ADVANCED: std::ops::Range<usize> = 9..13;
+pub const TONE: std::ops::Range<usize> = 0..4;
+pub const PALETTE: std::ops::Range<usize> = 4..10;
+pub const ADVANCED: std::ops::Range<usize> = 10..14;
 
 /// What Adjust offers for these settings. `tone` and `palette` sit in the
 /// open: tone and the style's own knob above Mark and Palette, the chosen
@@ -370,16 +377,12 @@ impl Adjust {
     }
 }
 
-/// Mark and palette refine a style. Ink on paper draws its own dots in its
-/// own two colours, so it has neither.
-pub fn chooses_mark_and_colour(s: &Settings) -> bool {
-    s.look != Look::InkPaper
-}
-
 /// Everything either surface can ask of the app.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Command {
+    Suggest, Undo, Redo, Pin, Compare, Gesture(bool), Original(bool), Zoom(i8),
     Style(Style),
+    Medium(Look),
     Mark(MarkChoice),
     Colour(ColorKind),
     Columns(u32),
@@ -388,6 +391,10 @@ pub enum Command {
     Duo(Duo, [u8; 3]),
     ShowAdvanced(bool),
     Reset,
+    SaveRecipe,
+    ApplyRecipe,
+    Size(u32),
+    Transparent(bool),
     Format(ExportKind),
     Export,
     CopyText,
@@ -395,16 +402,46 @@ pub enum Command {
 }
 
 impl App {
-    /// Applies one command. Choices the current settings do not offer (a
-    /// mark or palette under Ink, a dial Adjust is not showing) are ignored,
-    /// and numbers are held to the range the control allows.
+    /// Ignore inapplicable controls and clamp numeric values before editing.
     pub(crate) fn run(&mut self, command: Command, ctx: &eframe::egui::Context) {
-        let before = self.settings;
+        match command {
+            Command::Original(show) => { self.inspection.original = show; return; }
+            Command::Zoom(step) => {
+                let factor = match step { 1 => 1.5, -1 => 1.0/1.5, _ => 0.0 };
+                self.inspection.scale(factor, eframe::egui::Vec2::ZERO);
+                return;
+            }
+            Command::Undo => return self.history(false),
+            Command::Redo => return self.history(true),
+            Command::Gesture(on) => {
+                self.edits.gesture(on);
+                if !on { self.transient = false; }
+                return;
+            }
+            Command::Export | Command::CopyText | Command::CopyImage if self.dirty => self.rebuild(),
+            _ => {}
+        }
+        self.edit(|app| app.apply_command(command, ctx));
+    }
+
+    fn apply_command(&mut self, command: Command, ctx: &eframe::egui::Context) {
         let offers = |s: &Settings, item: Tune| Adjust::of(s).offers(item);
         match command {
+            Command::Suggest => {
+                if let Some(img) = self.source.as_ref() {
+                    let mut suggested = crate::ascii::suggest(img);
+                    suggested.cols = self.settings.cols;
+                    if let Some(style) = Style::ALL.into_iter().find(|s| s.look() == suggested.look) {
+                        self.select(style, suggested);
+                    }
+                }
+            }
+            Command::Pin if self.source.is_some() => self.edits.reference = Some((self.style, self.settings)),
+            Command::Compare => self.swap_reference(),
             Command::Style(style) => self.apply_style(style),
-            Command::Mark(mark) if chooses_mark_and_colour(&self.settings) => mark.apply(&mut self.settings),
-            Command::Colour(kind) if chooses_mark_and_colour(&self.settings) => self.settings.color_kind = kind,
+            Command::Medium(look) => look.set_medium(&mut self.settings),
+            Command::Mark(mark) => mark.apply(&mut self.settings),
+            Command::Colour(kind) => self.settings.color_kind = kind,
             Command::Columns(cols) => self.settings.cols = cols.clamp(*COLUMNS.start(), *COLUMNS.end()),
             Command::Dial(dial, v) if offers(&self.settings, Tune::Dial(dial)) && v.is_finite() => {
                 let range = dial.range(self.settings.look);
@@ -416,15 +453,26 @@ impl App {
             Command::Duo(side, rgb) if offers(&self.settings, Tune::Duo(side)) => *side.value(&mut self.settings) = rgb,
             Command::ShowAdvanced(open) => self.advanced_open = open,
             Command::Reset => self.settings = self.style.settings(self.settings.cols),
+            Command::SaveRecipe => {
+                if recipe::save(self.style, self.settings) {
+                    self.recipes[self.style.index()] = Some(self.settings);
+                    self.error = None;
+                } else {
+                    self.error = Some("Browser storage unavailable. Recipe could not be saved.".into());
+                }
+            }
+            Command::ApplyRecipe => {
+                if let Some(saved) = self.recipes[self.style.index()] { self.settings = saved; }
+            }
+            Command::Size(side) if SIDES.contains(&side) => self.side = side,
+            Command::Transparent(on) => self.transparent = on,
             Command::Format(kind) if FORMATS.contains(&kind) => self.format = kind,
             Command::Export => self.export(ctx),
             Command::CopyText => self.copy_txt(ctx),
             Command::CopyImage => self.copy_image(ctx),
             _ => {}
         }
-        if self.settings != before {
-            self.dirty = true;
-        }
+
     }
 }
 
@@ -438,22 +486,25 @@ pub struct Export {
 
 /// What a file of this kind will measure: pixels for images, the grid for
 /// text and vectors.
-pub fn output_size(kind: ExportKind, cols: u32, rows: u32, mark: Mark) -> String {
+pub fn output_size(kind: ExportKind, cols: u32, rows: u32, mark: Mark, side: u32) -> String {
     match kind {
         ExportKind::Png | ExportKind::Jpeg | ExportKind::Webp => {
-            let (w, h) = io::output_px(cols, rows, mark);
+            let (w, h) = io::output_px_at(cols, rows, mark, side);
             format!("{w} × {h} px")
         }
         ExportKind::Txt | ExportKind::Ansi | ExportKind::Html => format!("{cols} × {rows} characters"),
-        ExportKind::Svg => format!("{cols} × {rows} cells, vector"),
+        ExportKind::Svg => {
+            let (w, h) = io::output_px_at(cols, rows, mark, side);
+            format!("{w} × {h} px, vector")
+        },
     }
 }
 
 /// The same measure in the few characters the Export button has room for.
-pub fn output_short(kind: ExportKind, cols: u32, rows: u32, mark: Mark) -> String {
+pub fn output_short(kind: ExportKind, cols: u32, rows: u32, mark: Mark, side: u32) -> String {
     match kind {
         ExportKind::Png | ExportKind::Jpeg | ExportKind::Webp => {
-            let (w, h) = io::output_px(cols, rows, mark);
+            let (w, h) = io::output_px_at(cols, rows, mark, side);
             format!("{w}×{h}")
         }
         ExportKind::Txt | ExportKind::Ansi | ExportKind::Html => format!("{cols}×{rows} chars"),
@@ -558,7 +609,6 @@ pub struct View {
     pub style: Style,
     /// Tuned away from the style; Reset returns to it.
     pub custom: bool,
-    /// None while the style has no marks or palettes to choose (Ink).
     pub mark: Option<usize>,
     pub colour: Option<usize>,
     pub settings: Settings,
@@ -567,8 +617,18 @@ pub struct View {
     /// still says it holds changes.
     pub advanced_changed: usize,
     pub advanced_open: bool,
+    pub zoom: u16,
+    pub original: bool,
+    pub recipe: Option<Settings>,
+    pub layout: String,
+    pub history: [bool; 2],
+    pub reference: Option<(Style, u32)>,
+    pub demo: bool,
+    pub source_gen: u64,
     pub has_still: bool,
     pub format: ExportKind,
+    pub side: u32,
+    pub transparent: bool,
     /// What the chosen format will measure, once there is a grid.
     pub output: Option<String>,
     /// The same, short enough for the Export button.
@@ -584,7 +644,7 @@ pub struct View {
 impl View {
     pub fn of(app: &App) -> Self {
         let s = app.settings;
-        let choosing = chooses_mark_and_colour(&s);
+
         let has_still = app.source.is_some() && !app.grid.cells.is_empty();
         let custom = app.style.is_custom(&s);
         let adjust = Adjust::of(&s);
@@ -603,6 +663,7 @@ impl View {
         };
         let open_label = match app.busy {
             Some(label @ ("Opening…" | "Decoding…" | "Fetching…")) => label,
+            _ if app.demo => "Open image",
             _ if app.source.is_none() => "Choose image",
             _ => "Replace",
         };
@@ -616,16 +677,26 @@ impl View {
             open_label,
             style: app.style,
             custom,
-            mark: choosing.then(|| MarkChoice::ALL.iter().position(|m| *m == MarkChoice::of(&s)).unwrap_or(0)),
-            colour: choosing.then(|| COLOURS.iter().position(|k| *k == s.color_kind).unwrap_or(0)),
+            mark: MarkChoice::ALL.iter().position(|m| *m == MarkChoice::of(&s)),
+            colour: COLOURS.iter().position(|k| *k == s.color_kind),
             settings: s,
             adjust,
             advanced_changed,
             advanced_open: app.advanced_open,
+            zoom: (app.inspection.zoom * 100.0).round() as u16,
+            original: app.inspection.original,
+            recipe: app.recipes[app.style.index()],
+            layout: app.edits.layout.clone(),
+            history: app.edits.available(),
+            reference: app.edits.reference.map(|(style, settings)| (style, settings.cols)),
+            demo: app.demo,
+            source_gen: app.source_gen,
             has_still,
             format: app.format,
-            output: has_still.then(|| output_size(app.format, app.grid.cols, app.grid.rows, s.mark)),
-            output_short: has_still.then(|| output_short(app.format, app.grid.cols, app.grid.rows, s.mark)),
+            side: app.side,
+            transparent: app.transparent,
+            output: has_still.then(|| output_size(app.format, app.grid.cols, app.grid.rows, s.mark, app.side)),
+            output_short: has_still.then(|| output_short(app.format, app.grid.cols, app.grid.rows, s.mark, app.side)),
             exporting: app.busy == Some("Exporting…"),
             export: app.last_export.clone(),
             feedback: match (&app.error, &app.notice) {
@@ -639,6 +710,14 @@ impl View {
     }
 
     /// Export and copy need a grid and an idle app.
+    pub fn supports_alpha(&self) -> bool {
+        matches!(self.format, ExportKind::Png | ExportKind::Webp | ExportKind::Svg)
+    }
+
+    pub fn image_format(&self) -> bool {
+        self.supports_alpha() || self.format == ExportKind::Jpeg
+    }
+
     pub fn can_export(&self) -> bool {
         self.has_still && self.readiness != Readiness::Busy
     }
@@ -654,12 +733,25 @@ pub fn parse(name: &str, value: &str) -> Option<Command> {
         _ => None,
     };
     let command = match name {
+        "original" => Command::Original(flag()?),
+        "zoom" => Command::Zoom(match value { "in" => 1, "out" => -1, "fit" => 0, _ => return None }),
+        "suggest" => Command::Suggest,
+        "undo" => Command::Undo,
+        "redo" => Command::Redo,
+        "pin" => Command::Pin,
+        "compare" => Command::Compare,
+        "gesture" => Command::Gesture(flag()?),
         "style" => Command::Style(*Style::ALL.get(index()?)?),
+        "medium" => Command::Medium(*Look::ALL.get(index()?)?),
         "mark" => Command::Mark(*MarkChoice::ALL.get(index()?)?),
         "colour" => Command::Colour(*COLOURS.get(index()?)?),
         "columns" => Command::Columns(value.trim().parse::<f32>().ok().filter(|v| v.is_finite())?.round().max(0.0) as u32),
         "advanced" => Command::ShowAdvanced(flag()?),
         "reset" => Command::Reset,
+        "save-recipe" => Command::SaveRecipe,
+        "apply-recipe" => Command::ApplyRecipe,
+        "size" => Command::Size(*SIDES.iter().find(|side| side.to_string() == value)?),
+        "transparent" => Command::Transparent(flag()?),
         "format" => Command::Format(*FORMATS.iter().find(|k| k.ext() == value)?),
         "export" => Command::Export,
         "copy" => match value {
@@ -776,7 +868,7 @@ fn glyph(style: Style) -> &'static str {
 
 /// The header's Export button and its drawer.
 pub fn head_markup() -> String {
-    let formats: String = FORMATS
+    let formats = |kinds: &[ExportKind]| -> String { kinds
         .iter()
         .map(|k| {
             format!(
@@ -785,7 +877,7 @@ pub fn head_markup() -> String {
                 format_short(*k)
             )
         })
-        .collect();
+        .collect() };
     format!(
         "<div class=\"ca-split\" role=\"group\" aria-label=\"Export\">\
            <button type=\"button\" class=\"ca-export\" id=\"ca-export\" name=\"export\" aria-describedby=\"ca-output\" disabled>\
@@ -797,16 +889,24 @@ pub fn head_markup() -> String {
          <div class=\"ca-drawer ca-export-menu\" id=\"ca-export-menu\" popover aria-labelledby=\"ca-export-title\">\
            <h2 class=\"ca-drawer-head\" id=\"ca-export-title\">Export</h2>\
            <fieldset class=\"ca-group\" aria-describedby=\"ca-format-note\"><legend>Format</legend>\
-             <div class=\"ca-seg\">{formats}</div></fieldset>\
+             <div class=\"ca-seg\" role=\"group\" aria-label=\"Image\">{images}</div>\
+             <div class=\"ca-seg\" role=\"group\" aria-label=\"Vector\">{vector}</div>\
+             <div class=\"ca-seg\" role=\"group\" aria-label=\"Text\">{text}</div></fieldset>\
            <p class=\"ca-help\" id=\"ca-format-note\">{note}</p>\
+           <fieldset class=\"ca-group\" id=\"ca-size\"><legend>Target long edge · px</legend>\
+           <div class=\"ca-seg\">{sizes}</div>\
+           <p class=\"ca-help\">Rounds up to keep every mark whole.</p></fieldset>\
+           <label id=\"ca-alpha\"><input type=\"checkbox\" name=\"transparent\"> Transparent background</label>\
            <p class=\"ca-output\" id=\"ca-output\">Load an image to see the output size.</p>\
            <button type=\"button\" class=\"ca-download\" id=\"ca-download\" name=\"export\" disabled>Download PNG</button>\
+           <button type=\"button\" class=\"ca-secondary\" id=\"ca-proof\" aria-haspopup=\"dialog\" disabled>Preview file and size</button>\
            <div class=\"ca-copies\"><button type=\"button\" class=\"ca-secondary\" name=\"copy\" value=\"text\" disabled>Copy text</button>\
              <button type=\"button\" class=\"ca-secondary\" name=\"copy\" value=\"image\" disabled>Copy image</button></div>\
            <p class=\"ca-help\" id=\"ca-copy-note\" hidden></p>\
            <p class=\"ca-artifact\" id=\"ca-artifact\" hidden></p>\
-           <p class=\"ca-foot\">Files save to your browser's downloads folder.</p>\
          </div>",
+        images = formats(&FORMATS[..3]), vector = formats(&FORMATS[3..4]), text = formats(&FORMATS[4..]),
+        sizes = SIDES.map(|side| format!(r#"<label class="ca-seg-item"><input type="radio" name="size" value="{side}"><span>{side}</span></label>"#)).join(""),
         note = format_note(FORMATS[0]),
     )
 }
@@ -831,9 +931,7 @@ pub fn panel_markup() -> String {
         })
         .collect();
     let group = |range: std::ops::Range<usize>| -> String { TUNES[range].iter().map(|&t| tune_markup(t)).collect() };
-    // Brightness and contrast sit in the strip; the style's own knob goes
-    // in its options drawer with the rest of what the style offers.
-    let (tone, knob) = (group(TONE.start..TONE.end - 1), group(TONE.end - 1..TONE.end));
+    let tone = group(TONE);
     let (palette, advanced) = (group(PALETTE), group(ADVANCED));
     format!(
         "<div class=\"ca-tune\" role=\"group\" aria-label=\"Adjust\">\
@@ -844,23 +942,42 @@ pub fn panel_markup() -> String {
                inputmode=\"numeric\" aria-label=\"Columns value\" aria-describedby=\"ca-columns-hint\">\
              <p class=\"ca-hint\" id=\"ca-columns-hint\" aria-live=\"polite\"></p>\
            </div>\
-           {tone}\
-           <div class=\"ca-edited\" id=\"ca-edited\"><span class=\"ca-dot\" aria-hidden=\"true\"></span>\
-             <span id=\"ca-style-state\"></span>\
-             <button type=\"button\" class=\"ca-link\" id=\"ca-reset\" name=\"reset\" aria-disabled=\"true\">Reset</button></div>\
            <button type=\"button\" class=\"ca-more\" popovertarget=\"ca-options\">\
              <span id=\"ca-options-label\">Options</span><span class=\"ca-chev\" aria-hidden=\"true\"></span></button>\
          </div>\
+         <div class=\"ca-tools\" role=\"group\" aria-label=\"Explore\">\
+         <button name=\"undo\" id=\"ca-undo\" aria-keyshortcuts=\"Control+z Meta+z\" disabled>Undo</button>\
+         <button name=\"redo\" id=\"ca-redo\" disabled>Redo</button>\
+         <button name=\"suggest\" id=\"ca-suggest\" title=\"Suggest a style using this image\">Suggest</button>\
+         <button name=\"pin\" id=\"ca-pin\" title=\"Remember this version for comparison\">Pin A</button>\
+         <button name=\"compare\" id=\"ca-compare\" title=\"Swap with pinned version\" disabled>A/B</button>\
+         <button id=\"ca-original\" aria-pressed=\"false\" title=\"Hold to see the original (O)\">Original</button>\
+         <div class=\"ca-magnify\">\
+         <button name=\"zoom\" value=\"out\" aria-label=\"Zoom out\">−</button>\
+         <button name=\"zoom\" id=\"ca-fit\" value=\"fit\" aria-label=\"Fit image\">100%</button>\
+         <button name=\"zoom\" value=\"in\" aria-label=\"Zoom in\">+</button>\
+         </div></div>\
+         <input type=\"hidden\" name=\"gesture\" id=\"ca-gesture\">\
+         <input type=\"hidden\" name=\"original\" id=\"ca-source\">\
          <div class=\"ca-drawer ca-options\" id=\"ca-options\" popover aria-labelledby=\"ca-options-title\">\
-           <h2 class=\"ca-drawer-head\" id=\"ca-options-title\">Options</h2>\
+           <h2 class=\"ca-drawer-head\" ><span id=\"ca-options-title\">Options</span><button class=\"ca-link\" popovertarget=\"ca-options\" popovertargetaction=\"hide\">Done</button></h2>\
            <p class=\"ca-help\" id=\"ca-style-note\"></p>\
-           {knob}\
-           <fieldset class=\"ca-group\" data-when=\"choosing\"><legend>Mark</legend>\
-             <div class=\"ca-seg\">{marks}</div></fieldset>\
+           <div class=\"ca-edited\" id=\"ca-edited\"><span class=\"ca-dot\" aria-hidden=\"true\"></span>\
+             <span id=\"ca-style-state\"></span>\
+             <button type=\"button\" class=\"ca-link\" id=\"ca-reset\" name=\"reset\" aria-disabled=\"true\">Reset</button></div>\
+           <fieldset class=\"ca-group\" data-when=\"choosing\"><legend>Medium</legend>\
+             <div class=\"ca-seg ca-wrap\">{media}</div></fieldset>\
            <fieldset class=\"ca-group\" data-when=\"choosing\"><legend>Palette</legend>\
              <div class=\"ca-seg ca-wrap\">{colours}</div></fieldset>\
+           {tone}\
            {palette}\
+           <div class=\"ca-copies\">\
+           <button class=\"ca-secondary\" name=\"save-recipe\" id=\"ca-save-recipe\">Save recipe</button>\
+           <button class=\"ca-secondary\" name=\"apply-recipe\" id=\"ca-apply-recipe\" disabled>Apply recipe</button></div>\
+           <p class=\"ca-help\" id=\"ca-recipe-state\" role=\"status\">One recipe per style, saved in this browser.</p>\
            <details class=\"ca-advanced\" id=\"ca-advanced\"><summary>Advanced<span id=\"ca-advanced-changed\"></span></summary>\
+           <fieldset class=\"ca-group\" data-when=\"choosing\"><legend>Mark</legend>\
+             <div class=\"ca-seg\">{marks}</div></fieldset>\
              <div>{advanced}</div></details>\
          </div>\
          <fieldset class=\"ca-dock\"><legend class=\"ca-sr\">Style</legend>{styles}</fieldset>\
@@ -869,6 +986,7 @@ pub fn panel_markup() -> String {
            <button type=\"button\" class=\"ca-toast-close\" data-dismiss aria-label=\"Dismiss\">×</button></div>",
         lo = COLUMNS.start(),
         hi = COLUMNS.end(),
+        media = radio_options("medium", Look::ALL.map(Look::medium)),
         marks = radio_options("mark", MarkChoice::ALL.map(MarkChoice::name)),
         colours = radio_options("colour", COLOURS.map(ColorKind::name)),
     )
@@ -942,6 +1060,71 @@ mod tests {
     }
 
     #[test]
+    fn changing_medium_preserves_colour_tone_grain_and_columns() {
+        let (mut app, ctx) = loaded();
+        post(&mut app, &ctx, "style", "2");
+        post(&mut app, &ctx, "columns", "80");
+        post(&mut app, &ctx, "brightness", "0.21");
+        post(&mut app, &ctx, "grain", "0.34");
+        let palette = app.settings.color_kind;
+        for (index, medium) in Look::ALL.into_iter().enumerate() {
+            post(&mut app, &ctx, "medium", &index.to_string());
+            let s = app.settings;
+            assert_eq!(s.look, medium);
+            assert_eq!((s.color_kind, s.tone_brightness, s.grain, s.cols), (palette, 0.21, 0.34, 80));
+            assert!(recipe::decode(app.style, &recipe::encode(app.style, s)) == Some(s));
+        }
+    }
+
+    #[test]
+    fn dragging_retains_the_start_and_discards_intermediate_previews() {
+        let (mut app, ctx) = loaded();
+        post(&mut app, &ctx, "gesture", "true");
+        post(&mut app, &ctx, "columns", "90");
+        let retained = app.recent.bytes();
+        for value in ["104", "111", "133"] {
+            post(&mut app, &ctx, "columns", value);
+            assert_eq!(app.recent.bytes(), retained);
+        }
+        post(&mut app, &ctx, "gesture", "false");
+        post(&mut app, &ctx, "undo", "");
+        assert_eq!(app.grid.cols, 500);
+        post(&mut app, &ctx, "redo", "");
+        assert_eq!(app.grid.cols, 133);
+    }
+
+    #[test]
+    fn exploration_preserves_edits_and_groups_each_drag() {
+        let (mut app, ctx) = loaded();
+        for (key, value) in [("columns","64"), ("gesture","true"), ("brightness","0.1"),
+            ("brightness","0.2"), ("gesture","false"), ("undo","")] {
+            post(&mut app, &ctx, key, value);
+        }
+        assert_eq!(app.settings.tone_brightness, 0.0);
+        post(&mut app, &ctx, "redo", "");
+        let tuned = app.settings;
+        assert_eq!(tuned.tone_brightness, 0.2);
+        for (key,value) in [("pin",""), ("style","2"), ("columns","85"), ("compare","")] {
+            post(&mut app, &ctx, key, value);
+        }
+        assert!(app.settings == tuned);
+        post(&mut app, &ctx, "compare", "");
+        assert!(app.settings == Style::Terminal.settings(85));
+        post(&mut app, &ctx, "style", "0");
+        assert!(app.settings == Settings {cols:85, ..tuned});
+        post(&mut app, &ctx, "reset", "");
+        post(&mut app, &ctx, "undo", "");
+        assert_eq!(app.settings.tone_brightness, 0.2);
+        post(&mut app, &ctx, "contrast", "1.2");
+        post(&mut app, &ctx, "redo", "");
+        assert_eq!(app.settings.tone_contrast, 1.2);
+        app.set_source(banded(50,30), "new.jpg".into(), &ctx);
+        post(&mut app, &ctx, "undo", "");
+        assert_eq!(app.settings.tone_contrast, 1.2);
+        assert!(View::of(&app).reference.is_none());
+    }
+
+    #[test]
     fn choosing_a_style_resets_its_settings_but_keeps_detail_and_the_still() {
         let (mut app, ctx) = loaded();
         post(&mut app, &ctx, "columns", "240");
@@ -973,21 +1156,11 @@ mod tests {
     #[test]
     fn controls_the_style_does_not_offer_are_absent_and_ignored() {
         let (mut app, ctx) = loaded();
-        Look::InkPaper.apply(&mut app.settings);
-        let ink = app.settings;
-        post(&mut app, &ctx, "mark", "2");
-        post(&mut app, &ctx, "colour", "0");
         post(&mut app, &ctx, "texture", "0.1");
         post(&mut app, &ctx, "shift", "0.3");
-        assert!(app.settings == ink, "Ink has no mark, palette, texture or spectrum to change");
-        let view = View::of(&app);
-        assert_eq!((view.mark, view.colour), (None, None));
-        assert!(view.adjust.palette.contains(&Tune::Duo(Duo::Paper)));
-
-        post(&mut app, &ctx, "knob", "1.5");
-        assert_eq!(app.settings.ink_density, 1.5, "the knob moves the look's own field");
+        assert!(app.settings == Style::lead());
         post(&mut app, &ctx, "knob", "99");
-        assert_eq!(app.settings.ink_density, *Look::InkPaper.knob().1.end(), "clamped as the slider is");
+        assert_eq!(app.settings.contrast, 4.0);
         post(&mut app, &ctx, "brightness", "-9");
         assert_eq!(app.settings.tone_brightness, -0.5);
         post(&mut app, &ctx, "columns", "9000");
@@ -1001,7 +1174,7 @@ mod tests {
     fn adjust_shows_tone_then_the_palette_and_keeps_advanced_small() {
         let keys = |items: &[Tune]| items.iter().map(|i| i.key()).collect::<Vec<_>>();
         let colour = Adjust::of(&Style::Colour.settings(150));
-        assert_eq!(keys(&colour.tone), ["brightness", "contrast", "knob"]);
+        assert_eq!(keys(&colour.tone), ["brightness", "contrast", "knob", "grain"]);
         assert!(colour.palette.is_empty());
         assert_eq!(keys(&colour.advanced), ["auto-levels", "gamma", "invert"]);
         let spectrum = Adjust::of(&Style::Spectrum.settings(150));
@@ -1095,7 +1268,7 @@ mod tests {
         assert_eq!((ready.readiness, ready.open_label), (Readiness::Ready, "Replace"));
         assert!(ready.status.starts_with(&format!("photo.jpg · 500 × {} cells · Colour", app.grid.rows)), "{}", ready.status);
         assert!(ready.can_export());
-        assert_eq!(ready.output.as_deref(), Some(output_size(ExportKind::Png, app.grid.cols, app.grid.rows, Mark::Cells).as_str()));
+        assert_eq!(ready.output.as_deref(), Some(output_size(ExportKind::Png, app.grid.cols, app.grid.rows, Mark::Cells, app.side).as_str()));
         let (w, h) = io::output_px(app.grid.cols, app.grid.rows, Mark::Cells);
         assert_eq!(ready.output_short, Some(format!("{w}×{h}")));
         post(&mut app, &ctx, "format", "txt");
@@ -1110,9 +1283,9 @@ mod tests {
         for (style, cols) in [(Style::Colour, 150), (Style::AmberCrt, 137), (Style::Newsprint, 333), (Style::Colour, 700), (Style::Colour, 16)] {
             post(&mut app, &ctx, "style", &style_index(style));
             post(&mut app, &ctx, "columns", &cols.to_string());
-            let png = io::encode(ExportKind::Png, app.grid.cols, app.grid.rows, &app.grid.cells, app.settings.mark).unwrap();
+            let png = io::encode_at(ExportKind::Png, app.grid.cols, app.grid.rows, &app.grid.cells, app.settings.mark, app.side, false).unwrap();
             let (w, h) = image::load_from_memory(&png).unwrap().into_rgba8().dimensions();
-            assert_eq!(output_size(ExportKind::Png, app.grid.cols, app.grid.rows, app.settings.mark), format!("{w} × {h} px"), "{} at {cols}", style.name());
+            assert_eq!(output_size(ExportKind::Png, app.grid.cols, app.grid.rows, app.settings.mark, app.side), format!("{w} × {h} px"), "{} at {cols}", style.name());
             assert!(describe(ExportKind::Png, &png, app.grid.cols, app.grid.rows).starts_with(&format!("{w} × {h} px, ")));
         }
         assert_eq!(describe(ExportKind::Txt, &[0; 10], 4, 3), "4 × 3 characters, 10 B");
@@ -1136,7 +1309,8 @@ mod tests {
         assert!(view.notice.is_empty() && view.feedback == Some(Feedback::Error("Could not copy image.".into())));
         assert!(!view.saved, "an error outranks the last save");
         for kind in FORMATS {
-            assert!(!format_note(kind).to_lowercase().contains("transparen"), "mosaics are opaque");
+            app.format = kind;
+            assert_eq!(View::of(&app).supports_alpha(), matches!(kind, ExportKind::Png | ExportKind::Webp | ExportKind::Svg));
         }
         // Export is one click in the header; its drawer holds the copies.
         let head = head_markup();
@@ -1154,13 +1328,14 @@ mod tests {
         RgbaImage::from_fn(w, h, |x, y| Rgba([(x * 255 / w) as u8, (y * 255 / h) as u8, ((x ^ y) * 7 % 256) as u8, 255]))
     }
 
-    /// What export writes now, and what a fresh conversion of the still at
-    /// the current settings would write.
-    fn exported_and_fresh(app: &App) -> (Vec<u8>, Vec<u8>) {
+    // Cache correctness depends on the exact inputs to the encoder. Compare
+    // every cell here, and exercise the real encoder in the export tests.
+    fn check_export_grid(app: &App) {
         let (cols, rows, cells, mark) = app.export_grid(ExportKind::Png);
-        let shown = io::encode(ExportKind::Png, cols, rows, &cells, mark).unwrap();
-        let (cols, rows, cells) = crate::ascii::convert(app.source.as_ref().unwrap(), &app.settings);
-        (shown, io::encode(ExportKind::Png, cols, rows, &cells, app.settings.mark).unwrap())
+        let (w, h, fresh) = crate::ascii::convert(app.source.as_ref().unwrap(), &app.settings);
+        assert!(mark == app.settings.mark && (cols, rows) == (w,h));
+        assert_eq!(cells.len(), fresh.len());
+        assert!(cells.iter().zip(fresh).all(|(a,b)| a.ch == b.ch && a.color == b.color));
     }
 
     /// Settings seen on this still and the cells each produced.
@@ -1170,8 +1345,7 @@ mod tests {
     /// would, and it is the earlier result exactly when these settings were
     /// seen before. Returns whether it was a revisit.
     fn check(app: &App, seen: &mut Seen, step: &str) -> bool {
-        let (shown, fresh) = exported_and_fresh(app);
-        assert!(shown == fresh, "{step}: export differs from a fresh conversion");
+        check_export_grid(app);
         let before = seen.iter().find(|(s, _)| *s == app.settings);
         let revisit = before.is_some();
         match before {
@@ -1249,8 +1423,7 @@ mod tests {
                 let style = Style::ALL[i % Style::ALL.len()];
                 post(&mut app, &ctx, "style", &style_index(style));
                 post(&mut app, &ctx, "gamma", &format!("{}", 0.5 + i as f32 * 0.05));
-                let (shown, fresh) = exported_and_fresh(&app);
-                assert!(shown == fresh, "{} step {i} at budget {budget}", style.name());
+                check_export_grid(&app);
                 assert!(app.recent.bytes() <= budget, "{} kept at budget {budget}", app.recent.bytes());
             }
         }

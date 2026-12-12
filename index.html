@@ -5,7 +5,19 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="dark" />
     <meta name="theme-color" content="#121311" />
-    <title>Cosmic Archive - Ascii</title>
+    <title>Cosmic Archive · Image studio</title>
+    <meta name="description" content="Turn a photo into ASCII, stipple or newsprint. Compare styles and export images, vectors or text. Processing stays in your browser." />
+    <meta property="og:title" content="Cosmic Archive · ASCII image studio" />
+    <meta property="og:description" content="Eight ways to print a photo in characters, dots and lines. Try them on the opening artwork or bring your own." />
+    <meta property="og:type" content="website" />
+    <meta property="og:image" content="https://vedalkendev.github.io/ascii-image-generator/archive-card.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Cosmic Archive with a gold ringed planet rendered in blocks" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link data-trunk rel="copy-file" href="assets/orbit.svg" />
+    <link data-trunk rel="copy-file" href="assets/archive-card.png" />
+    <link rel="icon" type="image/svg+xml" href="orbit.svg" />
     <link data-trunk rel="copy-file" href="assets/IBMPlexMono-Regular.ttf" />
     <link data-trunk rel="copy-file" href="assets/IBMPlexMono-SemiBold.ttf" />
     <link data-trunk rel="copy-file" href="assets/IBMPlexMono-OFL.txt" />
@@ -30,7 +42,7 @@
         --selected: #1e1c15;
         --cream: #ece4cf;
         --sage: #8f9d86;
-        --dim: #5e665a;
+        --dim: #899280;
         --amber: #e9a23b;
         --amber-ink: #4a3410;
         --cyan: #62c3c0;
@@ -125,6 +137,9 @@
         box-sizing: border-box;
       }
       .ca-title {
+        display: flex;
+        align-items: center;
+        gap: 8px;
         flex: none;
         margin: 0;
         font-size: 13px;
@@ -261,13 +276,8 @@
         flex: 1 1 0;
         min-height: 0;
         display: flex;
-        transition: outline-color 160ms var(--ease-out);
-        outline: 1px dashed transparent;
-        outline-offset: -8px;
       }
-      #ca-app[data-drag] .ca-work {
-        outline-color: var(--amber);
-      }
+
       canvas {
         display: block;
         flex: 1 1 0;
@@ -531,7 +541,7 @@
         gap: 12px;
         padding: 14px;
         border: 1px solid var(--line);
-        background: rgba(24, 26, 23, 0.97);
+        background: var(--panel);
         color: var(--cream);
         scrollbar-color: var(--line) transparent;
         opacity: 1;
@@ -803,24 +813,11 @@
         color: var(--cream);
         font-weight: 600;
       }
-      [data-glyph="colour"] .ca-glyph,
-      [data-glyph="spectrum"] .ca-glyph {
-        background: linear-gradient(90deg, var(--amber), var(--cyan));
-        -webkit-background-clip: text;
-        background-clip: text;
-        color: transparent;
-      }
-      [data-glyph="spectrum"] .ca-glyph {
-        background-image: linear-gradient(90deg, var(--error), var(--amber), var(--sage), var(--cyan));
-      }
       [data-glyph="terminal"] .ca-glyph {
         color: var(--cyan);
       }
       [data-glyph="amber-crt"] .ca-glyph {
         color: var(--amber);
-      }
-      [data-glyph="scan"] .ca-glyph {
-        color: var(--sage);
       }
 
       /* Toast: what just finished, over the artwork. */
@@ -1003,6 +1000,92 @@
         #ca-send {
           display: none;
         }
+      }
+      .ca-tools {
+        display: flex;
+        align-items: center;
+        position: absolute;
+        top: 20px;
+        right: 20px;
+        z-index: 2;
+        background: var(--panel-glass);
+        border: 1px solid var(--line);
+        padding: 8px;
+        gap: 2px;
+      }
+      .ca-tools button {
+        border: 0;
+        background: transparent;
+        color: var(--cream);
+        padding: 0 9px;
+        min-height: 36px;
+        font-size: 11px;
+        white-space: nowrap;
+        transition: color 120ms, background-color 120ms;
+      }
+      .ca-tools button:disabled { color: var(--dim); }
+      .ca-tools button:active, .ca-tools [aria-pressed="true"] {
+        background: var(--selected);
+        color: var(--amber);
+      }
+      .ca-magnify { display: flex; margin-left: 4px; border-left: 1px solid var(--line); }
+      #ca-fit { min-width: 46px; color: var(--cyan); padding: 0 4px; }
+      #ca-suggest, #ca-compare:enabled { color: var(--cyan); }
+      #ca-original { touch-action: none; user-select: none; -webkit-touch-callout: none; }
+      #ca-app[data-immersive] .ca-tools { display: none; }
+      .ca-options { max-height: min(72dvh, calc(100dvh - 150px)); }
+      .ca-drawer > * { flex-shrink: 0; }
+      .ca-group .ca-help { margin-top: 6px; }
+      .ca-options .ca-drawer-head { display: flex; align-items: center; justify-content: space-between; }
+      #ca-alpha { display: flex; align-items: center; gap: 8px; min-height: 32px; }
+      .ca-drawer .ca-seg + .ca-seg { margin-top: 6px; }
+      .ca-drawer .ca-seg-item:has(input[name=medium]) { flex-basis: 24%; }
+      .ca-tools button:focus-visible { outline-offset: -2px; }
+      .ca-drawer .ca-secondary[aria-disabled=true] { color: var(--sage); }
+      .ca-drawer .ca-edited { justify-content: flex-start; }
+      @media (hover: hover) {
+        .ca-tools button:enabled:hover { background: var(--selected); }
+      }
+      @media (min-width: 760px) and (max-width: 920px) {
+        .ca-tools { padding: 8px 4px; right: 12px; gap: 0; }
+        .ca-tools button { padding: 0 5px; }
+        .ca-tune { padding-inline: 8px; gap: 8px; left: 12px; }
+        #ca-columns { width: 90px; }
+      }
+      @media (max-width: 759px) {
+        .ca-tools {
+          position: static;
+          order: 2;
+          border: 0;
+          border-top: 1px solid var(--line);
+          overflow-x: auto;
+          flex: none;
+          padding: 0 8px;
+          justify-content: safe center;
+          scrollbar-width: thin;
+        }
+        .ca-tools button { padding: 0 clamp(3px, 1.1vw, 7px); min-height: 40px; }
+        .ca-magnify { margin-left: 0; }
+        .ca-tools { gap: 0; }
+        .ca-tune { flex: none; padding: 8px 12px; gap: 8px; }
+        .ca-dock { flex: none; }
+        .ca-options {
+          inset: auto 8px 8px auto;
+          max-height: 44dvh;
+          width: min(370px, 100vw - 16px);
+          transform-origin: bottom;
+        }
+        .ca-work:has(.ca-options:popover-open) { padding-bottom: max(0px, calc(44dvh - 140px)); }
+        .ca-work:has(.ca-options:popover-open) :is(.ca-tune, .ca-dock, .ca-tools) { visibility: hidden; }
+        canvas { min-height: 80px; }
+        .ca-bar { gap: 6px; padding: 0 10px; }
+        .ca-replace { padding-inline: 4px; }
+        .ca-title { font-size: 11px; }
+        .ca-export { padding-inline: 8px; }
+      }
+      @media (max-width: 360px) {
+        .ca-dims { display: none; }
+        .ca-tools button { font-size: 10px; }
       }
       /* Extension install dialog. */
       .sx-close,
@@ -1341,6 +1424,265 @@
           padding: 10px 14px 14px;
         }
       }
+      /* Opening plate. The first rendered frame dismisses it immediately. */
+      .ca-boot, .ca-drop {
+        position: absolute;
+        inset: 0;
+        z-index: 4;
+        display: grid;
+        place-content: center;
+        justify-items: center;
+        gap: 12px;
+        background: var(--stage);
+        pointer-events: none;
+      }
+      .ca-boot { color: var(--sage); letter-spacing: .08em; }
+      .ca-boot svg { width: 112px; color: var(--amber); }
+      .ca-boot path { stroke-dasharray: 1; animation: orbit-trace 850ms var(--ease-out) both; }
+      @keyframes orbit-trace { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+      .ca-boot a { color: var(--cyan); pointer-events: auto; }
+      #ca-app:has(#ca-status:not([data-state="loading"])) .ca-boot { display: none; }
+      @media (prefers-reduced-motion: no-preference) {
+        #ca-app[data-intro] canvas { animation: plate-in 340ms var(--ease-out); }
+        @keyframes plate-in { from { opacity: .3; clip-path: inset(7% 0); } to { opacity: 1; clip-path: inset(0); } }
+      }
+      #ca-app:has(#ca-panel[data-demo]) #ca-state::before {
+        content: "Sample  /  ";
+        color: var(--amber);
+      }
+      @media (min-width: 1180px) {
+        #ca-panel[data-demo] #ca-original::after {
+          content: "Hold O";
+          display:inline-block;
+          padding:2px 4px;
+          margin-left:7px;
+          border:1px solid var(--line);
+          color:var(--sage);
+          font-size:10px;
+        }
+      }
+      .ca-replace {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        min-height: 32px;
+        padding-inline: 12px;
+        background: color-mix(in srgb, var(--cyan) 9%, var(--charcoal));
+        box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--cyan) 35%, transparent);
+      }
+      .ca-replace::before { content: "↑"; font-size: 15px; line-height: 1; }
+      .ca-replace:disabled::before { content: none; }
+      .ca-title { letter-spacing: -.03em; }
+      @media (min-width: 760px) {
+        .ca-bar { height: 52px; }
+        .ca-title { padding-right: 16px; border-right: 1px solid var(--line); }
+        .ca-replace { margin-left: 0; }
+      }
+      @media (max-width: 759px) {
+        .ca-replace { min-height: 36px; padding-inline: 9px; margin-left: auto; }
+        .ca-title { gap: 5px; }
+        .ca-title img { width: 21px; height: 21px; }
+      }
+      .ca-drop {
+        inset: 10px;
+        background: color-mix(in srgb, var(--stage) 86%, transparent);
+        border: 1px dashed var(--cyan);
+        visibility: hidden;
+        opacity: 0;
+        transition: opacity 120ms var(--ease-out), visibility 120ms;
+      }
+      .ca-drop strong { font-size: 16px; color: var(--cyan); }
+      .ca-drop span { color: var(--cream); }
+      #ca-app[data-drag] .ca-drop { visibility: visible; opacity: 1; }
+      #ca-app:has(#ca-panel[data-demo]) .ca-drop .replace,
+      #ca-app:not(:has(#ca-panel[data-demo])) .ca-drop .first { display: none; }
+      /* Each specimen is drawn on a 16px grid, independent of the upload. */
+      .ca-dock { scroll-padding-inline: 10px; }
+      .ca-style { gap: 9px; min-height: 36px; box-sizing: border-box; }
+      .ca-style .ca-glyph {
+        font-size: 0;
+        width: 16px;
+        height: 16px;
+        background-clip: border-box;
+        background-size: 100% 100%;
+        transition: translate 150ms var(--ease-out);
+      }
+      [data-glyph="colour"] .ca-glyph {
+        background: conic-gradient(var(--amber) 25%, var(--cream) 0 50%, var(--sage) 0 75%, var(--cyan) 0);
+      }
+      [data-glyph="spectrum"] .ca-glyph {
+        background: linear-gradient(90deg, var(--error) 25%, var(--amber) 0 50%, var(--sage) 0 75%, var(--cyan) 0);
+        mask: repeating-linear-gradient(90deg, black 0 3px, transparent 3px 4px);
+      }
+      :is([data-glyph="terminal"], [data-glyph="amber-crt"]) .ca-glyph {
+        font-size: 13px;
+        line-height: 16px;
+        font-weight: 600;
+        text-align: center;
+      }
+      [data-glyph="newsprint"] .ca-glyph {
+        background: conic-gradient(var(--cream) 25%, transparent 0 50%, var(--cream) 0 75%, transparent 0) 0 0 / 6px 6px;
+      }
+      [data-glyph="hatch"] .ca-glyph {
+        background: repeating-linear-gradient(-55deg, var(--sage) 0 2px, transparent 2px 5px);
+      }
+      [data-glyph="scan"] .ca-glyph {
+        background: repeating-linear-gradient(var(--cyan) 0 2px, transparent 2px 4px);
+      }
+      [data-glyph="stipple"] .ca-glyph {
+        background: radial-gradient(var(--cream) 1.2px, transparent 1.5px) 0 0 / 5px 5px;
+      }
+      .ca-style:has(input:checked) .ca-key { color: var(--amber); }
+      @media (hover:hover) {
+        .ca-style:hover .ca-glyph { translate: 0 -2px; }
+      }
+      .ca-style:active .ca-glyph { translate: 0 1px; }
+      /* Reserve a larger grab area without thickening the track. */
+      .ca-drawer input[type="range"] { min-height: 26px; }
+      input[type="range"]::-webkit-slider-thumb { transition: box-shadow 120ms var(--ease-out); }
+      input[type="range"]::-moz-range-thumb { transition: box-shadow 120ms var(--ease-out); }
+      input[type="range"]:is(:hover,:active)::-webkit-slider-thumb {
+        box-shadow: 0 0 0 4px color-mix(in srgb, var(--amber) 24%, transparent);
+      }
+      input[type="range"]:is(:hover,:active)::-moz-range-thumb {
+        box-shadow: 0 0 0 4px color-mix(in srgb, var(--amber) 24%, transparent);
+      }
+      input[type="number"] { caret-color: var(--cyan); font-variant-numeric: tabular-nums; }
+      .ca-cols:has(:active) #ca-columns-number { background: var(--selected); }
+      .ca-hint-key {
+        border: 1px solid var(--line);
+        background: transparent;
+        color: var(--sage);
+        width: 30px;
+        height: 30px;
+      }
+      .ca-hint-key:is(:hover,:focus-visible), .ca-bar:has(#ca-keys:popover-open) .ca-hint-key {
+        color: var(--cream);
+        border-color: var(--sage);
+      }
+      #ca-keys {
+        inset: 60px 20px auto auto;
+        width: min(320px, 100vw - 32px);
+        gap: 8px;
+      }
+      #ca-keys div { display: flex; align-items: center; justify-content: space-between; }
+      #ca-keys kbd { font: inherit; color: var(--amber); }
+      #ca-keys p { margin: 4px 0 0; color: var(--sage); }
+      #ca-keys h2 { margin: 0 0 6px; }
+      .ca-original-label {
+        display: none;
+        position: absolute;
+        left: 50%;
+        bottom: 96px;
+        translate: -50% 0;
+        padding: 6px 12px;
+        background: var(--cream);
+        color: var(--stage);
+        pointer-events: none;
+        font-weight: 600;
+      }
+      #ca-app:has(#ca-original[aria-pressed="true"]) .ca-original-label { display: block; }
+      #ca-app:has(#ca-original[aria-pressed="true"]) .ca-toast { visibility: hidden; }
+      #ca-fit { font-variant-numeric: tabular-nums; }
+      #ca-compare:enabled { background: color-mix(in srgb, var(--cyan) 9%, transparent); }
+      @media (max-width: 759px) {
+        .ca-original-label { bottom: 170px; }
+        .ca-hint-key { display: none; }
+      }
+      .ca-drawer { box-shadow: 0 12px 28px rgb(0 0 0 / .32); }
+      .ca-drawer-head { font-weight: 600; }
+      .ca-drawer .ca-group { padding-block: 3px; }
+      .ca-drawer .ca-seg-item:active { background: var(--selected); }
+      .ca-drawer, .ca-toast { overflow-wrap: anywhere; }
+      @media (max-width: 759px) {
+        .ca-options:not(:popover-open) { transform: translateY(10px); }
+        @starting-style {
+          .ca-options:popover-open { transform: translateY(10px); }
+        }
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        :where(.ca-bar, .ca-tools, .ca-tune, .ca-drawer) button:enabled {
+          transition: scale 120ms var(--ease-out), background-color 140ms var(--ease-out), color 140ms var(--ease-out);
+        }
+        :where(.ca-bar, .ca-tools, .ca-tune, .ca-drawer) button:enabled:active { scale: .97; }
+      }
+      #ca-export[aria-busy=true], #ca-download[aria-busy=true] { cursor: progress; }
+      .ca-toast { width: max-content; border-left: 2px solid var(--cyan); }
+      .ca-toast[data-tone=error] { border-left-color: var(--error); }
+      .ca-toast-close { min-width: 32px; min-height: 32px; }
+      #ca-toast-text a, #ca-artifact a { text-underline-offset: 3px; }
+      @media (max-width: 759px) {
+        .ca-toast { gap: 8px; max-width: calc(100% - 24px); padding: 6px 8px; }
+      }
+      @media (min-width: 760px) and (max-width: 1000px) {
+        .ca-bar { padding-inline: 12px; gap: 8px; }
+        .ca-dims { display: none; }
+        .ca-bar button { padding-inline: 7px; }
+        #ca-app:has(#ca-panel[data-demo]) #ca-status[data-state=ready] #ca-state {
+          font-size: 0;
+        }
+        #ca-app:has(#ca-panel[data-demo]) #ca-status[data-state=ready] #ca-state::before {
+          font-size: 11px;
+          content: "Sample";
+        }
+      }
+      @media (max-width: 540px) {
+        #ca-send { display: none; }
+        .ca-dims { display: none; }
+      }
+      @media (max-width: 350px) {
+        .ca-title img, .ca-replace::before { display: none; }
+        .ca-tools { padding-inline: 2px; }
+        .ca-tools button { padding-inline: 2px; }
+      }
+      @media (pointer: coarse) {
+        .ca-drawer input[type="number"], #ca-columns-number { font-size: 16px; }
+        .ca-seg-item, .ca-link { min-height: 36px; }
+        .ca-drawer input[type="range"] { min-height: 36px; }
+      }
+      @media (max-height: 500px) and (max-width: 759px) {
+        .ca-bar { height: 40px; }
+        .ca-dock, .ca-tune { padding-block: 2px; }
+        .ca-options { max-height: 65dvh; }
+      }
+      #ca-app[data-keyboard] *, #ca-app[data-keyboard] *::after {
+        transition-duration: 0s !important;
+        transition-delay: 0s !important;
+      }
+      @media (max-width: 540px) {
+        #ca-toast-text span { display: block; font-size: 11px; }
+        .ca-toast { width: calc(100% - 24px); }
+        .ca-toast-close { margin-left: auto; }
+      }
+      .ca-boot, .ca-drop { text-align: center; }
+      @media (max-width: 759px) {
+        #ca-panel[data-demo] ~ .ca-sample-tip {
+          display: block;
+          position: absolute;
+          top: 12px;
+          left: 50%;
+          translate: -50% 0;
+          color: var(--sage);
+          font-size: 11px;
+          white-space: nowrap;
+          pointer-events: none;
+        }
+      }
+      .ca-sample-tip { display: none; }
+      #ca-app:is([data-drag],[data-immersive],:has(.ca-drawer:popover-open),:has(.ca-toast:not([hidden],[data-gone]))) .ca-sample-tip { display: none; }
+      @media (max-height: 680px) {
+        .ca-work .ca-sample-tip { visibility: hidden; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        *, *::before, *::after {
+          transition: none !important;
+          animation: none !important;
+          scroll-behavior: auto !important;
+        }
+        .ca-style:hover .ca-glyph, .ca-style:active .ca-glyph { translate: none; }
+        input[type="range"]::-webkit-slider-thumb { transition: none; }
+        input[type="range"]::-moz-range-thumb { transition: none; }
+      }
       @media (prefers-reduced-motion: reduce) {
         .sx,
         .sx:not([open]) {
@@ -1386,14 +1728,28 @@
   <body>
     <div id="ca-app">
     <header class="ca-bar">
-      <h1 class="ca-title">Cosmic Archive</h1>
+      <h1 class="ca-title"><img src="orbit.svg" alt="" width="26" height="26">Cosmic Archive</h1>
       <p id="ca-status" role="status" data-state="loading">
         <span id="ca-state">Loading</span> <span id="ca-notice" class="ca-sr"></span>
       </p>
-      <button id="ca-open" class="ca-replace" type="button" name="open" disabled>Choose image</button>
-      <button id="ca-immersive" type="button" aria-pressed="false" aria-keyshortcuts="h">Hide UI</button>
-      <button id="ca-send" type="button" aria-haspopup="dialog" aria-controls="sx">Install ASCII ↗</button>
-      <div id="ca-head"></div>
+      <button id="ca-open" class="ca-replace" type="button" name="open" title="Open an image from your device or drop it on the artwork" disabled>Open image</button>
+      <button type="button" id="ca-studio" aria-haspopup="dialog" disabled>Studio</button>
+    <button id="ca-immersive" type="button" aria-pressed="false" aria-keyshortcuts="h">Hide UI</button>
+      <button id="ca-send" title="Install the Send to ASCII browser extension" type="button" aria-haspopup="dialog" aria-controls="sx">Install ASCII ↗</button>
+      <button type="button" class="ca-hint-key" aria-label="Keyboard shortcuts" aria-keyshortcuts="?" title="Keyboard shortcuts (?)" popovertarget="ca-keys">?</button>
+    <section id="ca-keys" class="ca-drawer" popover aria-labelledby="ca-keys-title">
+      <h2 class="ca-drawer-head" id="ca-keys-title">Keyboard shortcuts</h2>
+      <div>Select a style <kbd>1 – 8</kbd></div>
+      <div>Hold for original <kbd>O</kbd></div>
+      <div>Pan when zoomed <kbd>Space + drag</kbd></div>
+      <div>Reset slider <kbd>Alt + Home</kbd></div>
+      <div>Hide or show controls <kbd>H</kbd></div>
+      <div>Undo <kbd>Ctrl / ⌘ Z</kbd></div>
+      <div>Redo <kbd>Ctrl / ⌘ Shift Z</kbd></div>
+      <div>Close <kbd>Esc</kbd></div>
+      <p>Scroll to zoom. Double-click the artwork to zoom or fit, or a slider to reset it.</p>
+    </section>
+    <div id="ca-head"></div>
     </header>
     <main class="ca-work">
     <!-- Before the canvas: the canvas keeps Tab for itself, so anything after it is unreachable by keyboard. -->
@@ -1405,9 +1761,33 @@
       aria-label="Still image"
       accept="image/*,.svg,.png,.jpg,.jpeg,.webp,.gif,.bmp,.tif,.tiff"
     />
+    <div class="ca-drop" aria-hidden="true">
+      <strong class="first">Drop your first image</strong>
+      <strong class="replace">Drop to replace the image</strong>
+      <span>Keep the current style and settings</span>
+    </div>
+    <div class="ca-boot">
+      <svg viewBox="0 0 112 74" fill="none" aria-hidden="true">
+        <circle cx="56" cy="37" r="26" fill="currentColor"/>
+        <g transform="rotate(-24 56 37)">
+          <path d="M32 27C-10 31 -4 50 56 50S122 31 80 27" pathLength="1" stroke="var(--stage)" stroke-width="8"/>
+          <path d="M32 27C-10 31 -4 50 56 50S122 31 80 27" pathLength="1" stroke="var(--cream)" stroke-width="2"/>
+        </g>
+      </svg>
+      <span>Opening the studio…</span>
+      <a id="ca-retry" href="" hidden>Taking too long? Reload</a>
+      <noscript>Enable JavaScript to open the editor.</noscript>
+    </div>
     <canvas id="the_canvas_id" aria-label="Archive preview"></canvas>
+    <span class="ca-sample-tip">Swipe styles · Hold Original to compare</span>
+    <span class="ca-original-label" aria-hidden="true">Original</span>
     </main>
     </div>
+    <dialog id="file-proof" aria-labelledby="proof-title">
+      <form method="dialog"><strong id="proof-title">File preview</strong><button autofocus>Close</button></form>
+      <section></section>
+      <footer><output aria-live="polite"></output><a hidden>Download file</a></footer>
+    </dialog>
     <dialog id="sx" class="sx" aria-labelledby="sx-title" data-browser="chromium">
       <div class="sx-head">
         <svg viewBox="0 0 16 16" aria-hidden="true" shape-rendering="crispEdges">
@@ -1425,8 +1805,8 @@
       </div>
       <div class="sx-body">
         <p class="sx-lede">
-          The Send to ASCII extension adds a right-click item to images on any page. Where a site blocks that menu,
-          click its toolbar button and pick the image instead. It opens here, in this tab.
+          Right-click an image and choose <strong>Send to ASCII</strong> to open it here.
+          If a site hides that menu, use the extension’s image picker.
         </p>
 
         <p class="sx-label" id="sx-browser-label">Your browser</p>
@@ -1441,21 +1821,21 @@
         </p>
 
         <ol class="sx-steps">
-          <li data-for="chromium"><p>Download the ZIP below and unzip it. Keep the folder somewhere it will stay; the browser loads it from there.</p></li>
+          <li data-for="chromium"><p>Unzip the download and keep the folder in a permanent location.</p></li>
           <li data-for="chromium">
-            <p>Open the extensions page in a new tab. <em>Browsers block links to it, so paste it.</em></p>
+            <p>Paste this address into a new tab.</p>
             <div class="sx-url"><code>chrome://extensions</code><button class="sx-copy" type="button" data-copy="chrome://extensions">Copy</button></div>
           </li>
           <li data-for="chromium"><p>Turn on <strong>Developer mode</strong>, top right.</p></li>
           <li data-for="chromium"><p>Choose <strong>Load unpacked</strong> and select the unzipped <code>send-to-ascii-chromium</code> folder.</p></li>
           <li data-for="firefox"><p>Download the ZIP below. Leave it zipped.</p></li>
           <li data-for="firefox">
-            <p>Open the debugging page in a new tab. <em>Firefox blocks links to it, so paste it.</em></p>
+            <p>Paste this address into a new tab.</p>
             <div class="sx-url"><code>about:debugging#/runtime/this-firefox</code><button class="sx-copy" type="button" data-copy="about:debugging#/runtime/this-firefox">Copy</button></div>
           </li>
           <li data-for="firefox"><p>Choose <strong>Load Temporary Add-on</strong> and select the ZIP.</p></li>
           <li data-for="firefox"><p>Allow it on this site if Firefox asks. Its toolbar menu has the button.</p></li>
-          <li data-for="chromium firefox"><p>Right-click an image anywhere and choose <strong>Send to ASCII</strong>. Or press <code id="sx-keys">Alt+Shift+A</code> and click one.</p></li>
+          <li data-for="chromium firefox"><p>To use the picker, press <code id="sx-keys">Alt+Shift+A</code> and click an image.</p></li>
         </ol>
 
         <a class="sx-download" id="sx-download" href="downloads/send-to-ascii-chromium.zip" download>
@@ -1463,9 +1843,7 @@
           <span><span id="sx-download-size">21 KB</span><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v8M2.5 5.5 6 9l3.5-3.5M1 11h10" fill="none" stroke="currentColor" stroke-width="1.5" /></svg></span>
         </a>
         <p class="sx-note" data-for="firefox">
-          A permanent Firefox install needs a copy signed by Mozilla, which this one is not yet. Developer Edition,
-          Nightly and ESR can keep it after setting <code>xpinstall.signatures.required</code> to false in
-          <code>about:config</code>. Zen is built on Firefox but has not been tested here.
+          This ZIP is unsigned. Firefox and Zen users need to reload it after restarting the browser.
         </p>
         <p class="sx-note" data-for="chromium">
           Chrome may remind you that developer extensions are on. That is expected for a build from outside the store.
@@ -1518,7 +1896,7 @@
           } else if (browser === "firefox") {
             tone = "warn";
             title = "Temporary install";
-            body = "Firefox removes unsigned add-ons when it restarts, so you load it again after each restart.";
+            body = "Keep the ZIP file so you can reload it after restarting.";
           } else {
             tone = "warn";
             title = "Developer install";
@@ -1588,6 +1966,41 @@
       (() => {
         const app = document.getElementById("ca-app");
         const panel = document.getElementById("ca-panel");
+        const status = document.getElementById("ca-status");
+        const ready = new MutationObserver(() => {
+          if (status.dataset.state === "loading") return;
+          ready.disconnect();
+          clearTimeout(slow);
+          if (status.dataset.state === "ready" && panel.hasAttribute("data-demo")) {
+            app.setAttribute("data-intro", "");
+            setTimeout(() => app.removeAttribute("data-intro"), 360);
+          }
+        });
+        ready.observe(status, {attributes:true, attributeFilter:["data-state"]});
+        const slow = setTimeout(() => {
+          document.getElementById("ca-retry").hidden = false;
+        }, 12000);
+        // Keyboard shortcuts, Suggest and history can all select an offscreen style.
+        function revealStyle() {
+          const dock = panel.querySelector(".ca-dock");
+          const chosen = dock?.querySelector(".ca-style:has(input:checked)");
+          if (!chosen || !dock.clientWidth) return;
+          const item = chosen.getBoundingClientRect(), frame = dock.getBoundingClientRect();
+          if (item.left < frame.left || item.right > frame.right) {
+            dock.scrollLeft += item.left - frame.left - 8;
+          }
+        }
+        new MutationObserver(revealStyle).observe(panel, {attributeFilter:["data-style"]});
+        window.addEventListener("resize", revealStyle);
+        const keys = document.getElementById("ca-keys");
+        window.addEventListener("keydown", event => {
+          if (event.key !== "?" || event.repeat || event.ctrlKey || event.metaKey ||
+              event.altKey || typing(event.target) || document.querySelector("dialog[open]")) return;
+          event.preventDefault();
+          keys.togglePopover();
+        }, true);
+        window.addEventListener("keydown", () => app.setAttribute("data-keyboard", ""), true);
+        window.addEventListener("pointerdown", () => app.removeAttribute("data-keyboard"), true);
         const hide = document.getElementById("ca-immersive");
         const typing = (el) =>
           el instanceof HTMLElement &&
@@ -1599,6 +2012,86 @@
           window.dispatchEvent(new Event("resize"));
         };
         hide.addEventListener("click", () => setImmersive(!app.hasAttribute("data-immersive")));
+        panel.addEventListener("toggle", event => {
+          if (event.target.id === "ca-options") {
+            event.target.scrollTop = 0;
+            window.dispatchEvent(new Event("resize"));
+          }
+        }, true);
+        const sendFlag = (id, on) => {
+          const field = document.getElementById(id);
+          if (!field) return;
+          field.value = String(on);
+          field.dispatchEvent(new Event("change", { bubbles: true }));
+        };
+        // Discard superseded drag positions. On release, commit immediately
+        // so the last change and the undo boundary reach Rust in order.
+        let pendingRange;
+        let tick;
+        function flushRange() {
+          clearTimeout(tick);
+          tick = null;
+          const range = pendingRange;
+          pendingRange = null;
+          if (range) {
+            range.field.value = range.value;
+            range.field.dispatchEvent(new Event("input", {bubbles:true}));
+          }
+        }
+        panel.addEventListener("input", event => {
+          const field = event.target;
+          if (!event.isTrusted || drag === null || field.type !== "range") return;
+          event.stopPropagation();
+          pendingRange = {field, value:field.value};
+          const number = panel.querySelector('input[type="number"][name="' + field.name + '"]');
+          if (number) number.value = field.value;
+          const value = (field.valueAsNumber - Number(field.min)) / (Number(field.max) - Number(field.min));
+          field.style.setProperty("--fill", (100 * value) + "%");
+          if (!tick) tick = setTimeout(flushRange, 40);
+        }, true);
+        let drag = null;
+        let original = false;
+        const showSource = (on) => {
+          if (original === on) return;
+          original = on;
+          sendFlag("ca-source", on);
+        };
+        panel.addEventListener("pointerdown", (event) => {
+          if (event.button !== 0) return;
+          if (event.target.id === "ca-original") {
+            event.target.setPointerCapture(event.pointerId);
+            showSource(true);
+          } else if (event.target.matches('input[type="range"]')) {
+            drag = event.pointerId;
+            sendFlag("ca-gesture", true);
+          }
+        });
+        const release = (event) => {
+          if (drag !== null && (event.type === "blur" || event.pointerId === drag)) {
+            flushRange();
+            sendFlag("ca-gesture", false);
+            drag = null;
+          }
+          showSource(false);
+        };
+        for (const type of ["pointerup", "pointercancel"]) window.addEventListener(type, release, true);
+        // A canvas losing focus to a slider is the start of a drag.
+        window.addEventListener("blur", release);
+        panel.addEventListener("click", (event) => {
+          if (event.target.id === "ca-original" && event.detail === 0) showSource(!original);
+        });
+        window.addEventListener("keyup", (event) => {
+          if (event.key.toLowerCase() === "o") showSource(false);
+        }, true);
+        window.addEventListener("keydown", (event) => {
+          if (typing(event.target) || document.querySelector("dialog[open]")) return;
+          const key = event.key.toLowerCase();
+          if ((event.metaKey || event.ctrlKey) && (key === "z" || key === "y")) {
+            event.preventDefault();
+            document.getElementById(event.shiftKey || key === "y" ? "ca-redo" : "ca-undo")?.click();
+          }
+          if (key === "o" && !event.altKey && !event.ctrlKey && !event.metaKey) showSource(true);
+        }, true);
         window.addEventListener("keydown", (event) => {
           if (event.metaKey || event.ctrlKey || event.altKey || typing(event.target)) return;
           if (document.querySelector("dialog[open], .ca-drawer:popover-open")) return;
@@ -1606,7 +2099,7 @@
             setImmersive(false);
           } else if (event.key === "h" || event.key === "H") {
             setImmersive(!app.hasAttribute("data-immersive"));
-          } else if (/^[1-9]$/.test(event.key)) {
+          } else if (/^[1-8]$/.test(event.key)) {
             const style = panel.querySelectorAll('input[name="style"]')[Number(event.key) - 1];
             if (!style) return;
             style.click();
@@ -1617,24 +2110,31 @@
         }, { capture: true });
 
         let timer = 0;
-        let held = false;
+        let hovered = false;
+        let focused = false;
         const toast = () => document.getElementById("ca-toast");
         const arm = () => {
           clearTimeout(timer);
           const el = toast();
-          if (!el || el.hidden || held || el.dataset.tone === "error") return;
+          if (!el || el.hidden || hovered || focused || el.dataset.tone === "error") return;
           timer = setTimeout(() => el.setAttribute("data-gone", ""), 5000);
         };
         new MutationObserver((changes) => {
           if (changes.some((c) => c.target.id === "ca-toast" && c.attributeName === "data-key")) {
-            toast()?.removeAttribute("data-gone");
+            const el = toast();
+            if (!el) return;
+            el.removeAttribute("data-gone");
+            hovered = el.matches(":hover");
+            focused = el.matches(":focus-within");
             arm();
           }
         }).observe(panel, { subtree: true, attributes: true, attributeFilter: ["data-key"] });
         const hold = (on) => (event) => {
           if (!event.target.closest?.("#ca-toast")) return;
-          held = on;
-          on ? clearTimeout(timer) : arm();
+          if (event.relatedTarget instanceof Node && toast().contains(event.relatedTarget)) return;
+          if (event.type.startsWith("focus")) focused = on;
+          else hovered = on;
+          arm();
         };
         panel.addEventListener("pointerover", hold(true));
         panel.addEventListener("pointerout", hold(false));
@@ -1645,19 +2145,20 @@
           const el = toast();
           const inside = el.contains(document.activeElement);
           el.setAttribute("data-gone", "");
-          held = false;
+          hovered = focused = false;
           if (inside) document.getElementById("ca-export")?.focus();
         });
 
         let depth = 0;
-        const files = (event) => event.dataTransfer?.types?.includes("Files");
+        const files = (event) => event.dataTransfer?.types?.some(type =>
+          ["Files", "text/uri-list", "text/x-moz-url", "text/html"].includes(type));
         window.addEventListener("dragenter", (event) => {
           if (files(event) && depth++ === 0) app.setAttribute("data-drag", "");
         });
         window.addEventListener("dragleave", () => {
           if (depth > 0 && --depth === 0) app.removeAttribute("data-drag");
         });
-        for (const type of ["drop", "dragend"]) {
+        for (const type of ["drop", "dragend", "blur"]) {
           window.addEventListener(type, () => {
             depth = 0;
             app.removeAttribute("data-drag");
@@ -1665,6 +2166,10 @@
         }
       })();
     </script>
+    <link data-trunk rel="copy-dir" href="studio" />
+    <link rel="stylesheet" href="studio/studio.css" />
+    <script type="module" src="studio/finish.js"></script>
+    <script type="module" src="studio/studio.js"></script>
     <link data-trunk rel="rust" data-wasm-opt="0" />
   </body>
 </html>

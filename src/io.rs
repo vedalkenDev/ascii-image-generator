@@ -13,6 +13,7 @@ pub const MAX_SIDE: u32 = 2048;
 /// stills are not 8px stamps and 400-col stills are not hairline gaps.
 /// The theater fills a retina window at 1800-2800 device px, so the export
 /// is at least as sharp: 400-col Chars get 8x16 px glyphs, not 4x8.
+#[cfg(test)]
 const EXPORT_SIDE: u32 = 3200;
 /// Refuse an in-process full decode above this (RGBA would exceed ~64 MiB).
 const MAX_DECODE_PIXELS: u64 = 16 * 1024 * 1024;
@@ -251,11 +252,29 @@ pub fn to_txt(cols: u32, rows: u32, grid: &[Cell]) -> String {
 }
 
 /// The exact pixel size a raster export of this grid is written at.
+#[cfg(test)]
 pub fn output_px(cols: u32, rows: u32, mark: Mark) -> (u32, u32) {
     let (cw, ch) = cell_px(cols, rows, mark);
     (cols.max(1) * cw, rows.max(1) * ch)
 }
 
+/// Whole-cell dimensions near the requested long side, without cropping marks.
+pub fn output_px_at(cols: u32, rows: u32, mark: Mark, side: u32) -> (u32, u32) {
+    let (cw, ch) = cell_px_at(cols, rows, mark, side);
+    (cols.max(1).saturating_mul(cw), rows.max(1).saturating_mul(ch))
+}
+
+fn cell_px_at(cols: u32, rows: u32, mark: Mark, side: u32) -> (u32, u32) {
+    let aspect = match mark {
+        Mark::Cells => 1.0,
+        Mark::Chars => crate::ascii::CHAR_ASPECT as f64,
+    };
+    let span = (cols.max(1) as f64).max(rows.max(1) as f64 / aspect);
+    let cw = (side.max(1) as f64 / span).ceil().max(1.0) as u32;
+    (cw, (cw as f64 / aspect).round().max(1.0) as u32)
+}
+
+#[cfg(test)]
 pub fn cell_px(cols: u32, rows: u32, mark: Mark) -> (u32, u32) {
     let cols = cols.max(1);
     let _rows = rows.max(1);
@@ -271,100 +290,46 @@ pub fn cell_px(cols: u32, rows: u32, mark: Mark) -> (u32, u32) {
     }
 }
 
+#[cfg(test)]
 pub fn to_svg(cols: u32, rows: u32, grid: &[Cell], mark: Mark) -> String {
     svg_at(cols, rows, grid, mark, cell_px(cols, rows, mark))
 }
 
+#[cfg(test)]
 fn svg_at(cols: u32, rows: u32, grid: &[Cell], mark: Mark, (cw, ch): (u32, u32)) -> String {
-    if grid.first().is_some_and(|c| c.ink.is_some()) {
-        return paper_svg(cols, rows, grid, cw, ch);
-    }
+    svg_with_background(cols, rows, grid, mark, (cw, ch), false)
+}
+
+fn svg_with_background(cols: u32, rows: u32, grid: &[Cell], mark: Mark, (cw, ch): (u32, u32), transparent: bool) -> String {
     match mark {
-        Mark::Cells => svg_rects(cols, rows, grid, cw, ch),
-        Mark::Chars => svg_text_rows(cols, rows, grid, cw, ch),
+        Mark::Cells => svg_rects(cols, rows, grid, cw, ch, transparent),
+        Mark::Chars => svg_text_rows(cols, rows, grid, cw, ch, transparent),
     }
-}
-
-fn paper_svg(cols: u32, rows: u32, grid: &[Cell], cw: u32, ch: u32) -> String {
-    let paper = grid[0].ink.unwrap().paper;
-    let (w, h) = (cols * cw, rows * ch);
-    let mut out = format!("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}\" height=\"{h}\" viewBox=\"0 0 {w} {h}\">\n<rect width=\"{w}\" height=\"{h}\" fill=\"{}\"/>\n", fill_attr(paper));
-    for (i, cell) in grid.iter().enumerate() {
-        if let Some([x, y, rx, ry]) = paper_ellipse(i, cols, cell, cw, ch) {
-            out.push_str(&format!("<ellipse cx=\"{x:.3}\" cy=\"{y:.3}\" rx=\"{rx:.3}\" ry=\"{ry:.3}\" fill=\"{}\"/>\n",
-                fill_attr(cell.color)));
-        }
-    }
-    out.push_str("</svg>\n");
-    out
-}
-
-/// A cell's ink dot in raster pixels, rounded to the three decimals the SVG
-/// writes, so the SVG and the direct raster draw the same ellipse.
-fn paper_ellipse(i: usize, cols: u32, cell: &Cell, cw: u32, ch: u32) -> Option<[f32; 4]> {
-    let (x, y, r) = crate::ascii::paper_dot(i, cols, cell.ink?.deposit)?;
-    let milli = |v: f32| ((v as f64 * 1000.0).round() / 1000.0) as f32;
-    Some([milli(x * cw as f32), milli(y * ch as f32), milli(r * cw as f32), milli(r * ch as f32)])
-}
-
-/// Ink on paper drawn straight into a pixmap: the ellipses `paper_svg`
-/// writes, built into the same curves usvg builds and filled the way resvg
-/// fills them, without writing and parsing hundreds of thousands of elements.
-fn paper_raster(cols: u32, rows: u32, grid: &[Cell], (cw, ch): (u32, u32)) -> RgbaImage {
-    let paper = grid[0].ink.expect("an ink grid").paper;
-    let (w, h) = (cols * cw, rows * ch);
-    let mut pixmap = tiny_skia::Pixmap::new(w, h).expect("non-empty paper raster");
-    pixmap.fill(tiny_skia::Color::from_rgba8(paper[0], paper[1], paper[2], 255));
-    let mut paint = tiny_skia::Paint::default();
-    for (i, cell) in grid.iter().enumerate() {
-        let Some([x, y, rx, ry]) = paper_ellipse(i, cols, cell, cw, ch) else { continue; };
-        let mut path = tiny_skia::PathBuilder::new();
-        push_ellipse(&mut path, x, y, rx, ry);
-        let Some(path) = path.finish() else { continue; };
-        paint.set_color_rgba8(cell.color[0], cell.color[1], cell.color[2], 255);
-        pixmap.fill_path(&path, &paint, tiny_skia::FillRule::Winding, tiny_skia::Transform::identity(), None);
-    }
-    pixmap_to_rgba(pixmap).expect("pixmap sized to the raster")
-}
-
-/// usvg's `<ellipse>` outline: four SVG arcs as kurbo cubics at its tolerance.
-fn push_ellipse(path: &mut tiny_skia::PathBuilder, cx: f32, cy: f32, rx: f32, ry: f32) {
-    path.move_to(cx + rx, cy);
-    for to in [(cx, cy + ry), (cx - rx, cy), (cx, cy - ry), (cx + rx, cy)] {
-        let Some(from) = path.last_point() else { return; };
-        let arc = kurbo::SvgArc {
-            from: kurbo::Point::new(from.x as f64, from.y as f64),
-            to: kurbo::Point::new(to.0 as f64, to.1 as f64),
-            radii: kurbo::Vec2::new(rx as f64, ry as f64),
-            x_rotation: 0.0,
-            large_arc: false,
-            sweep: true,
-        };
-        match kurbo::Arc::from_svg_arc(&arc) {
-            Some(arc) => arc.to_cubic_beziers(0.1, |p1, p2, p| {
-                path.cubic_to(p1.x as f32, p1.y as f32, p2.x as f32, p2.y as f32, p.x as f32, p.y as f32)
-            }),
-            None => path.line_to(to.0, to.1),
-        }
-    }
-    path.close();
 }
 
 fn fill_attr(c: [u8; 3]) -> String {
     format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])
 }
 
+#[cfg(test)]
 fn svg_open(w: u32, h: u32) -> String {
+    svg_open_at(w, h, false)
+}
+
+fn svg_open_at(w: u32, h: u32, transparent: bool) -> String {
+    if transparent {
+        return format!("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}\" height=\"{h}\" viewBox=\"0 0 {w} {h}\">\n");
+    }
     format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}\" height=\"{h}\" viewBox=\"0 0 {w} {h}\">\n\
          <rect width=\"{w}\" height=\"{h}\" fill=\"#050508\"/>\n"
     )
 }
 
-fn svg_rects(cols: u32, rows: u32, grid: &[Cell], cw: u32, ch: u32) -> String {
+fn svg_rects(cols: u32, rows: u32, grid: &[Cell], cw: u32, ch: u32, transparent: bool) -> String {
     let w = cols * cw;
     let h = rows * ch;
-    let mut out = svg_open(w, h);
+    let mut out = svg_open_at(w, h, transparent);
     for y in 0..rows {
         let row = (y * cols) as usize;
         let mut x = 0u32;
@@ -418,11 +383,11 @@ fn glyph_group(cw: u32, ch: u32) -> (String, f32, f32) {
     (open, stretch, MONO_ASCENT * fs)
 }
 
-fn svg_text_rows(cols: u32, rows: u32, grid: &[Cell], cw: u32, ch: u32) -> String {
+fn svg_text_rows(cols: u32, rows: u32, grid: &[Cell], cw: u32, ch: u32, transparent: bool) -> String {
     let w = cols * cw;
     let h = rows * ch;
     let (group, stretch, baseline) = glyph_group(cw, ch);
-    let mut out = svg_open(w, h);
+    let mut out = svg_open_at(w, h, transparent);
     out.push_str(&group);
     for y in 0..rows {
         let row = (y * cols) as usize;
@@ -495,63 +460,13 @@ pub fn to_ansi(cols: u32, rows: u32, grid: &[Cell]) -> String {
     out
 }
 
+#[cfg(test)]
 pub fn mosaic_rgba(cols: u32, rows: u32, grid: &[Cell], mark: Mark) -> RgbaImage {
-    if grid.first().is_some_and(|c| c.ink.is_some()) {
-        return paper_raster(cols, rows, grid, cell_px(cols, rows, mark));
-    }
     match mark {
         Mark::Chars => stamp_glyphs(cols, rows, grid)
             .unwrap_or_else(|_| mosaic_cells(cols, rows, grid, mark)),
         Mark::Cells => mosaic_cells(cols, rows, grid, mark),
     }
-}
-
-/// Ink on paper for the screen, `max_side` pixels on its long side: the
-/// export's dots at the same centres and radii, each spread over the pixels
-/// it covers by its distance to the edge and scaled so it lays down exactly
-/// its own area of ink. Linear in the dots, so a 400-column still redraws
-/// on every settings change instead of rasterizing the 3200 px export.
-pub fn paper_rgba_fit(cols: u32, rows: u32, grid: &[Cell], max_side: u32) -> RgbaImage {
-    let (cols, rows) = (cols.max(1), rows.max(1));
-    let scale = max_side.max(1) as f32 / cols.max(rows) as f32;
-    let (w, h) = ((cols as f32 * scale).round().max(1.0) as u32, (rows as f32 * scale).round().max(1.0) as u32);
-    let (sx, sy) = (w as f32 / cols as f32, h as f32 / rows as f32);
-    let paper = grid.first().and_then(|c| c.ink).map_or([0; 3], |ink| ink.paper);
-    let mut img = RgbaImage::from_pixel(w, h, image::Rgba([paper[0], paper[1], paper[2], 255]));
-    let mut cover: Vec<(usize, f32)> = Vec::new();
-    for (i, cell) in grid.iter().enumerate() {
-        let Some(ink) = cell.ink else { continue; };
-        let Some((x, y, r)) = crate::ascii::paper_dot(i, cols, ink.deposit) else { continue; };
-        let (cx, cy, rx, ry) = (x * sx, y * sy, r * sx, r * sy);
-        let (x0, x1) = ((cx - rx - 0.5).floor() as i64, (cx + rx + 0.5).ceil() as i64);
-        let (y0, y1) = ((cy - ry - 0.5).floor() as i64, (cy + ry + 0.5).ceil() as i64);
-        let edge = rx.min(ry);
-        cover.clear();
-        // The whole dot counts toward its ink, so a dot cut by the frame
-        // stays as dark as the export's instead of piling into what is left.
-        let mut total = 0.0;
-        for py in y0..y1 {
-            for px in x0..x1 {
-                let (dx, dy) = ((px as f32 + 0.5 - cx) / rx, (py as f32 + 0.5 - cy) / ry);
-                let c = (0.5 - ((dx * dx + dy * dy).sqrt() - 1.0) * edge).clamp(0.0, 1.0);
-                total += c;
-                if c > 0.0 && (0..w as i64).contains(&px) && (0..h as i64).contains(&py) {
-                    cover.push((py as usize * w as usize + px as usize, c));
-                }
-            }
-        }
-        if total <= 0.0 { continue; }
-        let gain = std::f32::consts::PI * rx * ry / total;
-        let pixels: &mut [u8] = img.as_mut();
-        for &(at, c) in &cover {
-            let a = (c * gain).min(1.0);
-            let dst = &mut pixels[at * 4..at * 4 + 3];
-            for (d, s) in dst.iter_mut().zip(cell.color) {
-                *d = (*d as f32 + (s as f32 - *d as f32) * a).round() as u8;
-            }
-        }
-    }
-    img
 }
 
 /// Flat Cells drawn at exactly `w` x `h` pixels, each pixel blending every
@@ -560,9 +475,41 @@ pub fn paper_rgba_fit(cols: u32, rows: u32, grid: &[Cell], max_side: u32) -> Rgb
 /// not a whole number of pixels per cell, and those slow bands beat against
 /// dots and dither as a plaid.
 pub fn cells_rgba_at(cols: u32, rows: u32, grid: &[Cell], w: u32, h: u32) -> RgbaImage {
+    area_preview(cols, rows, grid, w, h, None)
+}
+
+/// A subpixel character cannot carry a legible outline. Measure each glyph
+/// once using the export font, then filter its average ink over the viewport.
+pub fn small_chars(cols: u32, rows: u32, grid: &[Cell], w: u32, h: u32) -> RgbaImage {
+    static COVER: std::sync::OnceLock<[f32; 133]> = std::sync::OnceLock::new();
+    let cover = COVER.get_or_init(|| {
+        let glyphs = (0..128).map(|i| if i < 32 || i == 127 { ' ' } else { i as u8 as char })
+            .chain(['░','▒','▓','█',crate::ascii::STIPPLE_DOT])
+            .map(|ch| Cell { ch, color: [255;3] }).collect::<Vec<_>>();
+        let mut areas = [0.0; 133];
+        if let Ok(atlas) = stamp_glyphs_at(133, 1, &glyphs, (8,16), true) {
+            for (x, _, pixel) in atlas.enumerate_pixels() {
+                areas[x as usize / 8] += pixel[3] as f32 / (128.0 * 255.0);
+            }
+        }
+        areas
+    });
+    area_preview(cols, rows, grid, w, h, Some(cover))
+}
+
+fn area_preview(cols: u32, rows: u32, grid: &[Cell], w: u32, h: u32, glyphs: Option<&[f32; 133]>) -> RgbaImage {
     let (cols, rows, w, h) = (cols.max(1), rows.max(1), w.max(1), h.max(1));
     let (xs, ys) = (coverage(cols, w), coverage(rows, h));
-    let ground = [0x05, 0x05, 0x08].map(|v: u8| v as f32);
+    // A subpixel glyph contributes light in proportion to its covered area.
+    // Averaging encoded sRGB values makes thin letters almost disappear.
+    // Keep pixel-art and dot filtering unchanged.
+    use eframe::egui::ecolor::{gamma_u8_from_linear_f32, linear_f32_from_gamma_u8};
+    static LINEAR: std::sync::OnceLock<[f32; 256]> = std::sync::OnceLock::new();
+    static SRGB: std::sync::OnceLock<[u8; 4097]> = std::sync::OnceLock::new();
+    let linear = LINEAR.get_or_init(|| std::array::from_fn(|i| linear_f32_from_gamma_u8(i as u8)));
+    let srgb = SRGB.get_or_init(|| std::array::from_fn(|i| gamma_u8_from_linear_f32(i as f32 / 4096.0)));
+    let decode = |v: u8| if glyphs.is_some() { linear[v as usize] } else { v as f32 };
+    let ground = [0x05, 0x05, 0x08].map(decode);
     let mut img = RgbaImage::new(w, h);
     let stride = w as usize * 4;
     // Coverage is separable: blend each pixel row's cell rows per column, once
@@ -580,11 +527,16 @@ pub fn cells_rgba_at(cols: u32, rows: u32, grid: &[Cell], w: u32, h: u32) -> Rgb
             for (c, cell) in cells.iter().enumerate() {
                 let (acc, a) = match cell.ch {
                     ' ' => continue,
+                    ch if glyphs.is_some() => {
+                        let index = match ch { '░' => 128, '▒' => 129, '▓' => 130, '█' => 131,
+                            crate::ascii::STIPPLE_DOT => 132, _ => (ch as usize).min(127) };
+                        (&mut full[c], fy * glyphs.unwrap()[index])
+                    }
                     crate::ascii::STIPPLE_DOT => (&mut dots[c], dot_y),
                     _ => (&mut full[c], fy),
                 };
                 for k in 0..3 {
-                    acc[k] += (cell.color[k] as f32 - ground[k]) * a;
+                    acc[k] += (decode(cell.color[k]) - ground[k]) * a;
                 }
             }
         }
@@ -597,7 +549,10 @@ pub fn cells_rgba_at(cols: u32, rows: u32, grid: &[Cell], w: u32, h: u32) -> Rgb
                     acc[k] += f[k] * fx + d[k] * dot_x;
                 }
             }
-            px.copy_from_slice(&[acc[0].round() as u8, acc[1].round() as u8, acc[2].round() as u8, 255]);
+            let [r, g, b] = acc.map(|v| if glyphs.is_some() {
+                srgb[(v.clamp(0.0, 1.0) * 4096.0).round() as usize]
+            } else { v.round() as u8 });
+            px.copy_from_slice(&[r, g, b, 255]);
         }
     }
     img
@@ -633,9 +588,14 @@ fn coverage(cells: u32, px: u32) -> Vec<Vec<(u32, f32, f32)>> {
         .collect()
 }
 
+#[cfg(test)]
 pub(crate) fn mosaic_cells(cols: u32, rows: u32, grid: &[Cell], mark: Mark) -> RgbaImage {
-    let (cw, ch) = cell_px(cols, rows, mark);
-    let mut img = RgbaImage::from_pixel(cols * cw, rows * ch, image::Rgba([0x05, 0x05, 0x08, 255]));
+    mosaic_cells_at(cols, rows, grid, cell_px(cols, rows, mark), false)
+}
+
+fn mosaic_cells_at(cols: u32, rows: u32, grid: &[Cell], (cw, ch): (u32, u32), transparent: bool) -> RgbaImage {
+    let background = if transparent { [0; 4] } else { [0x05, 0x05, 0x08, 255] };
+    let mut img = RgbaImage::from_pixel(cols * cw, rows * ch, image::Rgba(background));
     for y in 0..rows {
         for x in 0..cols {
             let cell = grid[(y * cols + x) as usize];
@@ -660,10 +620,12 @@ pub(crate) fn mosaic_cells(cols: u32, rows: u32, grid: &[Cell], mark: Mark) -> R
     img
 }
 
+#[cfg(test)]
 pub fn to_png(cols: u32, rows: u32, grid: &[Cell], mark: Mark) -> Result<Vec<u8>, String> {
     encode_mosaic(cols, rows, grid, mark, ImageFormat::Png)
 }
 
+#[cfg(test)]
 fn encode_mosaic(
     cols: u32,
     rows: u32,
@@ -698,6 +660,7 @@ fn encode_image(img: RgbaImage, format: ImageFormat) -> Result<Vec<u8>, String> 
     Ok(buf.into_inner())
 }
 
+#[cfg(test)]
 fn rasterize_svg_at(
     cols: u32,
     rows: u32,
@@ -734,13 +697,17 @@ fn svg_options() -> usvg::Options<'static> {
 /// as the SVG, and stamped into every cell that uses it. Coverage goes
 /// through egui's dark-theme text curve (2c - c^2) so shade glyphs carry
 /// the weight they have in the preview instead of looking dimmer.
+#[cfg(test)]
 fn stamp_glyphs(cols: u32, rows: u32, grid: &[Cell]) -> Result<RgbaImage, String> {
-    let (cw, ch) = cell_px(cols, rows, Mark::Chars);
+    stamp_glyphs_at(cols, rows, grid, cell_px(cols, rows, Mark::Chars), false)
+}
+
+fn stamp_glyphs_at(cols: u32, rows: u32, grid: &[Cell], (cw, ch): (u32, u32), transparent: bool) -> Result<RgbaImage, String> {
     let opt = svg_options();
     let (group, _, baseline) = glyph_group(cw, ch);
     let mut stamps: Vec<(char, Vec<f32>)> = Vec::new();
     let ground = [0x05u8, 0x05, 0x08];
-    let mut img = RgbaImage::from_pixel(cols * cw, rows * ch, image::Rgba([ground[0], ground[1], ground[2], 255]));
+    let mut img = RgbaImage::from_pixel(cols * cw, rows * ch, image::Rgba(if transparent { [0; 4] } else { [ground[0], ground[1], ground[2], 255] }));
     for (i, cell) in grid.iter().enumerate() {
         if cell.ch == ' ' {
             continue;
@@ -777,8 +744,12 @@ fn stamp_glyphs(cols: u32, rows: u32, grid: &[Cell]) -> Result<RgbaImage, String
                     continue;
                 }
                 let px = img.get_pixel_mut(x0 + dx, y0 + dy);
-                for c in 0..3 {
-                    px.0[c] = (cell.color[c] as f32 * a + ground[c] as f32 * (1.0 - a)).round() as u8;
+                if transparent {
+                    px.0 = [cell.color[0], cell.color[1], cell.color[2], (a * 255.0).round() as u8];
+                } else {
+                    for c in 0..3 {
+                        px.0[c] = (cell.color[c] as f32 * a + ground[c] as f32 * (1.0 - a)).round() as u8;
+                    }
                 }
             }
         }
@@ -790,6 +761,7 @@ pub fn mono_font_bytes() -> Option<Vec<u8>> {
     Some(include_bytes!("../assets/NotoSansMono-Regular.ttf").to_vec())
 }
 
+#[cfg(test)]
 pub fn encode(
     kind: ExportKind,
     cols: u32,
@@ -806,6 +778,51 @@ pub fn encode(
         ExportKind::Jpeg => encode_mosaic(cols, rows, grid, mark, ImageFormat::Jpeg),
         ExportKind::Webp => encode_mosaic(cols, rows, grid, mark, ImageFormat::WebP),
     }
+}
+
+/// Export at a whole-cell size, with alpha supported by PNG, WebP and SVG.
+pub fn encode_at(
+    kind: ExportKind,
+    cols: u32,
+    rows: u32,
+    grid: &[Cell],
+    mark: Mark,
+    side: u32,
+    transparent: bool,
+) -> Result<Vec<u8>, String> {
+    if cols == 0 || rows == 0 || u64::from(cols) * u64::from(rows) != grid.len() as u64 {
+        return Err("Export grid dimensions do not match its cells.".into());
+    }
+    match kind {
+        ExportKind::Txt => return Ok(to_txt(cols, rows, grid).into_bytes()),
+        ExportKind::Html => return Ok(to_html(cols, rows, grid).into_bytes()),
+        ExportKind::Ansi => return Ok(to_ansi(cols, rows, grid).into_bytes()),
+        _ => {}
+    }
+    let cell = cell_px_at(cols, rows, mark, side);
+    let (w, h) = output_px_at(cols, rows, mark, side);
+    // Bound allocation before either rasterizer or encoder sees the dimensions.
+    if side == 0 {
+        return Err("Export size must be greater than zero.".into());
+    }
+    if w > 16_383 || h > 16_383 || u64::from(w) * u64::from(h) > 32 * 1024 * 1024 {
+        return Err("Export is too large. Choose a smaller size or grid (maximum 32 megapixels and 16383px per side).".into());
+    }
+    if kind == ExportKind::Svg {
+        return Ok(svg_with_background(cols, rows, grid, mark, cell, transparent).into_bytes());
+    }
+    let transparent = transparent && kind != ExportKind::Jpeg;
+    let img = match mark {
+            Mark::Chars => stamp_glyphs_at(cols, rows, grid, cell, transparent)?,
+            Mark::Cells => mosaic_cells_at(cols, rows, grid, cell, transparent),
+    };
+    let format = match kind {
+        ExportKind::Png => ImageFormat::Png,
+        ExportKind::Jpeg => ImageFormat::Jpeg,
+        ExportKind::Webp => ImageFormat::WebP,
+        _ => unreachable!(),
+    };
+    encode_image(img, format)
 }
 
 fn xml_escape(ch: char) -> String {
@@ -832,6 +849,87 @@ fn html_escape(ch: char) -> String {
 mod tests {
     use super::*;
     use image::Rgba;
+
+    fn export_cell(ch: char) -> Cell {
+        Cell { ch, color: [210, 80, 40] }
+    }
+
+    #[test]
+    fn subpixel_punctuation_keeps_an_even_nonzero_tone() {
+        let grid = vec![export_cell('#'); 500 * 150];
+        let preview = small_chars(500, 150, &grid, 358, 215);
+        let (lo, hi) = preview.pixels().map(|p| p[0]).fold((255,0), |(l,h),v| (l.min(v), h.max(v)));
+        assert!(lo > 90 && hi - lo <= 1, "range {lo}..{hi}");
+    }
+
+    #[test]
+    fn export_sizes_fit_whole_cells_in_both_orientations() {
+        for side in [1600, 3200, 4800] {
+            for (cols, rows) in [(80, 40), (40, 80)] {
+                for mark in [Mark::Cells, Mark::Chars] {
+                    let (w, h) = output_px_at(cols, rows, mark, side);
+                    assert_eq!(w % cols, 0);
+                    assert_eq!(h % rows, 0);
+                    assert!(w.max(h) >= side);
+                    assert!(w.max(h) <= side + rows.max(cols) * 2);
+                }
+            }
+        }
+        let grid = [export_cell('█'); 2];
+        for side in [1600, 3200, 4800] {
+            let svg = encode_at(ExportKind::Svg, 2, 1, &grid, Mark::Cells, side, false).unwrap();
+            let svg = String::from_utf8(svg).unwrap();
+            assert!(svg.contains(&format!("width=\"{side}\" height=\"{}\"", side / 2)));
+        }
+        assert_eq!(output_px_at(80, 40, Mark::Cells, 3200), output_px(80, 40, Mark::Cells));
+        assert_eq!(output_px_at(80, 20, Mark::Chars, 3200), output_px(80, 20, Mark::Chars));
+    }
+
+    #[test]
+    fn export_alpha_keeps_spaces_and_stipple_gutters_clear() {
+        let grid = [export_cell(crate::ascii::STIPPLE_DOT), export_cell(' ')];
+        for kind in [ExportKind::Png, ExportKind::Webp] {
+            let bytes = encode_at(kind, 2, 1, &grid, Mark::Cells, 32, true).unwrap();
+            let img = image::load_from_memory(&bytes).unwrap().to_rgba8();
+            assert_eq!(img.dimensions(), (32, 16));
+            assert_eq!(img.get_pixel(0, 0).0, [210, 80, 40, 255]);
+            assert_eq!(img.get_pixel(15, 0)[3], 0);
+            assert_eq!(img.get_pixel(31, 0)[3], 0);
+        }
+        let transparent = encode_at(ExportKind::Svg, 2, 1, &grid, Mark::Cells, 32, true).unwrap();
+        let svg = String::from_utf8(transparent).unwrap();
+        assert_eq!(svg.matches("<rect").count(), 1);
+        assert!(!svg.contains("#050508"));
+        let jpeg = encode_at(ExportKind::Jpeg, 2, 1, &grid, Mark::Cells, 32, true).unwrap();
+        let opaque = encode_at(ExportKind::Jpeg, 2, 1, &grid, Mark::Cells, 32, false).unwrap();
+        assert_eq!(jpeg, opaque);
+    }
+
+    #[test]
+    fn transparent_glyphs_keep_coverage_and_foreground_color() {
+        let grid = [export_cell('A'), export_cell(' ')];
+        let bytes = encode_at(ExportKind::Png, 2, 1, &grid, Mark::Chars, 64, true).unwrap();
+        let img = image::load_from_memory(&bytes).unwrap().to_rgba8();
+        assert!(img.pixels().any(|p| p[3] == 0));
+        assert!(img.pixels().any(|p| p[3] > 0 && p[3] < 255));
+        assert!(img.pixels().filter(|p| p[3] > 0).all(|p| p.0[..3] == grid[0].color));
+        let svg = encode_at(ExportKind::Svg, 2, 1, &grid, Mark::Chars, 64, true).unwrap();
+        assert!(!String::from_utf8(svg).unwrap().contains("<rect"));
+    }
+
+    #[test]
+    fn export_rejects_unsafe_sizes_and_preserves_text() {
+        let grid = [export_cell('A')];
+        for (cols, rows, side) in [(1, 1, u32::MAX), (1, 1, 0), (0, 1, 3200), (2, 1, 3200), (1, 1, 10_000)] {
+            assert!(encode_at(ExportKind::Png, cols, rows, &grid, Mark::Chars, side, true).is_err());
+        }
+        for kind in [ExportKind::Txt, ExportKind::Html, ExportKind::Ansi] {
+            assert_eq!(encode_at(kind, 1, 1, &grid, Mark::Chars, 0, true).unwrap(), encode(kind, 1, 1, &grid, Mark::Chars).unwrap());
+        }
+        let legacy = encode(ExportKind::Png, 2, 1, &[export_cell('A'), export_cell(' ')], Mark::Chars).unwrap();
+        let new = encode_at(ExportKind::Png, 2, 1, &[export_cell('A'), export_cell(' ')], Mark::Chars, 3200, false).unwrap();
+        assert_eq!(legacy, new);
+    }
 
     #[test]
     fn downscale_caps_long_side() {
@@ -905,7 +1003,6 @@ mod tests {
     #[test]
     fn svg_merges_same_fill_runs() {
         let cell = Cell {
-            ink: None,
             ch: '█',
             color: [0x59, 0x2a, 0xa4],
         };
@@ -997,52 +1094,6 @@ mod tests {
         let (x0, y0) = (first % cols * cw, first / cols * cw);
         assert_ne!(png.get_pixel(x0, y0).0, [0x05, 0x05, 0x08, 255]);
         assert_eq!(png.get_pixel(x0 + cw - 1, y0).0, [0x05, 0x05, 0x08, 255]);
-    }
-
-    #[test]
-    fn paper_ink_preserves_highlights_and_closes_shadows() {
-        let mut s = crate::ascii::Settings::default();
-        crate::ascii::Look::InkPaper.apply(&mut s);
-        s.cols = 64;
-        let mut shares = Vec::new();
-        for level in [255, 224, 128, 0] {
-            let img = RgbaImage::from_pixel(80, 60, Rgba([level, level, level, 255]));
-            let (c, r, grid) = crate::ascii::convert(&img, &s);
-            let raster = image::load_from_memory(&to_png(c, r, &grid, s.mark).unwrap()).unwrap().to_rgba8();
-            let ink = raster.pixels().filter(|p| p[0] < 150).count() as f32 / (raster.width() * raster.height()) as f32;
-            shares.push(ink);
-            assert_eq!(raster.as_raw(), rasterize_svg_at(c, r, &grid, s.mark, cell_px(c, r, s.mark)).unwrap().as_raw());
-            let (_, _, again) = crate::ascii::convert(&img, &s);
-            assert_eq!(to_svg(c, r, &grid, s.mark), to_svg(c, r, &again, s.mark));
-            if level == 255 { assert!(raster.pixels().all(|p| p.0 == [0xf1, 0xee, 0xe5, 255])); }
-        }
-        assert_eq!(shares[0], 0.0);
-        assert!(shares[1] > 0.0 && shares[1] < 0.15, "{shares:?}");
-        assert!(shares.windows(2).all(|pair| pair[0] < pair[1]), "{shares:?}");
-        assert!(shares[3] > 0.95, "{shares:?}");
-        let transparent = RgbaImage::from_pixel(8, 8, Rgba([0, 0, 0, 0]));
-        let (_, _, grid) = crate::ascii::convert(&transparent, &s);
-        assert!(grid.iter().all(|c| c.ink.unwrap().coverage == 0.0));
-    }
-
-    #[test]
-    fn paper_dot_geometry_is_irregular_and_density_is_editable() {
-        let mut s = crate::ascii::Settings::default();
-        crate::ascii::Look::InkPaper.apply(&mut s);
-        s.cols = 320;
-        let img = RgbaImage::from_pixel(64, 48, Rgba([128, 128, 128, 255]));
-        let (c, r, a) = crate::ascii::convert(&img, &s);
-        let svg = to_svg(c, r, &a, s.mark);
-        assert!(svg.contains("<ellipse"));
-        assert!(!svg.contains("<text"));
-        assert_eq!(svg.matches("<rect").count(), 1);
-        let dots: Vec<_> = a.iter().enumerate().filter_map(|(i, cell)| crate::ascii::paper_dot(i, c, cell.ink.unwrap().deposit)).take(20).collect();
-        assert!(dots.windows(2).all(|pair| pair[0].2 != pair[1].2));
-        assert!(dots.windows(2).any(|pair| pair[0].0.fract() != pair[1].0.fract()));
-        let mut heavy = s;
-        heavy.ink_density = 2.0;
-        let (_, _, b) = crate::ascii::convert(&img, &heavy);
-        assert!(a.iter().zip(&b).all(|(a, b)| a.ink.unwrap().coverage < b.ink.unwrap().coverage));
     }
 
     /// Run with STIPPLE_SOURCES and STIPPLE_PROOF_DIR to inspect real photos.
@@ -1465,7 +1516,6 @@ mod tests {
     #[test]
     fn svg_keeps_exact_rgb_not_4bit() {
         let cell = Cell {
-            ink: None,
             ch: '█',
             color: [0x59, 0x2a, 0xa4],
         };
@@ -1490,61 +1540,4 @@ mod tests {
         assert_eq!(ExportKind::Webp.mime(), "image/webp");
     }
 
-    /// Ink on paper, stage by stage, on a photo-like still at the default
-    /// 400 columns (800 samples across). Run with
-    /// `cargo test --release bench_ink_stages -- --ignored --nocapture`.
-    #[test]
-    #[ignore]
-    fn bench_ink_stages() {
-        use std::time::Instant;
-        let ms = |t: Instant| t.elapsed().as_secs_f64() * 1000.0;
-        let img = crate::ascii::working_copy(RgbaImage::from_fn(4032, 3024, |x, y| {
-            let (u, v) = (x as f32 / 4032.0, y as f32 / 3024.0);
-            let r = ((u - 0.5).powi(2) + (v - 0.45).powi(2)).sqrt();
-            let n = ((x.wrapping_mul(2654435761) ^ y.wrapping_mul(40503)) % 48) as f32;
-            let l = (255.0 * (1.0 - r * 1.6).clamp(0.0, 1.0) * (0.5 + 0.5 * (u * 9.0).sin().abs()) + n) as u8;
-            Rgba([l, l.saturating_sub(20), (l / 2).saturating_add(40), 255])
-        }));
-        let mut s = crate::ascii::Settings::default();
-        crate::ascii::Look::InkPaper.apply(&mut s);
-        s.cols = 400;
-        for run in 0..3 {
-            let t = Instant::now();
-            let samples = crate::ascii::sample_image(&img, &s);
-            let sample = ms(t);
-            let t = Instant::now();
-            let (cols, rows, grid) = crate::ascii::convert_samples(&samples, &s);
-            let convert = ms(t);
-            let dots = grid.iter().filter(|c| c.ch != ' ').count();
-            let cell = cell_px(cols, rows, Mark::Cells);
-            let t = Instant::now();
-            let svg = svg_at(cols, rows, &grid, Mark::Cells, cell);
-            let build = ms(t);
-            let t = Instant::now();
-            let tree = usvg::Tree::from_data(svg.as_bytes(), &svg_options()).unwrap();
-            let parse = ms(t);
-            let size = tree.size().to_int_size();
-            let mut pixmap = tiny_skia::Pixmap::new(size.width(), size.height()).unwrap();
-            let t = Instant::now();
-            resvg::render(&tree, tiny_skia::Transform::default(), &mut pixmap.as_mut());
-            let render = ms(t);
-            let t = Instant::now();
-            let rgba = pixmap_to_rgba(pixmap).unwrap();
-            let unpremul = ms(t);
-            let t = Instant::now();
-            let via_svg = rasterize_svg_at(cols, rows, &grid, Mark::Cells, cell).unwrap();
-            let svg_total = ms(t);
-            let t = Instant::now();
-            let direct = paper_raster(cols, rows, &grid, cell);
-            let direct_total = ms(t);
-            let t = Instant::now();
-            let preview = paper_rgba_fit(cols, rows, &grid, 2400);
-            let preview_2048 = ms(t);
-            assert_eq!(via_svg.as_raw(), rgba.as_raw());
-            let differing = direct.as_raw().chunks(4).zip(via_svg.as_raw().chunks(4)).filter(|(a, b)| a != b).count();
-            println!("run {run} grid {cols}x{rows} dots {dots} raster {}x{} svg {:.1}MB | sample {sample:.1} convert {convert:.1} svg {build:.1} parse {parse:.1} render {render:.1} unpremul {unpremul:.1} | via svg {svg_total:.1} direct {direct_total:.1} (differing px {differing}) preview@2400 {preview_2048:.1} {}x{} ms",
-                rgba.width(), rgba.height(), svg.len() as f64 / 1e6, preview.width(), preview.height());
-            assert_eq!(differing, 0, "direct raster drifts from the SVG raster");
-        }
-    }
 }

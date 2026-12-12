@@ -1,0 +1,113 @@
+//! History owns settings only. A preview can be evicted without losing an edit.
+use crate::{App, Settings, Style};
+
+#[derive(Clone)]
+struct Snapshot {
+    layout: String,
+    style: Style,
+    settings: Settings,
+    remembered: [Option<Settings>; Style::ALL.len()],
+    reference: Option<(Style, Settings)>,
+}
+
+#[derive(Default)]
+pub struct Edits {
+    pub layout: String,
+    remembered: [Option<Settings>; Style::ALL.len()],
+    pub reference: Option<(Style, Settings)>,
+    undo: Vec<Snapshot>,
+    redo: Vec<Snapshot>,
+    dragging: bool,
+    recorded: bool,
+}
+
+impl Edits {
+    pub fn available(&self) -> [bool; 2] {
+        [!self.undo.is_empty(), !self.redo.is_empty()]
+    }
+
+    pub fn gesture(&mut self, active: bool) {
+        self.dragging = active;
+        self.recorded = false;
+    }
+
+    pub fn intermediate(&self) -> bool {
+        self.dragging && self.recorded
+    }
+}
+
+impl App {
+    fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            layout: self.edits.layout.clone(),
+            style: self.style,
+            settings: self.settings,
+            remembered: self.edits.remembered,
+            reference: self.edits.reference,
+        }
+    }
+
+    pub fn edit(&mut self, apply: impl FnOnce(&mut Self)) {
+        let before = self.snapshot();
+        apply(self);
+        let changed = before.settings != self.settings || before.style != self.style;
+        self.dirty |= changed;
+        if !changed && before.layout == self.edits.layout && before.reference == self.edits.reference {
+            return;
+        }
+        self.edits.redo.clear();
+        if !self.edits.intermediate() {
+            if self.edits.undo.len() == 64 {
+                self.edits.undo.remove(0);
+            }
+            self.edits.undo.push(before);
+            self.edits.recorded = true;
+        }
+    }
+
+    pub fn history(&mut self, redo: bool) {
+        self.edits.gesture(false);
+        let current = self.snapshot();
+        let edits = &mut self.edits;
+        let (from, to) = if redo {
+            (&mut edits.redo, &mut edits.undo)
+        } else {
+            (&mut edits.undo, &mut edits.redo)
+        };
+        if let Some(old) = from.pop() {
+            let current_settings_changed = current.settings != old.settings || current.style != old.style;
+            to.push(current);
+            self.style = old.style;
+            self.settings = old.settings;
+            edits.remembered = old.remembered;
+            edits.reference = old.reference;
+            edits.layout = old.layout;
+            self.dirty |= current_settings_changed;
+        }
+    }
+
+    pub fn select(&mut self, style: Style, settings: Settings) {
+        if self.style != style {
+            self.edits.remembered[self.style.index()] = Some(self.settings);
+        }
+        self.style = style;
+        self.settings = settings;
+        self.dirty = true;
+    }
+
+    pub fn apply_style(&mut self, style: Style) {
+        if self.style != style {
+            let cols = self.settings.cols;
+            let saved =
+                self.edits.remembered[style.index()].unwrap_or_else(|| style.settings(cols));
+            self.select(style, Settings { cols, ..saved });
+        }
+    }
+
+    pub fn swap_reference(&mut self) {
+        if let Some((style, settings)) = self.edits.reference {
+            self.edits.reference = Some((self.style, self.settings));
+            self.select(style, settings);
+        }
+    }
+}

@@ -1,0 +1,100 @@
+//! Viewing the source and magnifying the artwork never modify the export grid.
+use crate::{egui, paint_preview, paint_texture, App, Rect, Vec2};
+
+pub struct Inspection {
+    pub zoom: f32,
+    pub original: bool,
+    offset: Vec2,
+    source: Option<egui::TextureHandle>,
+}
+
+impl Default for Inspection {
+    fn default() -> Self {
+        Self {
+            zoom: 1.0,
+            original: false,
+            offset: Vec2::ZERO,
+            source: None,
+        }
+    }
+}
+
+impl Inspection {
+    pub fn scale(&mut self, factor: f32, anchor: Vec2) {
+        let old = self.zoom;
+        self.zoom = (self.zoom * factor).clamp(1.0, 4.0);
+        self.offset = if self.zoom == 1.0 {
+            Vec2::ZERO
+        } else {
+            anchor + (self.offset - anchor) * (self.zoom / old)
+        };
+    }
+}
+
+impl App {
+    pub fn inspect(&mut self, ui: &mut egui::Ui, fit: Rect, avail: Rect) {
+        let response = ui.allocate_rect(avail, egui::Sense::click_and_drag());
+        let view = &mut self.inspection;
+        if response.double_clicked() {
+            view.scale(
+                if view.zoom > 1.0 { 0.0 } else { 2.0 },
+                response.interact_pointer_pos().unwrap_or(fit.center()) - fit.center(),
+            );
+        } else if response.hovered() || response.dragged() {
+            let (scale, anchor) = ui.input(|input| {
+                let scale = input
+                    .multi_touch()
+                    .map(|t| t.zoom_delta)
+                    .unwrap_or_else(|| {
+                        if input.modifiers.command {
+                            input.zoom_delta()
+                        } else {
+                            (input.raw_scroll_delta.y * 0.002).exp()
+                        }
+                    });
+                (scale, input.pointer.hover_pos().unwrap_or(fit.center()))
+            });
+            if scale.is_finite() && scale != 1.0 {
+                view.scale(scale, anchor - fit.center());
+            }
+            if view.zoom > 1.0 {
+                let hand = ui.input(|input| input.key_down(egui::Key::Space));
+                ui.ctx().set_cursor_icon(if response.dragged() {
+                    egui::CursorIcon::Grabbing
+                } else if hand {
+                    egui::CursorIcon::Grab
+                } else {
+                    egui::CursorIcon::Move
+                });
+            }
+            if view.zoom > 1.0 && response.dragged() {
+                view.offset += response.drag_delta();
+            }
+        }
+        let size = fit.size() * view.zoom;
+        let bound = ((size - avail.size()) * 0.5).max(Vec2::ZERO);
+        view.offset = view.offset.clamp(-bound, bound);
+        let rect = Rect::from_center_size(fit.center() + view.offset, size);
+        ui.set_clip_rect(ui.clip_rect().intersect(avail));
+        if view.original {
+            let img = self.source.as_ref().unwrap();
+            let texture = view.source.get_or_insert_with(|| {
+                let img = crate::io::downscale_max_side(
+                    img.as_ref().clone(),
+                    ui.input(|i| i.max_texture_side) as u32,
+                );
+                ui.ctx().load_texture(
+                    "source",
+                    egui::ColorImage::from_rgba_unmultiplied(
+                        [img.width() as usize, img.height() as usize],
+                        img.as_raw(),
+                    ),
+                    egui::TextureOptions::LINEAR,
+                )
+            });
+            paint_texture(ui, rect, texture);
+        } else {
+            paint_preview(ui, rect, self);
+        }
+    }
+}

@@ -1,6 +1,6 @@
 # Cosmic Archive - ASCII
 
-A desktop stills converter. Drop a photo, pick a look, get glyphs you can copy or save.
+Turn a still image into characters, blocks, lines or dots in the browser or desktop app.
 
 This is the ASCII generator for [Cosmic Archive](https://vedalken.dev): cream on near-black, visor colour as light, ASCII as the medium. It is not a photo editor.
 
@@ -42,13 +42,28 @@ A paid Apple Developer ID and notarization would remove that dialog. This repo d
 | **Scan** | Scanlines in teal |
 | **Stipple** | Cream dots sized by tone |
 
-The sidebar runs top to bottom: **Style**, **Adjust**, **Export**. On the web it is plain HTML beside the canvas, so it works with a keyboard and a screen reader.
+## Working in the web editor
 
-- **Style**: the eight styles above, each shown on the same fixed specimen. Picking a style keeps your detail.
-- **Adjust**: **Detail** (columns, **16–700**, default **500**), **Brightness** and **Contrast**, plus the one or two controls the current style needs. Mark and palette appear only where they change the result. **Advanced** (collapsed) holds the rest.
-- **Export**: pick a format (PNG, SVG, TXT, JPEG, WEBP, ANSI); the sidebar shows the output size before you export. Copy text or image sits underneath.
+Try the controls on the opening planet, or drop in your own image. **Suggest** uses the image's light, colour and edges to choose a starting point locally. Undo takes you back.
 
-Once you change anything, the style reads **Custom** and **Reset** returns to the style you picked. Opening another image keeps your settings.
+- **Columns** starts at 500 and accepts 16–700. Switch styles freely. Each remembers its edits while sharing the current column count. For extremely tall images the editor reduces the working grid to fit memory and export limits. The status shows the actual grid.
+- **Adjust** lets you combine a medium and palette, change brightness, contrast and grain, and tune the current medium. For example, try Terminal with Dots. **Reset** restores the style and keeps the column count.
+- **Pin A** remembers a version. Make another edit and use **A/B** to swap between them. Hold **Original** or the O key to see the source. Scroll over the artwork to zoom around the pointer. Drag to pan while zoomed, or hold Space and drag. Double-click to zoom in or fit. Double-click a slider or press Alt+Home while focused to reset that value.
+- **Undo** and **Redo** track up to 64 edits. One slider drag counts as one edit. Use Ctrl or Command with Z, adding Shift to redo.
+- **Save recipe** stores one set of settings per style in this browser, including columns. **Apply recipe** restores it on another image. Opening an image keeps the active settings and clears the previous image's history, comparison and inactive style edits.
+
+## Print studio
+
+Open **Studio** with the sample or your own image. **← Editor** returns to the image controls. Both views share a recipe and undo history. A dot on Studio marks a customised print. Loading a different image or project starts a fresh history. Everything runs locally.
+
+- **Explore** renders eight small proofs from the current image. Lock detail, palette, tone or grain before generating six variations. Choosing a proof updates the editor too. Press effects and layout stay on the print.
+- **Press** offers Photocopy, Riso, Dot matrix, Thermal and Teletext. They process the source image directly. Choose **Editor** to return to the selected ASCII recipe. Under **Keep original**, preserve the centre or edges of the photograph. Move the soft mask with Centre X and Y and adjust its radius. This works on prints and motion clips.
+- **Layout** sets the aspect ratio, crop, position, paper, caption, type, edition number and registration marks. **Download PNG** exports the canvas at 2400 pixels on the long edge. The main editor retains its own export settings.
+- **Archive** holds named snapshots in this browser profile. An edition includes the working image (up to 2048 pixels on the long edge), recipe, layout and recent Studio export names. Restore an edition, duplicate or star it, or apply its settings to another image with **Remix settings**. **Save edition** always makes a new snapshot. An opt-in recovery switch keeps one draft for uploaded stills. After a reload open Studio to recover it. Turning off recovery removes the draft. Clearing site storage removes local editions. Back up important editions separately.
+- **Archive → Project and style files** saves a `.cosmic` project with the working image, recipe and layout. The file excludes undo history and video. A `.cosmic-style` file saves the recipe, press settings and mask without the photo or captions. Choose **Open project or style** on another machine to restore a print or apply the style to the current image.
+- **Motion** plays a still, a local video or an explicitly enabled camera through the selected treatment. **Stop**, leaving Motion and hiding the tab release the camera. **Source only** keeps the grain pattern fixed. Export short silent GIFs or use WebM and MP4 where the browser supports recording. Output targets 30 frames at 10 fps, up to 640 pixels on the long edge. Video recording follows real time and can vary with device speed. Input video and camera streams are never saved to the archive.
+
+Studio requires a modern browser with module workers and OffscreenCanvas. Camera use requires a secure context and browser permission. The print worker runs only while Studio is open. Full-size image composition and the original editor still run on the main thread.
 
 ## Run on Linux
 
@@ -68,36 +83,29 @@ Open a still from the sidebar, or pass a path:
 cargo run --release -- sample.png
 ```
 
-Drop PNG, JPEG, WebP, GIF, BMP, TIFF, or SVG onto the window. On the web build you can also drag a photo in from another tab (Pinterest, a news site, a gallery). The archive reads the image file when the browser supplies one; otherwise it fetches the image URL. If that site blocks the fetch, save the photo and use **Choose still**.
+Drop PNG, JPEG, WebP, GIF, BMP, TIFF, or SVG onto the window. On the web build you can also drag a photo in from another tab (Pinterest, a news site, a gallery). The archive reads the image file when the browser supplies one; otherwise it fetches the image URL. If that site blocks the fetch, save the photo and use **Open image**.
 
 There is no ImageMagick. The exe, the dmg, and the wasm build do not call `magick` and do not need it on `PATH`.
 
 **Opening an SVG** rasterizes it in-process with [resvg](https://github.com/linebender/resvg) (paths, shapes, basic fills; long side capped at 2048px). Filters, scripts, and some text are not ImageMagick-complete. If that fails, the sidebar says to export the still as a PNG or JPEG and open that instead.
 
-**Saving SVG** from **Save** writes the glyph grid as vector XML. That path never rasterizes and never needs magick.
+**Saving SVG** from **Export** writes the glyph grid as vector XML. That path never rasterizes and never needs magick.
 
 File size is not the limit. After decode, the long side is capped at **2048px** so a 15MB photograph does not take the process down.
 
 ## Export
 
-From the sidebar **Save**:
+The arrow beside **Export** opens format and size options. Choose an image (PNG, JPEG or WebP), vector (SVG) or text (TXT or ANSI). You can also copy the rendered image or the character grid.
 
-- SVG, TXT, ANSI as text or vector
-- PNG, JPEG, WEBP of the theater mosaic (not the original still)
-- **Copy text** - the glyph grid on the clipboard
-- **Copy image** - the mosaic on the clipboard (PNG)
+Size targets the long edge at **1600**, **3200** (default) or **4800** pixels. The editor rounds up to whole cells and shows the actual dimensions before export. A 500-column landscape can therefore be 3500 pixels wide at the 3200 setting. Zoom and pan only affect the preview. In Export options, **Preview file and size** encodes the current file and shows its byte count. Download the same bytes from this view. Text previews show up to 16 KiB of source.
 
-On the web build, downloads go straight to the browser **Downloads** folder. Sage copy reads `saved still.svg` the same way **Copy text** reads `copied text`. Desktop still asks where to put a download.
-
-**Colour** includes **Duo**: the still is read as luma, then mapped from **Ink** to **Paper** (real RGB pickers, under **Tune**). Looks still sit on top.
-
-**SVG** uses the theater grid: CELLS as merged `<rect>` runs, CHARS as one `<text>` row of per-cell `<tspan>`s. Fills are the same 8-bit RGB as the preview. Raster export tiles the same cells (long side about 1600px) so high columns stay abutting instead of an 8px stamp.
+PNG, WebP and SVG can leave the background transparent. Areas covered by solid cells remain opaque. JPEG uses a solid background. Text uses the grid dimensions and ignores size and background settings.
 
 ## Send images from other sites
 
 **Send to ASCII** is a small browser extension. Right-click an image on any page, choose **Send to ASCII**, and it opens in the generator tab (an open one is reused). Where a site replaces the right-click menu or covers its images with an overlay, click the toolbar button, or press **Alt+Shift+A** (**Option+Shift+A** on Mac), then click the image.
 
-It is not in the Chrome Web Store or on addons.mozilla.org yet, so both installs are manual. The **Send images** button in the generator walks through them and has the downloads. The files are in [`downloads/`](downloads/), with [`SHA256SUMS`](downloads/SHA256SUMS):
+It is not in the Chrome Web Store or on addons.mozilla.org yet, so both installs are manual. The **Install ASCII** button in the generator walks through them and has the downloads. The files are in [`downloads/`](downloads/), with [`SHA256SUMS`](downloads/SHA256SUMS):
 
 | File | SHA-256 |
 | --- | --- |

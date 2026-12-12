@@ -178,10 +178,9 @@ mod tests {
         assert_eq!(Style::ALL.map(Style::slug), [
             "colour", "spectrum", "terminal", "amber-crt", "newsprint", "hatch", "scan", "stipple",
         ]);
-        for look in Look::ALL.into_iter().filter(|look| *look != Look::InkPaper) {
+        for look in Look::ALL {
             assert_eq!(Style::ALL.iter().filter(|s| s.look() == look).count(), 1, "{}", look.name());
         }
-        assert!(Style::ALL.iter().all(|s| s.look() != Look::InkPaper));
     }
 
     #[test]

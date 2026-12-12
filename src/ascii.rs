@@ -98,7 +98,7 @@ impl Mark {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Look {
     Visor,
     Blocks,
@@ -108,12 +108,10 @@ pub enum Look {
     Hatch,
     Scan,
     Stipple,
-    InkPaper,
 }
 
 impl Look {
-    #[cfg(test)]
-    pub const ALL: [Look; 9] = [
+    pub const ALL: [Look; 8] = [
         Look::Visor,
         Look::Blocks,
         Look::Crt,
@@ -122,8 +120,29 @@ impl Look {
         Look::Hatch,
         Look::Scan,
         Look::Stipple,
-        Look::InkPaper,
     ];
+
+    pub fn medium(self) -> &'static str {
+        match self {
+            Self::Blocks => "Blocks",
+            Self::Visor => "Mosaic",
+            Self::Ansi => "Letters",
+            Self::Crt => "Symbols",
+            Self::Dither => "Dither",
+            Self::Hatch => "Lines",
+            Self::Scan => "Scan",
+            Self::Stipple => "Dots",
+        }
+    }
+
+    pub fn set_medium(self, s: &mut Settings) {
+        if self == s.look { return; }
+        let palette = s.color_kind;
+        self.apply(s);
+        s.color_kind = palette;
+        s.mark = if matches!(self, Self::Ansi | Self::Crt) { Mark::Chars } else { Mark::Cells };
+        s.shade_cells = self == Self::Blocks;
+    }
 
     #[cfg(test)]
     pub fn name(self) -> &'static str {
@@ -136,7 +155,6 @@ impl Look {
             Self::Hatch => "Hatch",
             Self::Scan => "Scan",
             Self::Stipple => "Stipple",
-            Self::InkPaper => "Ink on paper",
         }
     }
 
@@ -146,14 +164,13 @@ impl Look {
             Self::Crt | Self::Scan => ("glow", -0.5..=0.5),
             Self::Ansi => ("chroma", 0.0..=2.0),
             Self::Stipple => ("shadow", 0.0..=0.6),
-            Self::InkPaper => ("ink density", 0.2..=2.0),
         }
     }
 
     pub fn apply(self, s: &mut Settings) {
         s.look = self;
         s.charset = match self {
-            Self::Visor | Self::Blocks | Self::Dither | Self::Hatch | Self::Scan | Self::Stipple | Self::InkPaper => {
+            Self::Visor | Self::Blocks | Self::Dither | Self::Hatch | Self::Scan | Self::Stipple => {
                 Charset::Blocks
             }
             Self::Crt => Charset::Punctuation,
@@ -166,20 +183,12 @@ impl Look {
             Self::Hatch => ColorKind::Sage,
             Self::Scan => ColorKind::Teal,
             Self::Stipple => ColorKind::Cream,
-            Self::InkPaper => ColorKind::Duo,
         };
         s.color = !matches!(self, Self::Crt);
         s.contrast = 1.0;
         s.saturation = 1.0;
         s.brightness = 0.0;
         s.stipple_shadow = STIPPLE_SHADOW;
-        s.ink_density = 1.0;
-        if self == Self::InkPaper {
-            s.mark = Mark::Cells;
-            s.shade_cells = false;
-            s.duo_ink = [0x29, 0x34, 0x2e];
-            s.duo_paper = [0xf1, 0xee, 0xe5];
-        }
         if matches!(self, Self::Crt) {
             s.saturation = 0.0;
         }
@@ -195,7 +204,8 @@ pub struct Settings {
     pub visor_texture: f32,
     /// Stipple tone floor: cells at or below it get no dot.
     pub stipple_shadow: f32,
-    pub ink_density: f32,
+    /// Fine deterministic tonal grain, clamped to 0..1 during conversion.
+    pub grain: f32,
     pub look: Look,
     pub contrast: f32,
     pub saturation: f32,
@@ -224,7 +234,7 @@ impl Default for Settings {
             shade_cells: false,
             visor_texture: 0.65,
             stipple_shadow: STIPPLE_SHADOW,
-            ink_density: 1.0,
+            grain: 0.0,
             look: Look::Visor,
             contrast: 1.0,
             saturation: 1.0,
@@ -246,32 +256,13 @@ impl Default for Settings {
     }
 }
 
-/// Ink coverage and its unprinted paper. Geometry is generated in cell units.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct PaperInk {
-    pub coverage: f32,
-    pub deposit: f32,
-    pub paper: [u8; 3],
-}
-
 #[derive(Clone, Copy)]
 pub struct Cell {
-    pub ink: Option<PaperInk>,
     pub ch: char,
     pub color: [u8; 3],
 }
 
-/// Stable bounded jitter limits close pairs and breaks up regular rows.
-pub fn paper_dot(index: usize, cols: u32, deposit: f32) -> Option<(f32, f32, f32)> {
-    if deposit <= 0.0 { return None; }
-    let x = (index as u32 % cols) as f32 + 0.5 + (paper_random(index, 31) - 0.5) * 0.60;
-    let y = (index as u32 / cols) as f32 + 0.5 + (paper_random(index, 97) - 0.5) * 0.60;
-    let radius = (0.40 + 0.36 * ((deposit - 0.5) * 2.0).max(0.0).powf(1.5))
-        * (0.96 + 0.08 * paper_random(index, 137));
-    Some((x, y, radius))
-}
-
-fn paper_random(index: usize, salt: u32) -> f32 {
+fn grain_random(index: usize, salt: u32) -> f32 {
     let mut n = (index as u32).wrapping_add(salt).wrapping_mul(0x9e3779b9);
     n ^= n >> 16;
     n = n.wrapping_mul(0x85ebca6b);
@@ -279,51 +270,55 @@ fn paper_random(index: usize, salt: u32) -> f32 {
     (n & 0xffffff) as f32 / 16777216.0
 }
 
-/// Quantize ink with conserved serpentine error, rather than independently
-/// accepting random candidates. Highlights get separated fine dots; only the
-/// deepest shadows expand them to merge. Pure paper absorbs incoming error.
-fn paper_deposits(cols: usize, coverage: &[f32]) -> Vec<f32> {
-    let rows = coverage.len() / cols;
-    let mut level: Vec<f32> = coverage.iter().map(|d| (d / 0.5).min(1.0)).collect();
-    let mut deposits = vec![0.0; coverage.len()];
-    for y in 0..rows {
-        let step = if y % 2 == 0 { 1isize } else { -1 };
-        for i in 0..cols {
-            let x = if step > 0 { i } else { cols - 1 - i };
-            let at = y * cols + x;
-            if coverage[at] == 0.0 { continue; }
-            let dot = level[at] >= 0.5 + (paper_random(at, 17) - 0.5) * 0.35;
-            if dot { deposits[at] = coverage[at].max(0.5); }
-            let error = level[at] - if dot { 1.0 } else { 0.0 };
-            for (dx, dy, weight) in [(1, 0, 7.0), (-1, 1, 3.0), (0, 1, 5.0), (1, 1, 1.0)] {
-                let nx = x as isize + dx * step;
-                let ny = y + dy;
-                if (0..cols as isize).contains(&nx) && ny < rows {
-                    level[ny * cols + nx as usize] += error * weight / 16.0;
-                }
-            }
-        }
-    }
-    deposits
-}
-
 /// Detail the controls offer and sampling honours, in columns.
 pub const COLUMNS: std::ops::RangeInclusive<u32> = 16..=700;
 
-/// Ink uses twice the detail grid on each axis, independently of glyph limits.
 pub fn sampling_cols(s: &Settings) -> u32 {
-    s.cols.clamp(*COLUMNS.start(), *COLUMNS.end()) * if s.look == Look::InkPaper { 2 } else { 1 }
+    s.cols.clamp(*COLUMNS.start(), *COLUMNS.end())
 }
 
 pub struct Samples {
     pub cols: u32,
     pub rows: u32,
     pub rgb: Vec<[f32; 3]>,
-    pub transparent: Vec<f32>,
+    levels: std::cell::OnceCell<Option<(f32, f32)>>,
+    prepared: std::cell::RefCell<Option<(ToneKey, Vec<Tone>)>>,
 }
 
-/// Longest edge kept for sampling. Ink tops out at 800 samples across, so a
-/// larger still only costs memory bandwidth on every settings change.
+type Tone = ([f32; 3], f32);
+
+#[derive(PartialEq)]
+struct ToneKey {
+    adjustments: [f32; 7],
+    invert: bool,
+    auto_levels: bool,
+}
+
+impl Samples {
+    fn new(cols: u32, rows: u32, rgb: Vec<[f32; 3]>) -> Self {
+        Self { cols, rows, rgb, levels: Default::default(), prepared: Default::default() }
+    }
+
+    // One scratch buffer per sampling grid. Palette edits and changes to
+    // mark placement can reuse adjusted RGB and luminance without a new pass.
+    fn tones(&self, s: &Settings) -> std::cell::Ref<'_, [Tone]> {
+        let key = ToneKey {
+            adjustments: [s.saturation, s.brightness, s.contrast, s.tone_gamma, s.tone_brightness, s.tone_contrast, s.grain],
+            invert: s.invert, auto_levels: s.auto_levels,
+        };
+        if self.prepared.borrow().as_ref().is_none_or(|(saved, _)| *saved != key) {
+            let levels = if s.auto_levels { *self.levels.get_or_init(|| sample_levels(self)) } else { None };
+            let mut cache = self.prepared.borrow_mut();
+            let mut values = cache.take().map(|(_, v)| v).unwrap_or_default();
+            values.clear();
+            values.extend(self.rgb.iter().enumerate().map(|(i, &rgb)| sample_tone(rgb, s, levels, i)));
+            *cache = Some((key, values));
+        }
+        std::cell::Ref::map(self.prepared.borrow(), |entry| entry.as_ref().unwrap().1.as_slice())
+    }
+}
+
+/// Longest edge kept for repeated sampling.
 pub const WORKING_EDGE: u32 = 2048;
 
 /// Halve the still with alpha-weighted 2x2 boxes until it fits WORKING_EDGE.
@@ -353,22 +348,34 @@ pub fn working_copy(mut img: RgbaImage) -> RgbaImage {
     img
 }
 
+// A decoded image can be only one pixel wide. Limit the working set before
+// allocating RGB samples, tones and cells. Keep the requested slider value
+// for the next image. The status and export use the actual grid.
+fn sample_size(img: &RgbaImage, s: &Settings) -> (u32, u32) {
+    const MAX_CELLS: u32 = 2 * 1024 * 1024;
+    let aspect = img.width().max(1) as f32 / img.height().max(1) as f32;
+    let mut cols = sampling_cols(s);
+    loop {
+        let rows = ((cols as f32 / aspect) * s.mark.aspect()).round().max(1.0) as u32;
+        if cols == 1 || (rows <= MAX_CELLS / cols && rows <= (16383.0 * s.mark.aspect()) as u32) {
+            return (cols, rows);
+        }
+        cols -= 1;
+    }
+}
+
 pub fn sample_image(img: &RgbaImage, s: &Settings) -> Samples {
-    let cols = sampling_cols(s);
-    let img_aspect = img.width().max(1) as f32 / img.height().max(1) as f32;
-    let rows = ((cols as f32 / img_aspect) * s.mark.aspect()).round().max(1.0) as u32;
+    let (cols, rows) = sample_size(img, s);
     let cell_w = img.width() as f32 / cols as f32;
     let cell_h = img.height() as f32 / rows as f32;
     let mut rgb = Vec::with_capacity((cols as usize) * (rows as usize));
-    let mut transparent = Vec::with_capacity(rgb.capacity());
     for y in 0..rows {
         for x in 0..cols {
-            let (color, alpha) = sample_rgba(img, x, y, cell_w, cell_h);
+            let color = sample(img, x, y, cell_w, cell_h);
             rgb.push(color);
-            transparent.push(alpha);
         }
     }
-    Samples { cols, rows, rgb, transparent }
+    Samples::new(cols, rows, rgb)
 }
 
 pub fn convert_samples(samples: &Samples, s: &Settings) -> (u32, u32, Vec<Cell>) {
@@ -380,35 +387,16 @@ pub fn convert_samples(samples: &Samples, s: &Settings) -> (u32, u32, Vec<Cell>)
         [' ', rest @ ..] if s.mark == Mark::Cells && s.shade_cells && !rest.is_empty() => rest,
         _ => ramp,
     };
-    let levels = if s.auto_levels { sample_levels(samples, s.look == Look::InkPaper) } else { None };
-    let tone = |sampled: [f32; 3]| {
-        let sampled = if let Some((low, high)) = levels {
-            sampled.map(|v| ((v - low) / (high - low)).clamp(0.0, 1.0))
-        } else {
-            sampled
-        };
-        let rgb = adjust_tone(enhance(sampled, s), s);
-        let yv = luma(rgb);
-        (rgb, if s.invert { 1.0 - yv } else { yv })
-    };
+    let prepared = samples.tones(s);
     // Error diffusion needs every tone before it can place the first dot.
     let dots = (s.look == Look::Stipple).then(|| {
-        let tones: Vec<f32> = samples.rgb.iter().map(|&rgb| tone(rgb).1).collect();
+        let tones: Vec<f32> = prepared.iter().map(|t| t.1).collect();
         stipple(samples.cols as usize, &tones, s.stipple_shadow)
     });
-    let coverage: Vec<f32> = if s.look == Look::InkPaper {
-        samples.rgb.iter().enumerate().map(|(i, rgb)| {
-            let y = tone(rgb.map(|v| v + samples.transparent[i])).1;
-            ((1.0 - y).powf(1.25) * s.ink_density).clamp(0.0, 1.0)
-        }).collect()
-    } else { Vec::new() };
-    let deposits = if coverage.is_empty() { Vec::new() } else { paper_deposits(samples.cols as usize, &coverage) };
     let mut out = Vec::with_capacity(samples.rgb.len());
-    for (i, &sampled) in samples.rgb.iter().enumerate() {
+    for (i, &(rgb, yv)) in prepared.iter().enumerate() {
         let x = i as u32 % samples.cols;
         let y = i as u32 / samples.cols;
-        let sampled = if s.look == Look::InkPaper { sampled.map(|v| v + samples.transparent[i]) } else { sampled };
-        let (rgb, yv) = tone(sampled);
         // Shaded source-colour cells step by the colour's own brightness, not
         // luma: pure red sits at a fifth of luma, so its cell would shrink and
         // darken to maroon and pure blue would vanish. Greys are unchanged.
@@ -430,41 +418,122 @@ pub fn convert_samples(samples: &Samples, s: &Settings) -> (u32, u32, Vec<Cell>)
             Some(_) => ' ',
             None => glyph(s, glyph_ramp, x, y, step),
         };
-        // A stipple dot is all or nothing, so it takes the palette's full ink
-        // and leaves tone to dot density.
-        let mut color = cell_color(s, rgb, if dots.is_some() { 1.0 } else { yv });
-        // The cell's colour already carries its tone, so darkening it by full
-        // glyph coverage would square every tone and sink midtones to black.
-        // The square root keeps the steps visible and midtones readable.
-        if s.mark == Mark::Cells && s.shade_cells && ch != ' ' {
-            let coverage = ramp.iter().position(|&value| value == ch)
-                .map(|index| index as f32 / (ramp.len().saturating_sub(1).max(1) as f32))
-                .unwrap_or(1.0);
-            color = lerp_u8(GROUND_RGB, color, coverage.sqrt());
-        }
-        let ink = (s.look == Look::InkPaper).then(|| PaperInk {
-            coverage: coverage[i],
-            deposit: deposits[i],
-            paper: s.duo_paper,
-        });
-        let ch = match ink {
-            Some(ink) if paper_dot(i, samples.cols, ink.deposit).is_some() => STIPPLE_DOT,
-            Some(_) => ' ',
-            None => ch,
-        };
-        out.push(Cell { ch,
-            color: if ink.is_some() { s.duo_ink } else { color }, ink });
+        out.push(Cell { ch, color: shaded_color(s, rgb, yv, ch) });
     }
     (samples.cols, samples.rows, out)
 }
 
-fn sample_levels(samples: &Samples, paper: bool) -> Option<(f32, f32)> {
+fn sample_tone(sampled: [f32; 3], s: &Settings, levels: Option<(f32, f32)>, index: usize) -> ([f32; 3], f32) {
+    let sampled = if let Some((low, high)) = levels {
+        sampled.map(|v| ((v - low) / (high - low)).clamp(0.0, 1.0))
+    } else { sampled };
+    let mut rgb = adjust_tone(enhance(sampled, s), s);
+    if s.grain > 0.0 {
+        let offset = (grain_random(index, 211) - 0.5) * 0.16 * s.grain.clamp(0.0, 1.0);
+        rgb = rgb.map(|v| (v + offset).clamp(0.0, 1.0));
+    }
+    let y = luma(rgb);
+    (rgb, if s.invert { 1.0 - y } else { y })
+}
+
+fn shaded_color(s: &Settings, rgb: [f32; 3], yv: f32, ch: char) -> [u8; 3] {
+    // Stipple leaves tone to dot density and paints every dot in full ink.
+    let mut color = cell_color(s, rgb, if s.look == Look::Stipple { 1.0 } else { yv });
+    if s.mark == Mark::Cells && s.shade_cells && ch != ' ' {
+        let ramp = s.charset.ramp();
+        let coverage = ramp.iter().position(|&value| value == ch)
+            .map(|index| index as f32 / ramp.len().saturating_sub(1).max(1) as f32)
+            .unwrap_or(1.0);
+        color = lerp_u8(GROUND_RGB, color, coverage.sqrt());
+    }
+    color
+}
+
+/// Reuse glyphs for palette-only edits. `cells` must be the conversion of
+/// `samples` under `previous`. Return None when glyph reuse is uncertain.
+pub fn recolour(samples: &Samples, previous: &Settings, next: &Settings, cells: &[Cell]) -> Option<Vec<Cell>> {
+    let mut comparable = *next;
+    comparable.color_kind = previous.color_kind;
+    comparable.color = previous.color;
+    comparable.filter_strength = previous.filter_strength;
+    comparable.spectrum_shift = previous.spectrum_shift;
+    comparable.spectrum_range = previous.spectrum_range;
+    comparable.spectrum_mix = previous.spectrum_mix;
+    comparable.duo_ink = previous.duo_ink;
+    comparable.duo_paper = previous.duo_paper;
+    let source_steps = |s: &Settings| s.mark == Mark::Cells && s.shade_cells
+        && s.color_kind == ColorKind::Source && s.color && !s.invert;
+    if comparable != *previous
+        || source_steps(previous) != source_steps(next)
+        || samples.cols != sampling_cols(next) || samples.rows == 0
+        || samples.cols as usize * samples.rows as usize != samples.rgb.len()
+        || cells.len() != samples.rgb.len() {
+        return None;
+    }
+    Some(samples.tones(next).iter().zip(cells).map(|(&(rgb, yv), cell)| {
+        Cell { ch: cell.ch, color: shaded_color(next, rgb, yv, cell.ch) }
+    }).collect())
+}
+
+/// Choose a public style and tune its tone using a bounded image analysis.
+/// Detail remains at the normal default until the user changes it.
+pub fn suggest(img: &RgbaImage) -> Settings {
+    use crate::style::Style;
+    if img.width() == 0 || img.height() == 0 { return Style::lead(); }
+    let width = img.width().min(128);
+    let height = img.height().min(128);
+    let mut tones: Vec<f32> = Vec::with_capacity((width * height) as usize);
+    let (mut sum, mut squares, mut chroma, mut detail) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+    let mut visible = 0.0;
+    for y in 0..height {
+        for x in 0..width {
+            let px = (x as u64 * (img.width() - 1) as u64 / (width - 1).max(1) as u64) as u32;
+            let py = (y as u64 * (img.height() - 1) as u64 / (height - 1).max(1) as u64) as u32;
+            let p = img.get_pixel(px, py);
+            let alpha = p[3] as f32 / 255.0;
+            let rgb = [p[0], p[1], p[2]].map(|v| v as f32 / 255.0 * alpha);
+            let tone = luma(rgb);
+            sum += tone;
+            squares += tone * tone;
+            visible += alpha;
+            chroma += rgb.into_iter().fold(0.0, f32::max) - rgb.into_iter().fold(1.0, f32::min);
+            let i = tones.len();
+            if x > 0 { detail += (tone - tones[i - 1]).abs(); }
+            if y > 0 { detail += (tone - tones[i - width as usize]).abs(); }
+            tones.push(tone);
+        }
+    }
+    if visible == 0.0 { return Style::lead(); }
+    let count = tones.len() as f32;
+    let mean = sum / count;
+    let spread = (squares / count - mean * mean).max(0.0).sqrt();
+    let edges = ((width - 1) * height + (height - 1) * width).max(1) as f32;
+    let detail = detail / edges;
+    let style = if chroma / visible > 0.12 {
+        Style::Colour
+    } else if detail > 0.16 {
+        Style::Newsprint
+    } else if spread < 0.10 {
+        Style::Spectrum
+    } else if mean < 0.3 {
+        Style::AmberCrt
+    } else if detail < 0.025 {
+        Style::Stipple
+    } else {
+        Style::Hatch
+    };
+    let mut s = style.settings(Settings::default().cols);
+    s.tone_gamma = if mean < 0.35 { 1.2 } else if mean > 0.7 { 0.85 } else { 1.0 };
+    s.tone_contrast = if spread < 0.1 { 1.1 } else if spread > 0.32 { 0.9 } else { 1.0 };
+    s
+}
+
+fn sample_levels(samples: &Samples) -> Option<(f32, f32)> {
     if samples.rgb.is_empty() {
         return None;
     }
     let mut histogram = [0usize; 256];
-    for (i, &rgb) in samples.rgb.iter().enumerate() {
-        let rgb = if paper { rgb.map(|v| v + samples.transparent[i]) } else { rgb };
+    for &rgb in &samples.rgb {
         histogram[(luma(rgb).clamp(0.0, 1.0) * 255.0).round() as usize] += 1;
     }
     let n = samples.rgb.len() - 1;
@@ -592,7 +661,7 @@ fn bayer4(x: u32, y: u32) -> f32 {
     M[(y % 4) as usize][(x % 4) as usize]
 }
 
-fn sample_rgba(img: &RgbaImage, cx: u32, cy: u32, cw: f32, ch: f32) -> ([f32; 3], f32) {
+fn sample(img: &RgbaImage, cx: u32, cy: u32, cw: f32, ch: f32) -> [f32; 3] {
     let x0 = (cx as f32 * cw) as u32;
     let y0 = (cy as f32 * ch) as u32;
     let x1 = (((cx + 1) as f32 * cw) as u32).min(img.width()).max(x0 + 1);
@@ -605,13 +674,11 @@ fn sample_rgba(img: &RgbaImage, cx: u32, cy: u32, cw: f32, ch: f32) -> ([f32; 3]
     // Integer premultiplied sums: one divide per cell instead of four per pixel.
     let mut acc = [0u32; 3];
     let mut n = 0u32;
-    let mut alpha = 0u32;
     for y in (y0 as usize..y1 as usize).step_by(sy) {
         let row = &raw[y * stride..(y + 1) * stride];
         for x in (x0 as usize..x1 as usize).step_by(sx) {
             let p = &row[x * 4..x * 4 + 4];
             let a = p[3] as u32;
-            alpha += a;
             acc[0] += p[0] as u32 * a;
             acc[1] += p[1] as u32 * a;
             acc[2] += p[2] as u32 * a;
@@ -619,15 +686,10 @@ fn sample_rgba(img: &RgbaImage, cx: u32, cy: u32, cw: f32, ch: f32) -> ([f32; 3]
         }
     }
     if n == 0 {
-        return ([0.0; 3], 1.0);
+        return [0.0; 3];
     }
     let scale = 1.0 / (n as f32 * 255.0 * 255.0);
-    (acc.map(|v| v as f32 * scale), 1.0 - alpha as f32 / (n as f32 * 255.0))
-}
-
-#[cfg(test)]
-fn sample(img: &RgbaImage, x: u32, y: u32, cell_w: f32, cell_h: f32) -> [f32; 3] {
-    sample_rgba(img, x, y, cell_w, cell_h).0
+    acc.map(|v| v as f32 * scale)
 }
 
 fn enhance(rgb: [f32; 3], s: &Settings) -> [f32; 3] {
@@ -762,6 +824,173 @@ mod tests {
     use super::*;
 
     #[test]
+    fn extreme_portraits_bound_sampling_before_allocation() {
+        for mark in [Mark::Cells, Mark::Chars] {
+            let s = Settings { cols: 700, mark, ..Settings::default() };
+            for width in [1, 12, 240, 1024] {
+                let img = RgbaImage::new(width, 2048);
+                let (cols, rows) = sample_size(&img, &s);
+                assert!(cols * rows <= 2 * 1024 * 1024);
+                assert!(rows as f32 / mark.aspect() <= 16383.0);
+                assert!((rows as f32 - cols as f32 * 2048.0 / width as f32 * mark.aspect()).abs() <= 0.51);
+                if width == 1024 { assert_eq!(cols, 700); }
+            }
+        }
+    }
+
+    fn assert_same_cells(a: &[Cell], b: &[Cell]) {
+        assert_eq!(a.len(), b.len());
+        for (i, (a, b)) in a.iter().zip(b).enumerate() {
+            assert_eq!((a.ch, a.color), (b.ch, b.color), "cell {i}");
+        }
+    }
+
+    #[test]
+    fn recolour_matches_conversion_across_public_styles_and_palettes() {
+        let img = RgbaImage::from_fn(24, 18, |x, y| image::Rgba([
+            (x * 11) as u8, (y * 15) as u8, ((x * 17 + y * 31) % 256) as u8,
+            ((x * 7 + y * 13) % 256) as u8,
+        ]));
+        let palettes = [ColorKind::Source, ColorKind::Visor, ColorKind::Amber, ColorKind::Cream,
+            ColorKind::Teal, ColorKind::Coral, ColorKind::Sage, ColorKind::Duo];
+        let mut accepted = 0;
+        let mut rejected = 0;
+        for style in crate::style::Style::ALL {
+            for charset in [Charset::Blocks, Charset::Alphanumeric, Charset::Punctuation] {
+                for flags in 0..64 {
+                    let mut previous = style.settings(16);
+                    previous.charset = charset;
+                    previous.mark = if flags & 1 == 0 { Mark::Cells } else { Mark::Chars };
+                    previous.shade_cells = flags & 2 != 0;
+                    previous.invert = flags & 4 != 0;
+                    previous.grain = if flags & 8 == 0 { 0.0 } else { 0.7 };
+                    previous.auto_levels = flags & 16 != 0;
+                    previous.color = flags & 32 != 0;
+                    previous.tone_gamma = 1.2;
+                    previous.tone_contrast = 1.1;
+                    previous.tone_brightness = -0.03;
+                    let samples = sample_image(&img, &previous);
+                    for from in palettes {
+                        previous.color_kind = from;
+                        let cells = convert_samples(&samples, &previous).2;
+                        for (to, color) in palettes.into_iter().flat_map(|kind| [true, false].map(|color| (kind, color))) {
+                            let mut next = previous;
+                            next.color_kind = to;
+                            next.color = color;
+                            next.filter_strength = 0.8;
+                            next.spectrum_shift = -0.2;
+                            next.spectrum_range = 0.7;
+                            next.spectrum_mix = 0.4;
+                            next.duo_ink = [17, 29, 43];
+                            next.duo_paper = [219, 207, 163];
+                            let changes_density = previous.mark == Mark::Cells && previous.shade_cells && !previous.invert
+                                && ((from == ColorKind::Source && previous.color) != (to == ColorKind::Source && color));
+                            if let Some(recoloured) = recolour(&samples, &previous, &next, &cells) {
+                                assert!(!changes_density);
+                                assert_same_cells(&recoloured, &convert_samples(&samples, &next).2);
+                                accepted += 1;
+                            } else {
+                                assert!(changes_density);
+                                rejected += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(accepted > 0 && rejected > 0);
+    }
+
+    #[test]
+    fn prepared_tones_match_fresh_samples_after_every_adjustment() {
+        let img = RgbaImage::from_fn(64, 37, |x, y| image::Rgba([(x*4) as u8, (y*6) as u8, 123, 255]));
+        let mut s = crate::style::Style::Colour.settings(60);
+        let samples = sample_image(&img, &s);
+        convert_samples(&samples, &s);
+        let changes: &[fn(&mut Settings)] = &[|s| s.tone_contrast = 1.25, |s| s.brightness = 0.1,
+            |s| s.saturation = 0.5, |s| s.invert = true, |s| s.grain = 0.35,
+            |s| s.tone_gamma = 1.2, |s| s.contrast = 0.8, |s| s.tone_brightness = 0.1,
+            |s| s.auto_levels = false];
+        for change in changes {
+            change(&mut s);
+            let a = convert_samples(&samples, &s).2;
+            let b = convert(&img, &s).2;
+            assert!(a.iter().zip(b).all(|(a,b)| a.ch == b.ch && a.color == b.color));
+        }
+    }
+
+    #[test]
+    fn recolour_rejects_non_palette_edits_and_uncertain_inputs() {
+        let img = RgbaImage::from_pixel(24, 18, image::Rgba([120, 80, 190, 255]));
+        let previous = crate::style::Style::Spectrum.settings(16);
+        let samples = sample_image(&img, &previous);
+        let cells = convert_samples(&samples, &previous).2;
+        let edits: &[fn(&mut Settings)] = &[
+            |s| s.cols += 1, |s| s.charset = Charset::Punctuation,
+            |s| s.mark = Mark::Chars, |s| s.shade_cells = !s.shade_cells,
+            |s| s.look = Look::Stipple, |s| s.visor_texture += 0.1,
+            |s| s.stipple_shadow += 0.1,
+            |s| s.contrast += 0.1, |s| s.brightness += 0.1,
+            |s| s.saturation += 0.1, |s| s.tone_gamma += 0.1,
+            |s| s.tone_contrast += 0.1, |s| s.tone_brightness += 0.1,
+            |s| s.invert = !s.invert, |s| s.auto_levels = !s.auto_levels,
+            |s| s.grain = 0.1,
+        ];
+        for edit in edits {
+            let mut next = previous;
+            edit(&mut next);
+            assert!(recolour(&samples, &previous, &next, &cells).is_none());
+        }
+        assert!(recolour(&samples, &previous, &previous, &cells[1..]).is_none());
+        let bad = Samples::new(0, 0, vec![]);
+        assert!(recolour(&bad, &previous, &previous, &[]).is_none());
+    }
+
+    #[test]
+    fn grain_is_bounded_deterministic_and_changes_every_public_style() {
+        let img = RgbaImage::from_fn(64, 48, |x, _| {
+            let v = (32 + x * 3) as u8;
+            image::Rgba([v, v, v, 255])
+        });
+        assert_eq!(Settings::default().grain, 0.0);
+        for style in crate::style::Style::ALL {
+            let mut s = style.settings(64);
+            let plain = convert(&img, &s).2;
+            s.grain = -1.0;
+            assert_same_cells(&plain, &convert(&img, &s).2);
+            s.grain = 1.0;
+            let grained = convert(&img, &s).2;
+            assert_same_cells(&grained, &convert(&img, &s).2);
+            assert!(plain.iter().zip(&grained).any(|(a, b)| a.ch != b.ch || a.color != b.color), "{}", style.name());
+            s.grain = 9.0;
+            assert_same_cells(&grained, &convert(&img, &s).2);
+        }
+    }
+
+    #[test]
+    fn suggestions_use_tone_chroma_and_detail_without_changing_default_detail() {
+        use crate::style::Style;
+        let colour = RgbaImage::from_fn(32, 32, |x, y| image::Rgba([(x * 8) as u8, (y * 8) as u8, 200, 255]));
+        let dark = RgbaImage::from_pixel(32, 32, image::Rgba([20, 20, 20, 255]));
+        let light = RgbaImage::from_pixel(32, 32, image::Rgba([220, 220, 220, 255]));
+        let detailed = RgbaImage::from_fn(32, 32, |x, y| {
+            let v = if (x + y) % 2 == 0 { 0 } else { 255 };
+            image::Rgba([v, v, v, 255])
+        });
+        assert!(suggest(&colour).look == Style::Colour.look());
+        assert!(suggest(&detailed).look == Style::Newsprint.look());
+        assert!(suggest(&dark).tone_gamma > suggest(&light).tone_gamma);
+        for img in [colour, dark, light, detailed, RgbaImage::new(0, 0), RgbaImage::new(1, 1)] {
+            let s = suggest(&img);
+            assert!(s == suggest(&img));
+            assert_eq!(s.cols, 500);
+            assert!(Style::ALL.iter().any(|style| style.look() == s.look));
+            assert!(s.tone_gamma.is_finite() && s.tone_contrast.is_finite());
+        }
+        assert_eq!(Settings::default().cols, 500);
+    }
+
+    #[test]
     fn spectrum_controls_change_colours_without_changing_glyphs() {
         let img = RgbaImage::from_pixel(32, 32, image::Rgba([180, 100, 40, 255]));
         let mut s = Settings::default();
@@ -825,7 +1054,7 @@ mod tests {
         let image = RgbaImage::from_fn(32, 24, |x, y| {
             image::Rgba([(x * 8) as u8, (y * 10) as u8, ((x + y) * 4) as u8, 255])
         });
-        for look in Look::ALL.into_iter().filter(|look| *look != Look::InkPaper) {
+        for look in Look::ALL {
             for mark in [Mark::Cells, Mark::Chars] {
                 let mut s = Settings::default();
                 look.apply(&mut s);
@@ -862,8 +1091,8 @@ mod tests {
         rgb.extend(vec![[160.0 / 255.0; 3]; 49]);
         rgb.push([0.0; 3]);
         rgb.push([1.0; 3]);
-        let samples = Samples { cols: 10, rows: 10, rgb, transparent: vec![0.0; 100] };
-        let (low, high) = sample_levels(&samples, false).unwrap();
+        let samples = Samples::new(10, 10, rgb);
+        let (low, high) = sample_levels(&samples).unwrap();
         assert!((low - 80.0 / 255.0).abs() < 0.001);
         assert!((high - 160.0 / 255.0).abs() < 0.001);
     }
@@ -1130,39 +1359,15 @@ mod tests {
     }
 
     #[test]
-    fn paper_distribution_preserves_local_tone_without_random_clumps() {
-        let cols = 128;
-        for tone in [0.04, 0.12, 0.25, 0.45] {
-            let deposits = paper_deposits(cols, &vec![tone; cols * cols]);
-            for y in (0..cols).step_by(16) {
-                for x in (0..cols).step_by(16) {
-                    let mut dots = 0;
-                    for dy in 0..16 {
-                        dots += deposits[(y + dy) * cols + x..(y + dy) * cols + x + 16]
-                            .iter().filter(|&&d| d > 0.0).count();
-                    }
-                    // A local patch must represent the requested tone. Independent
-                    // random acceptance can create bright holes and dark clumps.
-                    let area = dots as f32 * 0.5 / 256.0;
-                    assert!((area - tone).abs() < 0.025, "tone {tone}, area {area}");
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn paper_detail_is_finer_and_bounded_without_changing_glyph_sampling() {
+    fn sampling_respects_column_limits() {
         let img = RgbaImage::from_pixel(24, 18, image::Rgba([128; 4]));
         let mut s = Settings::default();
-        Look::InkPaper.apply(&mut s);
-        for (detail, expected) in [(8, 32), (320, 640), (700, 1400), (1000, 1400)] {
+        for (detail, expected) in [(8, 16), (320, 320), (700, 700), (1000, 700)] {
             s.cols = detail;
             let samples = sample_image(&img, &s);
             assert_eq!(samples.cols, expected);
             assert_eq!(samples.rgb.len(), (samples.cols * samples.rows) as usize);
         }
-        Look::Stipple.apply(&mut s);
-        assert_eq!(sample_image(&img, &s).cols, 700);
     }
 
     #[test]

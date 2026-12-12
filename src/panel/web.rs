@@ -20,7 +20,29 @@ use super::{
 use crate::ascii::COLUMNS;
 use crate::{App, Job};
 
+struct Proof {
+    cells: std::sync::Weak<Vec<crate::Cell>>,
+    cols: u32,
+    rows: u32,
+    mark: crate::Mark,
+    format: crate::io::ExportKind,
+    side: u32,
+    transparent: bool,
+}
+
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn preview_file() -> Result<Vec<u8>, wasm_bindgen::JsValue> {
+    PROOF.with(|slot| {
+        let binding = slot.borrow();
+        let p = binding.as_ref().ok_or("Load an image first.")?;
+        let cells = p.cells.upgrade().ok_or("The image changed. Try again.")?;
+        crate::io::encode_at(p.format, p.cols, p.rows, &cells, p.mark, p.side, p.transparent)
+            .map_err(wasm_bindgen::JsValue::from)
+    })
+}
+
 thread_local! {
+    static PROOF: RefCell<Option<Proof>> = const { RefCell::new(None) };
     /// The view last written to the page.
     static SHOWN: RefCell<Option<View>> = const { RefCell::new(None) };
     /// Fields the person just committed, rewritten even if the app did not
@@ -101,6 +123,7 @@ pub fn install(tx: Sender<Job>, ctx: egui::Context) {
         let Some(input) = event.target().and_then(|t| t.dyn_into::<HtmlInputElement>().ok()) else { return };
         let name = input.name();
         if input.type_() == "range" && name == "columns" {
+            EDITED.with(|e| e.borrow_mut().push(name));
             return;
         }
         let value = if input.type_() == "checkbox" { input.checked().to_string() } else { input.value() };
@@ -179,12 +202,35 @@ pub fn sync(app: &App) {
     let view = View::of(app);
     let edited = EDITED.with(|e| std::mem::take(&mut *e.borrow_mut()));
     let unchanged = SHOWN.with(|s| s.borrow().as_ref() == Some(&view));
-    if unchanged && edited.is_empty() {
+    if unchanged && edited.is_empty() && PROOF.with(|slot| {
+        slot.borrow().as_ref().is_none_or(|p| p.cells.as_ptr() == std::sync::Arc::as_ptr(&app.grid.cells))
+    }) {
         return;
     }
     let Some(doc) = document() else { return };
     if doc.get_element_by_id("ca-export").is_none() {
         return;
+    }
+    if let (Some(el), Some(img)) = (doc.get_element_by_id("ca-studio"), app.source.as_ref()) {
+        set_attr(&el, "data-layout", &view.layout);
+        set_attr(&el, "data-source", &view.source_gen.to_string());
+        set_attr(&el, "data-name", &app.source_name);
+        set_attr(&el, "data-width", &img.width().to_string());
+        set_attr(&el, "data-height", &img.height().to_string());
+        set_attr(&el, "data-recipe", &super::recipe::encode(app.style, app.settings));
+        set_flag(&el, "disabled", app.busy.is_some());
+    }
+    if let Some(el) = doc.get_element_by_id("ca-proof") {
+        set_flag(&el, "disabled", !view.can_export());
+        set_attr(&el, "data-name", &app.export_name(view.format));
+        set_attr(&el, "data-mime", view.format.mime());
+        PROOF.with(|slot| {
+            *slot.borrow_mut() = view.can_export().then(|| Proof {
+                cells: std::sync::Arc::downgrade(&app.grid.cells),
+                cols: app.grid.cols, rows: app.grid.rows, mark: app.grid.settings.mark,
+                format: view.format, side: view.side, transparent: view.transparent,
+            });
+        });
     }
     SHOWN.with(|s| write(&doc, s.borrow().as_ref(), &view, &edited));
     SHOWN.with(|s| *s.borrow_mut() = Some(view));
@@ -217,11 +263,13 @@ fn write(doc: &Document, old: Option<&View>, view: &View, edited: &[String]) {
     // Same text is not rewritten, so the live region only speaks on change.
     if let Some(el) = by_id("ca-state") {
         set_text(&el, &view.status);
+        set_attr(&el, "title", &view.status);
     }
     if let Some(el) = by_id("ca-notice") {
         set_text(&el, &view.notice);
     }
     if let Some(panel) = by_id("ca-panel") {
+        set_flag(&panel, "data-demo", view.demo);
         set_attr(&panel, "data-state", if view.has_still { "ready" } else { "empty" });
     }
     if let Some(open) = by_id("ca-open") {
@@ -229,8 +277,28 @@ fn write(doc: &Document, old: Option<&View>, view: &View, edited: &[String]) {
         set_flag(&open, "disabled", view.readiness == Readiness::Busy);
     }
 
+    for (id, enabled) in [("ca-undo", view.history[0]), ("ca-redo", view.history[1]),
+        ("ca-pin", view.has_still), ("ca-compare", view.reference.is_some()), ("ca-suggest", view.has_still)] {
+        if let Some(button) = by_id(id) { set_flag(&button, "disabled", !enabled); }
+    }
+    if let Some(compare) = by_id("ca-compare") {
+        let hint = match view.reference {
+            Some((style, cols)) => format!("Swap with {} at {cols} columns", style.name()),
+            None => "Pin a version first to compare edits".into(),
+        };
+        set_attr(&compare, "title", &hint);
+        set_attr(&compare, "aria-description", &hint);
+    }
+    if let Some(pin) = by_id("ca-pin") { set_text(&pin, if view.reference.is_some() { "Re-pin" } else { "Pin A" }); }
+    if let Some(button) = by_id("ca-original") {
+        set_attr(&button, "aria-pressed", if view.original { "true" } else { "false" });
+    }
+    if let Some(fit) = by_id("ca-fit") { set_text(&fit, &format!("{}%", view.zoom)); }
     // Style: the base style stays chosen; tuning away marks it custom.
     let style = view.style.index().to_string();
+    if let Some(panel) = by_id("ca-panel") {
+        set_attr(&panel, "data-style", &style);
+    }
     for radio in all("input[name=\"style\"]").into_iter().filter_map(|e| e.dyn_into::<HtmlInputElement>().ok()) {
         radio.set_checked(radio.value() == style);
     }
@@ -240,15 +308,29 @@ fn write(doc: &Document, old: Option<&View>, view: &View, edited: &[String]) {
     if let Some(el) = by_id("ca-edited") {
         set_flag(&el, "data-custom", view.custom);
     }
-    let options = format!("{} options", view.style.name());
-    for id in ["ca-options-label", "ca-options-title"] {
-        if let Some(el) = by_id(id) {
-            set_text(&el, &options);
-        }
+    let saved = view.recipe == Some(view.settings);
+    if let Some(el) = by_id("ca-save-recipe") {
+        set_text(&el, if saved { "Saved" } else if view.recipe.is_some() { "Update recipe" } else { "Save recipe" });
+        set_attr(&el, "aria-disabled", if saved { "true" } else { "false" });
     }
+    if let Some(el) = by_id("ca-apply-recipe") {
+        set_flag(&el, "disabled", view.recipe.is_none() || saved);
+    }
+    if let Some(el) = by_id("ca-recipe-state") {
+        let note = match view.recipe {
+            Some(s) => format!("{} recipe saved here · {} columns", view.style.name(), s.cols),
+            None => "One recipe per style, saved in this browser.".into(),
+        };
+        set_text(&el, &note);
+    }
+    let options = format!("{} options", view.style.name());
+    if let Some(el) = by_id("ca-options-label") {
+        set_text(&el, if view.custom { "Adjust •" } else { "Adjust" });
+    }
+    if let Some(el) = by_id("ca-options-title") { set_text(&el, &options); }
     if let Some(el) = by_id("ca-style-note") {
         let note = if view.custom {
-            format!("{}. Tuned by hand; Reset returns to {}, keeping detail.", view.style.note(), view.style.name())
+            format!("{} · {}. Reset keeps your columns.", view.settings.look.medium(), view.settings.color_kind.name())
         } else {
             format!("{}.", view.style.note())
         };
@@ -259,7 +341,8 @@ fn write(doc: &Document, old: Option<&View>, view: &View, edited: &[String]) {
         set_attr(&reset, "aria-disabled", if view.custom { "false" } else { "true" });
     }
 
-    for (name, chosen) in [("mark", view.mark), ("colour", view.colour)] {
+    let medium = crate::ascii::Look::ALL.iter().position(|m| *m == view.settings.look);
+    for (name, chosen) in [("medium", medium), ("mark", view.mark), ("colour", view.colour)] {
         for radio in all(&format!("input[name=\"{name}\"]")).into_iter().filter_map(|e| e.dyn_into::<HtmlInputElement>().ok()) {
             radio.set_checked(chosen.is_some_and(|c| radio.value() == c.to_string()));
         }
@@ -269,8 +352,13 @@ fn write(doc: &Document, old: Option<&View>, view: &View, edited: &[String]) {
     }
 
     let cols = view.settings.cols.to_string();
+    let mut defaults = view.style.settings(crate::Settings::default().cols);
+    view.settings.look.set_medium(&mut defaults);
     let cols_changed = old.is_none_or(|o| o.settings.cols != view.settings.cols);
     for field in all("input[name=\"columns\"]").into_iter().filter_map(|e| e.dyn_into::<HtmlInputElement>().ok()) {
+        if field.type_() == "range" {
+            set_attr(field.unchecked_ref(), "data-reset", &defaults.cols.to_string());
+        }
         if writes(&field, "columns", cols_changed) {
             field.set_value(&cols);
             if field.type_() == "range" {
@@ -291,6 +379,9 @@ fn write(doc: &Document, old: Option<&View>, view: &View, edited: &[String]) {
         // A dial has a slider and an exact number field under one name.
         let fields = all(&format!("input[name=\"{key}\"]")).into_iter().filter_map(|e| e.dyn_into::<HtmlInputElement>().ok());
         for field in fields {
+            if field.type_() == "range" && (look_changed || old.is_none_or(|o| o.style != view.style)) {
+                set_attr(field.unchecked_ref(), "data-reset", &item.value(&defaults));
+            }
             if let (Tune::Dial(dial), true) = (item, look_changed) {
                 // The knob moves a different field per look: name, range, help.
                 let range = dial.range(look);
@@ -336,6 +427,11 @@ fn write(doc: &Document, old: Option<&View>, view: &View, edited: &[String]) {
         }
     }
 
+    if let Some(el) = by_id("ca-size") { set_flag(&el, "hidden", !view.image_format()); }
+    if let Some(el) = by_id("ca-alpha") { set_flag(&el, "hidden", !view.supports_alpha()); }
+    for input in all("input[name=size],input[name=transparent]").into_iter().filter_map(|e| e.dyn_into::<HtmlInputElement>().ok()) {
+        input.set_checked(if input.name() == "size" { input.value() == view.side.to_string() } else { view.transparent });
+    }
     // Export: one action for the chosen format, with what it will measure.
     for radio in all("input[name=\"format\"]").into_iter().filter_map(|e| e.dyn_into::<HtmlInputElement>().ok()) {
         radio.set_checked(radio.value() == view.format.ext());

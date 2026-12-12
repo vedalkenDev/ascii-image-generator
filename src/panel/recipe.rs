@@ -1,0 +1,117 @@
+//! Local recipes contain only the choices the editor can make. Rebuild
+//! from a known style and validate every value before changing the artwork.
+use super::*;
+
+pub fn encode(style: Style, mut s: Settings) -> String {
+    let mut fields = vec![
+        "v1".to_owned(),
+        style.slug().to_owned(),
+        s.cols.to_string(),
+        s.look.medium().to_owned(),
+        MarkChoice::of(&s).name().to_owned(),
+        s.color_kind.name().to_owned(),
+        s.shade_cells.to_string(),
+    ];
+    for tune in TUNES {
+        let value = match tune {
+            Tune::Dial(d) => d.value(&mut s).to_string(),
+            _ => tune.value(&s),
+        };
+        fields.push(format!("{}={value}", tune.key()));
+    }
+    fields.join("|")
+}
+
+pub fn decode(style: Style, text: &str) -> Option<Settings> {
+    let mut fields = text.split('|');
+    if fields.next()? != "v1" || fields.next()? != style.slug() {
+        return None;
+    }
+    let cols = fields.next()?.parse().ok()?;
+    if !COLUMNS.contains(&cols) {
+        return None;
+    }
+    let mut s = style.settings(cols);
+    let medium = fields.next()?;
+    Look::ALL
+        .into_iter()
+        .find(|m| m.medium() == medium)?
+        .set_medium(&mut s);
+    let mark = fields.next()?;
+    MarkChoice::ALL
+        .into_iter()
+        .find(|m| m.name() == mark)?
+        .apply(&mut s);
+    let palette = fields.next()?;
+    s.color_kind = COLOURS.into_iter().find(|k| k.name() == palette)?;
+    let shade = fields.next()?.parse().ok()?;
+    if s.mark == Mark::Cells && shade != s.shade_cells {
+        return None;
+    }
+    s.shade_cells = shade;
+    for tune in TUNES {
+        let (key, value) = fields.next()?.split_once('=')?;
+        if key != tune.key() {
+            return None;
+        }
+        match parse(key, value)? {
+            Command::Dial(d, v) if d.range(s.look).contains(&v) => *d.value(&mut s) = v,
+            Command::Switch(sw, on) => *sw.value(&mut s) = on,
+            Command::Duo(side, rgb) => *side.value(&mut s) = rgb,
+            _ => return None,
+        }
+    }
+    fields.next().is_none().then_some(s)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn key(style: Style) -> String {
+    format!("cosmic-archive.recipe.{}", style.slug())
+}
+
+pub fn load() -> [Option<Settings>; Style::ALL.len()] {
+    #[cfg(target_arch = "wasm32")]
+    if let Some(storage) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) {
+        return Style::ALL.map(|style| {
+            let value = storage.get_item(&key(style)).ok()??;
+            decode(style, &value)
+        });
+    }
+    [None; Style::ALL.len()]
+}
+
+pub fn save(style: Style, settings: Settings) -> bool {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let Some(storage) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) else {
+            return false;
+        };
+        storage
+            .set_item(&key(style), &encode(style, settings))
+            .is_ok()
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = (style, settings);
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn recipes_round_trip_and_reject_invalid_values() {
+        for style in Style::ALL {
+            let mut s = style.settings(512);
+            s.grain = 0.73;
+            s.duo_paper = [13, 17, 90];
+            s.tone_gamma = 1.15;
+            let text = encode(style, s);
+            assert!(decode(style, &text) == Some(s), "{}", style.name());
+            assert!(decode(style, &text.replace("grain=0.73", "grain=NaN")).is_none());
+            assert!(decode(style, &text.replace("|512|", "|9000|")).is_none());
+            assert!(decode(style, &format!("{text}|export=true")).is_none());
+        }
+    }
+}

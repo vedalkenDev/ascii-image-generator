@@ -1,6 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod ascii;
+mod edits;
+mod inspection;
+mod transit;
+#[cfg(target_arch = "wasm32")]
+mod studio;
 mod design_system;
 mod inbox;
 mod io;
@@ -17,7 +22,7 @@ use std::sync::Arc;
 #[cfg(not(target_arch = "wasm32"))]
 use std::thread;
 
-use ascii::{Cell, ColorKind, Look, Mark, Settings};
+use ascii::{Cell, ColorKind, Mark, Settings};
 use style::Style;
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::{JsCast, JsValue};
@@ -51,6 +56,8 @@ enum Job {
     Busy(&'static str),
     /// A choice made on the page's semantic controls.
     Command(panel::Command),
+    #[cfg(target_arch = "wasm32")]
+    Studio(Style, Settings, String, Option<(String, RgbaImage)>),
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -72,6 +79,7 @@ fn main() -> eframe::Result {
 #[cfg(target_arch = "wasm32")]
 fn main() {
     console_error_panic_hook::set_once();
+    if web_sys::window().is_none() { return; }
     wasm_bindgen_futures::spawn_local(async {
         let document = web_sys::window()
             .expect("window")
@@ -109,7 +117,7 @@ fn thumb_cols(mark: Mark) -> u32 {
 /// shows each cell's colour instead.
 const MIN_THUMB_GLYPH_W: f32 = 3.0;
 
-/// Cards are a few hundred points across, so a paper card's texture stays
+/// Cards are a few hundred points across, so a card's texture stays
 /// sharp on a 2x screen at this side without an export-sized upload.
 const THUMB_TEXTURE_SIDE: usize = 1024;
 
@@ -151,21 +159,28 @@ impl Thumb {
 }
 
 struct App {
+    recipes: [Option<Settings>; Style::ALL.len()],
+    edits: edits::Edits,
+    inspection: inspection::Inspection,
+    demo: bool,
     settings: Settings,
     /// The chosen style. Tuning keeps it chosen and marks it custom.
     style: Style,
     advanced_open: bool,
     /// The format Export writes.
     format: io::ExportKind,
+    side: u32,
+    transparent: bool,
     /// Web export encodes on the frame after the click, so Exporting… shows.
     pending_export: bool,
-    source: Option<RgbaImage>,
+    source: Option<Arc<RgbaImage>>,
     source_name: String,
     /// The result on screen, which exports write.
     grid: results::Converted,
     /// Results shown before this one, for switching back.
     recent: results::Recent,
     dirty: bool,
+    transient: bool,
     error: Option<String>,
     reduced_motion: bool,
     motion_checked_at: f64,
@@ -192,10 +207,13 @@ impl App {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         install_fonts(&cc.egui_ctx);
         apply_theme(&cc.egui_ctx);
-        let app = Self::blank(reduced_motion(&cc.egui_ctx));
+        let mut app = Self::blank(reduced_motion(&cc.egui_ctx));
+        app.set_source(transit::still(), "Transit.png".into(), &cc.egui_ctx);
+        app.demo = true;
         #[cfg(target_arch = "wasm32")]
         {
             install_web_still_hooks(app.jobs_tx.clone(), cc.egui_ctx.clone());
+            studio::install(app.jobs_tx.clone(), cc.egui_ctx.clone());
             panel::web::install(app.jobs_tx.clone(), cc.egui_ctx.clone());
         }
         app
@@ -206,16 +224,23 @@ impl App {
         // Every still opens in the lead unless something was chosen first;
         // a later still keeps whatever is chosen then.
         Self {
+            recipes: panel::recipe::load(),
+            edits: edits::Edits::default(),
+            inspection: inspection::Inspection::default(),
+            demo: false,
             settings: Style::lead(),
             style: Style::LEAD,
             advanced_open: false,
             format: io::ExportKind::Png,
+            side: 3200,
+            transparent: false,
             pending_export: false,
             source: None,
             source_name: String::new(),
             grid: results::Converted::empty(),
             recent: results::Recent::new(results::BUDGET),
             dirty: false,
+            transient: false,
             error: None,
             reduced_motion,
             motion_checked_at: 0.0,
@@ -231,7 +256,13 @@ impl App {
     }
 
     fn set_source(&mut self, img: RgbaImage, name: String, _ctx: &egui::Context) {
-        self.source = Some(ascii::working_copy(img));
+        self.demo = false;
+        self.inspection = inspection::Inspection::default();
+        self.edits = edits::Edits::default();
+        let working = Arc::new(ascii::working_copy(img));
+        #[cfg(target_arch = "wasm32")]
+        studio::publish(working.clone());
+        self.source = Some(working);
         self.source_name = name;
         self.error = None;
         self.notice = None;
@@ -243,14 +274,6 @@ impl App {
             #[cfg(target_arch = "wasm32")]
             let _ = web_sys::Url::revoke_object_url(&_previous.url);
         }
-    }
-
-    /// Replaces every setting with the style's own at the current detail and
-    /// keeps the still, so the result does not depend on what came before.
-    fn apply_style(&mut self, style: Style) {
-        self.style = style;
-        self.settings = style.settings(self.settings.cols);
-        self.dirty = true;
     }
 
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
@@ -282,7 +305,13 @@ impl App {
                     self.samples = Some((key.0, key.1, key.2, ascii::sample_image(img, &self.settings)));
                 }
                 let (_, _, _, samples) = self.samples.as_ref().unwrap();
-                let (cols, rows, cells) = ascii::convert_samples(samples, &self.settings);
+                let recoloured = (self.grid.source_gen == self.source_gen)
+                    .then(|| ascii::recolour(samples, &self.grid.settings, &self.settings, &self.grid.cells))
+                    .flatten();
+                let (cols, rows, cells) = match recoloured {
+                    Some(cells) => (samples.cols, samples.rows, cells),
+                    None => ascii::convert_samples(samples, &self.settings),
+                };
                 results::Converted {
                     source_gen: self.source_gen,
                     settings: self.settings,
@@ -294,9 +323,10 @@ impl App {
             }
         };
         let shown = std::mem::replace(&mut self.grid, next);
-        if shown.source_gen == self.source_gen {
+        if !self.transient && shown.source_gen == self.source_gen {
             self.recent.keep(shown);
         }
+        self.transient = self.edits.intermediate();
     }
 
     fn poll_jobs(&mut self, ctx: &egui::Context) {
@@ -325,6 +355,21 @@ impl App {
                 Job::Busy(s) => {
                     self.busy = Some(s);
                     self.error = None;
+                }
+                #[cfg(target_arch = "wasm32")]
+                Job::Studio(style, settings, layout, source) => {
+                    if let Some((name, img)) = source {
+                        self.set_source(img, name, ctx);
+                        self.select(style, settings);
+                        self.edits.layout = layout;
+                    } else {
+                        self.edit(|app| {
+                            if app.style != style || app.settings != settings {
+                                app.select(style, settings);
+                            }
+                            app.edits.layout = layout;
+                        });
+                    }
                 }
                 Job::Command(command) => self.run(command, ctx),
             }
@@ -429,7 +474,7 @@ impl App {
         let (cols, rows, grid, mark) = self.export_grid(io::ExportKind::Png);
         #[cfg(target_arch = "wasm32")]
         {
-            match io::to_png(cols, rows, &grid, mark) {
+            match io::encode_at(io::ExportKind::Png, cols, rows, &grid, mark, self.side, self.transparent) {
                 Ok(bytes) => match web_copy_png(&bytes, self.jobs_tx.clone(), ctx.clone()) {
                     Ok(()) => {
                         self.notice = None;
@@ -442,7 +487,7 @@ impl App {
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            match native_copy_image(cols, rows, &grid, mark) {
+            match native_copy_image(cols, rows, &grid, mark, self.side, self.transparent) {
                 Ok(()) => {
                     self.notice = Some(panel::Notice::Copied(Copied::Image));
                     self.error = None;
@@ -474,7 +519,7 @@ impl App {
         {
             let kind = self.format;
             let (cols, rows, grid, mark) = self.export_grid(kind);
-            spawn_save(self.jobs_tx.clone(), kind, self.export_name(kind), cols, rows, grid, mark);
+            spawn_save(self.jobs_tx.clone(), kind, self.export_name(kind), cols, rows, grid, mark, self.side, self.transparent);
         }
     }
 
@@ -499,7 +544,7 @@ impl App {
             let kind = self.format;
             let name = self.export_name(kind);
             let (cols, rows, grid, mark) = self.export_grid(kind);
-            let written = io::encode(kind, cols, rows, &grid, mark)
+            let written = io::encode_at(kind, cols, rows, &grid, mark, self.side, self.transparent)
                 .and_then(|bytes| web_download(&name, kind.mime(), &bytes).map(|url| (bytes, url)));
             match written {
                 Ok((bytes, url)) => {
@@ -540,6 +585,18 @@ impl App {
 
         let gap = space::ITEM;
         let full = ui.available_width();
+        ui.horizontal(|ui| {
+            let [undo, redo] = self.edits.available();
+            for (label, enabled, command) in [("Undo", undo, Command::Undo), ("Redo", redo, Command::Redo),
+                ("Pin", view.has_still, Command::Pin), ("Swap", view.reference.is_some(), Command::Compare)] {
+                if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
+                    commands.push(command);
+                }
+            }
+        });
+        if press_button(ui, "Suggest a style", reduced).clicked() {
+            commands.push(Command::Suggest);
+        }
         section(ui, "Style", view.custom.then_some("Custom"));
         for (r, row) in Style::ALL.chunks(3).enumerate() {
             let w = (full - gap * (row.len() - 1) as f32) / row.len() as f32;
@@ -569,6 +626,13 @@ impl App {
         }
         help_line(ui, "Columns across the still. More columns, finer detail. Kept when you change style.");
         let look = self.settings.look;
+        egui::ComboBox::from_id_salt("medium").selected_text(look.medium()).show_ui(ui, |ui| {
+            for medium in ascii::Look::ALL {
+                if ui.selectable_label(look == medium, medium.medium()).clicked() {
+                    commands.push(Command::Medium(medium));
+                }
+            }
+        });
         let tune = |ui: &mut egui::Ui, items: &[Tune], commands: &mut Vec<Command>| {
             let mut s = self.settings;
             let mut duo = Vec::new();
@@ -650,6 +714,12 @@ impl App {
             tune(ui, &view.adjust.advanced, &mut commands);
         }
 
+        ui.horizontal(|ui| {
+            if ui.button("Save for session").clicked() { commands.push(Command::SaveRecipe); }
+            if ui.add_enabled(view.recipe.is_some(), egui::Button::new("Apply recipe")).clicked() {
+                commands.push(Command::ApplyRecipe);
+            }
+        });
         section(ui, "Export", None);
         let mut format = view.format;
         egui::ComboBox::from_id_salt("format")
@@ -662,6 +732,19 @@ impl App {
             });
         if format != view.format {
             commands.push(Command::Format(format));
+        }
+        if view.image_format() {
+            ui.horizontal(|ui| {
+                for side in panel::SIDES {
+                    if ui.selectable_label(side == self.side, format!("{side} px")).clicked() {
+                        commands.push(Command::Size(side));
+                    }
+                }
+            });
+            let mut alpha = self.transparent;
+            if view.supports_alpha() && ui.checkbox(&mut alpha, "Transparent background").changed() {
+                commands.push(Command::Transparent(alpha));
+            }
         }
         help_line(ui, panel::format_note(view.format));
         help_line(ui, view.output.as_deref().unwrap_or("Load a still to see the output size."));
@@ -721,6 +804,10 @@ impl eframe::App for App {
         // so the canvas there holds only the artwork.
         #[cfg(not(target_arch = "wasm32"))]
         {
+            // A native dial emits one edit per frame. Include the release
+            // frame so the final value belongs to the same undo step.
+            let (pressed, down) = ctx.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_down()));
+            if pressed { self.run(panel::Command::Gesture(true), ctx); }
             let reduced = self.reduced_motion;
             self.ensure_style_thumbs(ctx);
             let thumbs = self.style_thumbs.clone();
@@ -750,6 +837,7 @@ impl eframe::App for App {
                     .frame(chrome)
                     .show(ctx, |ui| paint(ui));
             }
+            if !down { self.run(panel::Command::Gesture(false), ctx); }
         }
 
         // On the web the controls float over the stage, so the artwork keeps
@@ -800,8 +888,7 @@ impl eframe::App for App {
 
                 let img = self.source.as_ref().unwrap();
                 let fit = fit_rect(avail, img.width() as f32, img.height() as f32);
-                ui.allocate_rect(avail, Sense::hover());
-                paint_preview(ui, fit, self);
+                self.inspect(ui, fit, avail);
             });
         #[cfg(target_arch = "wasm32")]
         panel::web::sync(self);
@@ -1317,6 +1404,8 @@ fn spawn_save(
     rows: u32,
     grid: Arc<Vec<Cell>>,
     mark: Mark,
+    side: u32,
+    transparent: bool,
 ) {
     thread::spawn(move || {
         let Some(path) = rfd::FileDialog::new()
@@ -1327,7 +1416,7 @@ fn spawn_save(
             let _ = tx.send(Job::Idle);
             return;
         };
-        match io::encode(kind, cols, rows, &grid, mark) {
+        match io::encode_at(kind, cols, rows, &grid, mark, side, transparent) {
             Ok(bytes) => {
                 if let Err(e) = std::fs::write(&path, bytes) {
                     let _ = tx.send(Job::Failed(format!("Could not write file: {e}")));
@@ -1343,8 +1432,9 @@ fn spawn_save(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn native_copy_image(cols: u32, rows: u32, grid: &[Cell], mark: Mark) -> Result<(), String> {
-    let img = io::mosaic_rgba(cols, rows, grid, mark);
+fn native_copy_image(cols: u32, rows: u32, grid: &[Cell], mark: Mark, side: u32, transparent: bool) -> Result<(), String> {
+    let bytes = io::encode_at(io::ExportKind::Png, cols, rows, grid, mark, side, transparent)?;
+    let img = image::load_from_memory(&bytes).map_err(|e| e.to_string())?.into_rgba8();
     let mut clip =
         arboard::Clipboard::new().map_err(|e| format!("Could not copy image: {e}"))?;
     clip.set_image(arboard::ImageData {
@@ -1559,11 +1649,11 @@ fn archive_plate(
 /// One card per settings, each at its own `cols`, sharing samples where
 /// the sampling matches.
 fn fixed_thumbs<const N: usize>(ctx: &egui::Context, img: &RgbaImage, settings: [Settings; N]) -> Vec<Thumb> {
-    let mut sampled: Vec<((u32, Mark, bool), ascii::Samples)> = Vec::new();
+    let mut sampled: Vec<((u32, Mark), ascii::Samples)> = Vec::new();
     settings
         .into_iter()
         .map(|s| {
-            let key = (s.cols, s.mark, s.look == Look::InkPaper);
+            let key = (s.cols, s.mark);
             if !sampled.iter().any(|(k, _)| *k == key) {
                 sampled.push((key, ascii::sample_image(img, &s)));
             }
@@ -1645,14 +1735,14 @@ fn paint_preview(ui: &egui::Ui, rect: Rect, app: &mut App) {
     if grid.cols == 0 || grid.rows == 0 {
         return;
     }
-    if grid.settings.mark == Mark::Cells {
+    if grid.settings.mark == Mark::Cells || rect.width() * ui.ctx().pixels_per_point() < 2.5 * grid.cols as f32 {
         // Drawn at the device pixels it covers, so the GPU shows it 1:1.
         let ppp = ui.ctx().pixels_per_point();
         let snap = |p: Pos2| Pos2::new((p.x * ppp).round() / ppp, (p.y * ppp).round() / ppp);
         let rect = Rect::from_min_max(snap(rect.min), snap(rect.max));
         let size = [(rect.width() * ppp).round().max(1.0) as usize, (rect.height() * ppp).round().max(1.0) as usize];
         if !matches!(&grid.preview, Some(Preview::Texture(s, _)) if *s == size) {
-            let tex = preview_texture(ui.ctx(), grid.cols, grid.rows, &grid.cells, size);
+            let tex = render_texture(ui.ctx(), grid.cols, grid.rows, &grid.cells, size, grid.settings.mark);
             grid.preview = Some(Preview::Texture(size, tex));
         }
         if let Some(Preview::Texture(_, tex)) = &grid.preview {
@@ -1675,16 +1765,19 @@ fn paint_preview(ui: &egui::Ui, rect: Rect, app: &mut App) {
     }
 }
 
-/// The Cells preview at `w` x `h` device pixels. Ink draws its own dots at
-/// that size and flat cells blend by area, so neither beats against the
-/// pixel grid. Past the GPU's texture limit it is drawn smaller and filtered up.
-fn preview_texture(ctx: &egui::Context, cols: u32, rows: u32, grid: &[Cell], [w, h]: [usize; 2]) -> egui::TextureHandle {
-    if grid.first().is_some_and(|c| c.ink.is_some()) {
-        return mosaic_texture(ctx, "preview", cols, rows, grid, w.max(h));
-    }
-    let fit = (ctx.input(|i| i.max_texture_side) as f32 / w.max(h) as f32).min(1.0);
+/// Rasterize cells at the viewport resolution for fidelity tests.
+#[cfg(test)]
+fn preview_texture(ctx: &egui::Context, cols: u32, rows: u32, grid: &[Cell], size: [usize; 2]) -> egui::TextureHandle {
+    render_texture(ctx, cols, rows, grid, size, Mark::Cells)
+}
+
+fn render_texture(ctx: &egui::Context, cols: u32, rows: u32, grid: &[Cell], [w, h]: [usize; 2], mark: Mark) -> egui::TextureHandle {
+    // Magnification must never allocate a full 4x Retina framebuffer.
+    let fit = (ctx.input(|i| i.max_texture_side) as f32 / w.max(h) as f32)
+        .min((8_000_000.0 / (w as f32 * h as f32)).sqrt()).min(1.0);
     let side = |v: usize| ((v as f32 * fit).round() as u32).max(1);
-    let img = io::cells_rgba_at(cols, rows, grid, side(w), side(h));
+    let render = if mark == Mark::Chars { io::small_chars } else { io::cells_rgba_at };
+    let img = render(cols, rows, grid, side(w), side(h));
     let filter = if fit < 1.0 { egui::TextureOptions::LINEAR } else { egui::TextureOptions::NEAREST };
     let size = [img.width() as usize, img.height() as usize];
     ctx.load_texture("preview", egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw()), filter)
@@ -1693,15 +1786,8 @@ fn preview_texture(ctx: &egui::Context, cols: u32, rows: u32, grid: &[Cell], [w,
 /// One texel per cell; nearest filtering keeps hard cell edges at any zoom.
 /// A grid with stipple dots gets 3x3 texels per cell so each dot keeps the
 /// gutter the exports draw, unless that would pass the GPU's texture limit.
-/// Ink on paper uploads the export's antialiased dots instead, drawn
-/// `max_side` pixels across, within the GPU's texture limit.
 fn mosaic_texture(ctx: &egui::Context, name: &str, cols: u32, rows: u32, grid: &[Cell], max_side: usize) -> egui::TextureHandle {
     let max_side = max_side.min(ctx.input(|i| i.max_texture_side));
-    if grid.first().is_some_and(|c| c.ink.is_some()) {
-        let img = io::paper_rgba_fit(cols, rows, grid, max_side as u32);
-        return ctx.load_texture(name, egui::ColorImage::from_rgba_unmultiplied(
-            [img.width() as usize, img.height() as usize], img.as_raw()), egui::TextureOptions::LINEAR);
-    }
     let dotted = grid.iter().any(|cell| cell.ch == ascii::STIPPLE_DOT);
     let (cols, rows) = (cols.max(1) as usize, rows.max(1) as usize);
     let k = if dotted && cols.max(rows) * 3 <= max_side { 3 } else { 1 };
@@ -2500,7 +2586,7 @@ mod perf_bench {
         for cols in [80u32, 150, 400, 700] {
             for mark in [Mark::Cells, Mark::Chars] {
                 let mut s = Settings::default();
-                Look::Visor.apply(&mut s);
+                ascii::Look::Visor.apply(&mut s);
                 s.cols = cols;
                 s.mark = mark;
                 let t = Instant::now();
@@ -2553,34 +2639,6 @@ mod glyph_mesh_tests {
         let (_, delta) = frame.textures_delta.set.iter().find(|(key, _)| *key == id).unwrap();
         let egui::ImageData::Color(image) = &delta.image;
         (**image).clone()
-    }
-
-    fn same_pixels(actual: &egui::ColorImage, expected: &RgbaImage) -> bool {
-        actual.size == [expected.width() as usize, expected.height() as usize]
-            && actual.pixels.iter().zip(expected.pixels()).all(|(a, b)| a.to_array() == b.0)
-    }
-
-    #[test]
-    fn paper_preview_is_drawn_at_the_requested_size_within_the_texture_limit() {
-        let mut s = crate::ascii::Settings::default();
-        crate::ascii::Look::InkPaper.apply(&mut s);
-        s.cols = 320;
-        let input = image::RgbaImage::from_fn(480, 320, |x, _| image::Rgba([(x / 2) as u8; 4]));
-        let (c, r, grid) = ascii::convert(&input, &s);
-        let ctx = egui::Context::default();
-
-        // The preview asks for its on-screen size and gets exactly that.
-        let view = uploaded(&ctx, egui::RawInput::default(), |ctx| mosaic_texture(ctx, "paper", c, r, &grid, 1500));
-        assert_eq!(view.size[0].max(view.size[1]), 1500);
-        assert!(same_pixels(&view, &io::paper_rgba_fit(c, r, &grid, 1500)));
-
-        // A larger request is capped by egui's default 2048 limit.
-        let big = uploaded(&ctx, egui::RawInput::default(), |ctx| mosaic_texture(ctx, "paper", c, r, &grid, 6000));
-        assert_eq!(big.size[0].max(big.size[1]), 2048, "paper texture {:?} passes the limit", big.size);
-
-        // Cards ask for less than the GPU allows.
-        let card = uploaded(&ctx, egui::RawInput::default(), |ctx| mosaic_texture(ctx, "card", c, r, &grid, THUMB_TEXTURE_SIDE));
-        assert!(card.size[0].max(card.size[1]) <= THUMB_TEXTURE_SIDE);
     }
 
     /// Draws the preview once and returns every texture it uploaded.
@@ -2655,7 +2713,7 @@ mod glyph_mesh_tests {
     #[test]
     fn stipple_preview_keeps_dot_gutters() {
         let ctx = egui::Context::default();
-        let grid = [Cell { ink: None, ch: ascii::STIPPLE_DOT, color: [240, 230, 210] }];
+        let grid = [Cell { ch: ascii::STIPPLE_DOT, color: [240, 230, 210] }];
         let mut texture = None;
         let frame = ctx.run(egui::RawInput::default(), |ctx| {
             texture = Some(mosaic_texture(ctx, "stipple", 1, 1, &grid, usize::MAX));
@@ -2674,7 +2732,7 @@ mod glyph_mesh_tests {
         let ctx = egui::Context::default();
         install_fonts(&ctx);
         let grid: Vec<Cell> = (0..12)
-            .map(|i| Cell { ink: None, ch: if i % 3 == 0 { ' ' } else { '█' }, color: [200, 10, 10] })
+            .map(|i| Cell { ch: if i % 3 == 0 { ' ' } else { '█' }, color: [200, 10, 10] })
             .collect();
         let mut info = None;
         let _ = ctx.run(egui::RawInput::default(), |ctx| {

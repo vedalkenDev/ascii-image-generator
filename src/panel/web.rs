@@ -15,7 +15,7 @@ use web_sys::{Document, Element, Event, HtmlElement, HtmlInputElement};
 
 use super::{
     dial_step, escape, format_note, format_short, head_markup, panel_markup, parse, Feedback, Readiness, Tune, View,
-    EDGE, STOPS, TUNES,
+    EDGE, FOCUS, STOPS, TUNES,
 };
 use crate::ascii::{ColorKind, Dither, GlyphRamp, COLUMNS};
 use crate::{App, Job};
@@ -453,7 +453,7 @@ fn write(doc: &Document, old: Option<&View>, view: &View, edited: &[String]) {
 
     let look = view.settings.look;
     let look_changed = old.is_none_or(|o| o.settings.look != look);
-    for item in TUNES.into_iter().chain([EDGE]) {
+    for item in TUNES.into_iter().chain([EDGE]).chain(FOCUS.map(Tune::Dial)) {
         let key = item.key();
         if let Some(block) = doc.query_selector(&format!("[data-tune=\"{key}\"]")).ok().flatten() {
             set_flag(&block, "hidden", !view.adjust.offers(item));
@@ -495,6 +495,9 @@ fn write(doc: &Document, old: Option<&View>, view: &View, edited: &[String]) {
                 set_text(&help, text);
             }
         }
+    }
+    if let Some(el) = by_id("ca-focus-state") {
+        set_text(&el, if view.settings.focus.strength > 0.0 { " · On" } else { "" });
     }
     if let Some(el) = by_id("ca-advanced-changed") {
         let text = match view.advanced_changed {

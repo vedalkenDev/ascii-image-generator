@@ -246,7 +246,23 @@ impl Look {
 }
 
 #[derive(Clone, Copy, PartialEq)]
+pub struct Focus {
+    pub strength: f32,
+    pub x: f32,
+    pub y: f32,
+    /// Fraction of the shorter image side, measured at half falloff.
+    pub radius: f32,
+}
+
+impl Default for Focus {
+    fn default() -> Self {
+        Self { strength: 0.0, x: 0.5, y: 0.5, radius: 0.3 }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
 pub struct Settings {
+    pub focus: Focus,
     pub cols: u32,
     pub charset: Charset,
     pub custom_ramp: Option<GlyphRamp>,
@@ -283,6 +299,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            focus: Focus::default(),
             cols: 500,
             charset: Charset::Blocks,
             custom_ramp: None,
@@ -350,6 +367,7 @@ type Tone = ([f32; 3], f32);
 
 #[derive(PartialEq)]
 struct ToneKey {
+    focus: Focus,
     spectrum: bool,
     mark: Mark,
     adjustments: [f32; 7],
@@ -366,6 +384,7 @@ impl Samples {
     // mark placement can reuse adjusted RGB and luminance without a new pass.
     fn tones(&self, s: &Settings) -> std::cell::Ref<'_, [Tone]> {
         let key = ToneKey {
+            focus: s.focus,
             spectrum: s.look == Look::Visor,
             mark: s.mark,
             adjustments: [s.saturation, s.brightness, s.contrast, s.tone_gamma, s.tone_brightness, s.tone_contrast, s.grain],
@@ -381,9 +400,50 @@ impl Samples {
             } else {
                 values.extend(self.rgb.iter().enumerate().map(|(i, &rgb)| sample_tone(rgb, s, levels, i)));
             }
+            if s.focus.strength > 0.0 {
+                soften_background(&mut values, self.cols as usize, s);
+            }
             *cache = Some((key, values));
         }
         std::cell::Ref::map(self.prepared.borrow(), |entry| entry.as_ref().unwrap().1.as_slice())
+    }
+}
+
+// Filter before glyph placement so colours, contours and marks agree. Keep
+// just three horizontally filtered rows for the vertical pass.
+fn soften_background(tones: &mut [Tone], cols: usize, s: &Settings) {
+    let focus = s.focus;
+    let rows = tones.len() / cols;
+    let height = rows as f32 / s.mark.aspect();
+    let radius = focus.radius * height.min(cols as f32);
+    let horizontal = |line: &mut [[f32; 3]], row: &[Tone]| {
+        for (x, out) in line.iter_mut().enumerate() {
+            let left = row[x.saturating_sub(1)].0;
+            let right = row[(x + 1).min(cols - 1)].0;
+            *out = std::array::from_fn(|c| (left[c] + 2.0 * row[x].0[c] + right[c]) * 0.25);
+        }
+    };
+    let mut first = vec![[0.0; 3]; cols];
+    horizontal(&mut first, &tones[..cols]);
+    let mut lines = [first.clone(), first, vec![[0.0; 3]; cols]];
+    for y in 0..rows {
+        let next = (y + 1).min(rows - 1) * cols;
+        horizontal(&mut lines[2], &tones[next..next + cols]);
+        let dy = (y as f32 + 0.5) / s.mark.aspect() - focus.y * height;
+        for x in 0..cols {
+            let dx = x as f32 + 0.5 - focus.x * cols as f32;
+            let t = ((dx * dx + dy * dy).sqrt() / radius - 0.5).clamp(0.0, 1.0);
+            if t == 0.0 { continue; }
+            let amount = focus.strength * t * t * (3.0 - 2.0 * t);
+            let (rgb, tone) = &mut tones[y * cols + x];
+            for (c, value) in rgb.iter_mut().enumerate() {
+                let smooth = (lines[0][x][c] + 2.0 * lines[1][x][c] + lines[2][x][c]) * 0.25;
+                *value += amount * (smooth - *value);
+            }
+            let luminance = luma(*rgb);
+            *tone = if s.invert { 1.0 - luminance } else { luminance };
+        }
+        lines.rotate_left(1);
     }
 }
 
@@ -1027,6 +1087,32 @@ mod tests {
         s.custom_ramp = GlyphRamp::parse(r" -|/\#");
         let flat = Samples::new(5, 5, vec![[0.99; 3]; 25]);
         assert!(convert_samples(&flat, &s).2.iter().all(|c| c.ch == '#'));
+    }
+
+    #[test]
+    fn focus_keeps_the_subject_and_gradually_smooths_distant_marks_and_colour() {
+        let grid = Samples::new(41, 41, (0..41 * 41).map(|i| [(i % 2) as f32; 3]).collect());
+        let mut s = crate::style::Style::Colour.settings(41);
+        s.shade_cells = false;
+        s.auto_levels = false;
+        let original = convert_samples(&grid, &s).2;
+        let centre = 20 * 41 + 20;
+        s.focus.radius = 0.28;
+        s.focus.strength = 1.0;
+        let focused = convert_samples(&grid, &s).2;
+        assert_same_cells(&original[centre - 4..=centre + 4], &focused[centre - 4..=centre + 4]);
+        let red = |dx: usize| focused[centre + dx].color[0];
+        assert!(red(4) < red(10) && red(10) < red(14) && red(14) < red(18));
+        assert_eq!(focused[centre + 18].color, focused[centre + 19].color);
+        assert_eq!(focused[centre + 18].ch, focused[centre + 19].ch);
+        assert_ne!(original[centre + 18].ch, original[centre + 19].ch);
+
+        s.focus.x = 0.95;
+        let moved = convert_samples(&grid, &s).2;
+        assert_same_cells(&original[centre + 18..=centre + 19], &moved[centre + 18..=centre + 19]);
+        assert_eq!(moved[centre].color, moved[centre+1].color);
+        s.focus.strength = 0.0;
+        assert_same_cells(&original, &convert_samples(&grid, &s).2);
     }
 
     #[test]

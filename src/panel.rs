@@ -30,6 +30,7 @@ const GRADIENTS: [(&str, [[u8; 3]; 3]); 3] = [
     ("Dusk", [[29, 18, 69], [143, 91, 204], [255, 198, 166]]),
 ];
 const STOPS: [&str; 3] = ["shadows", "midtones", "highlights"];
+const FOCUS: [Dial; 4] = [Dial::Focus, Dial::FocusRadius, Dial::FocusX, Dial::FocusY];
 const EDGE: Tune = Tune::Dial(Dial::Edge);
 
 #[cfg(target_arch = "wasm32")]
@@ -131,6 +132,10 @@ impl MarkChoice {
 /// A numeric adjustment. Which settings field the knob moves depends on the look.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Dial {
+    Focus,
+    FocusRadius,
+    FocusX,
+    FocusY,
     Edge,
     Grain,
     Brightness,
@@ -145,7 +150,11 @@ pub enum Dial {
 }
 
 impl Dial {
-    pub const ALL: [Dial; 11] = [
+    pub const ALL: [Dial; 15] = [
+        Dial::Focus,
+        Dial::FocusRadius,
+        Dial::FocusX,
+        Dial::FocusY,
         Dial::Edge,
         Dial::Grain,
         Dial::Brightness,
@@ -161,6 +170,10 @@ impl Dial {
 
     pub fn key(self) -> &'static str {
         match self {
+            Self::Focus => "focus",
+            Self::FocusRadius => "focus-radius",
+            Self::FocusX => "focus-x",
+            Self::FocusY => "focus-y",
             Self::Edge => "edge",
             Self::Grain => "grain",
             Self::Brightness => "brightness",
@@ -177,6 +190,10 @@ impl Dial {
 
     pub fn label(self, look: Look) -> &'static str {
         match self {
+            Self::Focus => "Focus strength",
+            Self::FocusRadius => "Radius",
+            Self::FocusX => "Left to right",
+            Self::FocusY => "Top to bottom",
             Self::Edge => "Edge emphasis",
             Self::Grain => "Grain",
             Self::Brightness => "Brightness",
@@ -199,6 +216,8 @@ impl Dial {
     /// A line under the control saying what it does, where the name alone does not.
     pub fn help(self, look: Look) -> Option<&'static str> {
         match self {
+            Self::Focus => Some("Keep detail around a point and soften the background. Zero turns focus off."),
+            Self::FocusRadius | Self::FocusX | Self::FocusY => None,
             Self::Edge => Some("Use nearby tones to separate marks along edges. Zero keeps the original placement."),
             Self::Grain | Self::Brightness | Self::Contrast => None,
             Self::Knob => Some(match look {
@@ -219,7 +238,9 @@ impl Dial {
     pub fn range(self, look: Look) -> RangeInclusive<f32> {
         match self {
             Self::Knob => look.knob().1,
-            Self::Edge | Self::Grain | Self::Texture | Self::Mix | Self::Strength => 0.0..=1.0,
+            Self::FocusRadius => 0.05..=1.0,
+            Self::Focus | Self::FocusX | Self::FocusY
+            | Self::Edge | Self::Grain | Self::Texture | Self::Mix | Self::Strength => 0.0..=1.0,
             Self::Shift | Self::Brightness => -0.5..=0.5,
             Self::Range => 0.0..=2.0,
             Self::Contrast => 0.4..=2.0,
@@ -235,6 +256,10 @@ impl Dial {
                 Look::Ansi => &mut s.saturation,
                 Look::Stipple => &mut s.stipple_shadow,
             },
+            Self::Focus => &mut s.focus.strength,
+            Self::FocusRadius => &mut s.focus.radius,
+            Self::FocusX => &mut s.focus.x,
+            Self::FocusY => &mut s.focus.y,
             Self::Edge => &mut s.edge,
             Self::Grain => &mut s.grain,
             Self::Texture => &mut s.visor_texture,
@@ -417,7 +442,8 @@ impl Adjust {
     }
 
     pub fn offers(&self, item: Tune) -> bool {
-        item == EDGE || [&self.tone, &self.palette, &self.advanced].iter().any(|group| group.contains(&item))
+        item == EDGE || FOCUS.map(Tune::Dial).contains(&item)
+            || [&self.tone, &self.palette, &self.advanced].iter().any(|group| group.contains(&item))
     }
 }
 
@@ -1147,6 +1173,8 @@ pub fn panel_markup() -> String {
                  <p class=\"ca-help\" id=\"ca-direction-help\"></p></div>\
              </div></details>\
            {knob}{edge}\
+           <details class=\"ca-advanced\" id=\"ca-focus-controls\"><summary>Focus<span id=\"ca-focus-state\"></span></summary>\
+             <div>{focus}</div></details>\
            <h3>Colour</h3>\
            <fieldset class=\"ca-group\"><legend>Palette</legend>\
              <div class=\"ca-seg ca-wrap\">{colours}</div></fieldset>\
@@ -1172,6 +1200,7 @@ pub fn panel_markup() -> String {
         colours = radio_options("colour", web_colours().map(ColorKind::name)),
         knob = tune_markup(Tune::Dial(Dial::Knob)),
         edge = tune_markup(EDGE),
+        focus = FOCUS.into_iter().map(|d| tune_markup(Tune::Dial(d))).collect::<String>(),
         brightness = tune_markup(Tune::Dial(Dial::Brightness)),
         contrast = tune_markup(Tune::Dial(Dial::Contrast)),
         grain = tune_markup(Tune::Dial(Dial::Grain)),
@@ -1210,6 +1239,32 @@ mod tests {
     /// Everything the page is given: the header's actions and the panel.
     fn markup() -> String {
         head_markup() + &panel_markup()
+    }
+
+    #[test]
+    fn focus_survives_history_and_saved_looks_and_resets_with_the_style() {
+        let (mut app, ctx) = loaded();
+        let base = app.settings;
+        for (key, value) in [("focus-x", "0.8"), ("focus-y", "0.1"), ("focus-radius", "0.2"), ("focus", "0.75")] {
+            post(&mut app, &ctx, key, value);
+        }
+        let focused = app.settings;
+        assert!(focused.focus == crate::ascii::Focus { x: 0.8, y: 0.1, radius: 0.2, strength: 0.75 });
+        let recipe = recipe::encode(app.style, focused);
+        assert!(recipe::decode(app.style, &recipe) == Some(focused));
+        for (field, bad) in [("focus=0.75", "focus=NaN"), ("focus-radius=0.2", "focus-radius=0"),
+            ("focus-x=0.8", "focus-x=1.1"), ("focus-y=0.1", "focus-y=-0.1"), ("|focus-y=0.1", "")] {
+            assert!(recipe::decode(app.style, &recipe.replace(field, bad)).is_none());
+        }
+        post(&mut app, &ctx, "undo", "");
+        assert_eq!(app.settings.focus.strength, 0.0);
+        post(&mut app, &ctx, "redo", "");
+        assert!(app.settings == focused);
+        post(&mut app, &ctx, "save-recipe", "");
+        post(&mut app, &ctx, "reset", "");
+        assert!(app.settings == base);
+        post(&mut app, &ctx, "apply-recipe", "");
+        assert!(app.settings == focused);
     }
 
     #[test]

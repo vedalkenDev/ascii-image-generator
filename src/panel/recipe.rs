@@ -5,8 +5,10 @@ use super::*;
 pub fn encode(style: Style, mut s: Settings) -> String {
     let extended = s.directional || s.custom_ramp.is_some() || s.edge != 0.0 || s.dither != Dither::Default
         || s.color_kind == ColorKind::Gradient || s.gradient != Settings::default().gradient;
+    let focused = s.focus != Default::default();
+    let version = if focused { "v3" } else if extended { "v2" } else { "v1" };
     let mut fields = vec![
-        (if extended { "v2" } else { "v1" }).to_owned(),
+        version.to_owned(),
         style.slug().to_owned(),
         s.cols.to_string(),
         s.look.medium().to_owned(),
@@ -21,7 +23,7 @@ pub fn encode(style: Style, mut s: Settings) -> String {
         };
         fields.push(format!("{}={value}", tune.key()));
     }
-    if extended {
+    if extended || focused {
         // Keep the fixed positions used by Studio. Hex also preserves spaces,
         // separators and quotes across HTML attributes and project files.
         let ramp: String = s.custom_ramp.as_ref().map_or("", GlyphRamp::text)
@@ -34,13 +36,18 @@ pub fn encode(style: Style, mut s: Settings) -> String {
             fields.push(format!("{key}={}", hex(rgb)));
         }
     }
+    if focused {
+        for dial in FOCUS {
+            fields.push(format!("{}={}", dial.key(), dial.value(&mut s)));
+        }
+    }
     fields.join("|")
 }
 
 pub fn decode(style: Style, text: &str) -> Option<Settings> {
     let mut fields = text.split('|');
     let version = fields.next()?;
-    if !matches!(version, "v1" | "v2") || fields.next()? != style.slug() {
+    if !matches!(version, "v1" | "v2" | "v3") || fields.next()? != style.slug() {
         return None;
     }
     let cols = fields.next()?.parse().ok()?;
@@ -80,7 +87,7 @@ pub fn decode(style: Style, text: &str) -> Option<Settings> {
             _ => return None,
         }
     }
-    if version == "v2" {
+    if version != "v1" {
         let mut read = |key: &str| {
             let (name, value) = fields.next()?.split_once('=')?;
             (name == key).then_some(value)
@@ -107,6 +114,15 @@ pub fn decode(style: Style, text: &str) -> Option<Settings> {
         s.dither = Dither::ALL.into_iter().find(|m| m.name() == method)?;
         for (key, stop) in STOPS.into_iter().zip(&mut s.gradient) {
             *stop = parse_hex(read(key)?)?;
+        }
+        if version == "v3" {
+            for dial in FOCUS {
+                let value = read(dial.key())?.parse().ok()?;
+                if !dial.range(s.look).contains(&value) {
+                    return None;
+                }
+                *dial.value(&mut s) = value;
+            }
         }
     }
     fields.next().is_none().then_some(s)

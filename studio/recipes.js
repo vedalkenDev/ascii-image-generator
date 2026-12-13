@@ -6,7 +6,12 @@ const isLook = key => key.startsWith(PREFIX) || key.startsWith(QUICK);
 const editor = document.getElementById("ca-studio");
 
 export function applyRecipe(recipe) {
-  window.wasmBindings.studio_apply(recipe, editor.dataset.layout ?? "", "", new Uint8Array(), 0, 0);
+  let layout = editor.dataset.layout ?? "";
+  // A press renders the photo directly. Reveal the chosen look in the same history step.
+  if (layout && !document.getElementById("studio").hidden) {
+    layout = JSON.stringify({...JSON.parse(layout), effect:"Editor"});
+  }
+  window.wasmBindings.studio_apply(recipe, layout, "", new Uint8Array(), 0, 0);
 }
 
 export function libraryRecipe(value, thumbnail = false) {

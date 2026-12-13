@@ -403,8 +403,7 @@ for (const button of dialog.querySelectorAll("nav button")) {
 
 function show() {
   dismissArrival();
-  const studio = document.getElementById("studio").open;
-  $("#inbox-close").textContent = studio ? "Back to Studio" : "Back to editor";
+  const studio = !document.getElementById("studio").hidden;
   if (!dialog.open) {
     dialog.showModal();
     view(studio ? "projects" : "pictures");

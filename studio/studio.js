@@ -1,3 +1,5 @@
+import {applyRecipe} from "./recipes.js";
+import {styleRecipe} from "./style-strip.js";
 import {pack,unpack} from "./files.js";
 import {motion} from "./motion.js";
 import {LIMITS} from "./queue.js";
@@ -6,18 +8,16 @@ import { compose, sizes } from "./print.js";
 import { treatments, render, dispose } from "./render.js";
 
 const button = document.getElementById("ca-studio");
-const box = document.createElement("dialog");
-box.id = "studio";
-box.setAttribute("aria-label", "Print studio");
-box.innerHTML = `
-  <header><strong>Print studio</strong><div id="print-history"><button id="print-undo" disabled>Undo</button><button id="print-redo" disabled>Redo</button></div><nav></nav><button id="back">← Editor</button></header>
-  <main><section id="stage"><canvas aria-label="Print preview"></canvas></section>
-  <aside><div id="controls"></div></aside></main>
-  <footer><span role="status"></span><button id="save">Save edition</button>
-  <button id="print">Download PNG</button></footer>`;
-document.body.append(box);
+const box = document.getElementById("studio");
+const stage = document.getElementById("stage");
+const print = document.getElementById("print");
+const artwork = document.getElementById("the_canvas_id");
 const $ = selector => box.querySelector(selector);
-const panel = $("#controls"), canvas = $("canvas"), status = $("[role=status]");
+const panel = $("#controls"), canvas = stage.querySelector("canvas"), status = $("[role=status]");
+
+// The workspace delegates named inputs to the editor. Layout edits go through studio_apply.
+for (const type of ["input","change"]) box.addEventListener(type, event => event.stopPropagation());
+
 const api = () => window.wasmBindings;
 let project, source, generation, tab, pending, version = 0, restoring = false;
 const defaults = () => ({size:"Original", fit:"Cover", margin:0, zoom:1, x:50, y:50, paper:"#efe6cf", ink:"#1a201d",
@@ -56,6 +56,13 @@ function commit() {
   editorRecipe = project.recipe;
   editorLayout = layout;
 }
+
+document.getElementById("ca-panel").addEventListener("click", guard(event => {
+  if (box.hidden || !event.target.matches('input[name="style"]') || project.layout.effect === "Editor") return;
+  event.preventDefault();
+  applyRecipe(styleRecipe(event.target, +project.recipe.split("|")[2]));
+}));
+
 function sync() {
   const d = button.dataset;
   if (!d.recipe || !api()) return false;
@@ -81,28 +88,6 @@ function sync() {
   project.layout = layout;
   return true;
 }
-function bindHistory() {
-  if (!document.getElementById("ca-undo")) return;
-  mount.disconnect();
-  for (const name of ["undo","redo"]) {
-    const control = $("#print-"+name);
-    const original = document.getElementById("ca-"+name);
-    const update = () => { control.disabled = original.disabled; };
-    new MutationObserver(update).observe(original,{attributeFilter:["disabled"]});
-    update();
-    control.onclick = () => original.click();
-  }
-}
-const mount = new MutationObserver(bindHistory);
-mount.observe(document.body,{childList:true,subtree:true});
-bindHistory();
-box.addEventListener("keydown", event => {
-  if (event.target.matches('input[type=text],textarea') || !(event.ctrlKey || event.metaKey)) return;
-  const key = event.key.toLowerCase();
-  if (key !== "z" && key !== "y") return;
-  event.preventDefault();
-  $(event.shiftKey || key==="y" ? "#print-redo" : "#print-undo").click();
-});
 // Keep at most one pending edit while a write is in progress. Never delay
 // the first write behind a typing timer.
 let writing = 0, nextDraft, pictureId, incomingPicture;
@@ -142,14 +127,15 @@ new MutationObserver(() => {
   const {layout}=button.dataset;
   const hasPrint = !!layout && layout !== JSON.stringify(defaults());
   button.toggleAttribute("data-print",hasPrint);
-  button.title=hasPrint ? "Resume print · export the layout in Studio" : "Print layout, motion and saved editions";
-  if (!remember && !box.open && !incomingPicture && !pictureId) return;
-  if (!box.open && document.querySelector("#ca-panel[data-demo]")) return;
+  updateTitle();
+  if (!remember && box.hidden && !incomingPicture && !pictureId) return;
+  if (box.hidden && document.querySelector("#ca-panel[data-demo]")) return;
   const sameImage = generation === button.dataset.source;
+  const sameLayout = editorLayout === layout;
   if (!sync()) return;
-  if (!box.open) return draft();
+  if (box.hidden) return draft();
   guard(async () => {
-    if (tab !== "Motion" || !sameImage) await show(tab,true);
+    if (!sameImage || tab === "Explore" || (!sameLayout && tab !== "Motion")) await show(tab,true);
     await refresh();
   })();
 }).observe(button, {attributeFilter:["data-source","data-recipe","data-layout"]});
@@ -217,9 +203,19 @@ function projectFiles() {
   files.append(input);
   line("Projects include your image. Styles save only the treatment and mask.","p",files);
 }
+function updateTitle() {
+  button.title = !box.hidden ? "Close finishing controls (Esc)" :
+    button.hasAttribute("data-print") ? "Resume print layout" : "Print layout, motion and saved editions";
+}
 function enterStudio() {
   document.getElementById("inbox").close();
-  if (!box.open) box.showModal();
+  if (document.querySelector("#ca-app[data-immersive]")) document.getElementById("ca-exit").click();
+  box.hidden = stage.hidden = false;
+  artwork.inert = true;
+  button.setAttribute("aria-expanded","true");
+  updateTitle();
+  document.querySelector("#ca-export-menu:popover-open")?.hidePopover();
+  window.dispatchEvent(new Event("resize"));
 }
 
 let openingPicture;
@@ -232,7 +228,7 @@ export async function openPicture(id, preview, deliver, signal) {
     const before = button.dataset.source;
     await deliver();
     signal.throwIfAborted();
-    if (box.open) box.close();
+    if (!box.hidden) closeStudio();
     const edit = remember && saved;
     const recipe = preview || edit?.recipe;
     const layout = edit?.layout || defaults();
@@ -295,7 +291,7 @@ export function connectRecovery(toggle) {
 export async function projects() {
   const list = document.createElement("div");
   document.getElementById("library-projects").replaceChildren(list);
-  line("Save an edition in Studio to keep a project in this browser. Clearing site data removes these projects.","p",list);
+  line("Choose Finish and save an edition to keep a project in this browser. Clearing site data removes these projects.","p",list);
   action("Project and style files", async () => {
     sync();
     enterStudio();
@@ -443,7 +439,7 @@ function sheet() {
     if (locks.size === 4) return report("Unlock a setting to generate variations.");
     const current = project;
     const data = new Uint8Array(await source.pixels.arrayBuffer());
-    if (current !== project || tab !== "Explore" || !box.open) return;
+    if (current !== project || tab !== "Explore" || box.hidden) return;
     const step = Math.max(1, Math.floor(data.length / (4096 * 4))) * 4;
     let total = 0, count = 0;
     for (let i=0; i<data.length; i+=step) {
@@ -496,7 +492,7 @@ function field(key,label,choices,parent=panel) {
     if (input.type !== "range") return refresh();
     if (!layoutFrame) layoutFrame = requestAnimationFrame(() => {
       layoutFrame = 0;
-      if (box.open && project.layout === layout) guard(refresh)();
+      if (!box.hidden && project.layout === layout) guard(refresh)();
     });
   });
   input.onchange = guard(() => {
@@ -576,9 +572,11 @@ async function show(name, restart=false) {
   exitMotion = null;
   const expanded = tab===name ? [...panel.querySelectorAll("details[open][id]")].map(el=>el.id) : [];
   tab = name;
+  print.hidden = name === "Motion";
   for (const b of box.querySelectorAll("nav button")) b.setAttribute("aria-pressed",String(b.textContent===tab));
+  const scroll = panel.parentElement;
+  const position = restart || expanded.length ? scroll.scrollTop : 0;
   panel.replaceChildren();
-  panel.parentElement.scrollTop = 0;
   if (name==="Files") projectFiles();
   if (name==="Explore") sheet();
   if (name==="Layout") layoutControls();
@@ -588,6 +586,7 @@ async function show(name, restart=false) {
     if (section) section.open = true;
   }
   if (name==="Motion") exitMotion = motion({panel,canvas,project,report,download,action,guard});
+  scroll.scrollTop = position;
 }
 function download(blob,name) {
   if (!blob) throw Error("Your browser could not encode the file.");
@@ -618,17 +617,16 @@ async function settled() {
     }
   }
 }
-$("#print").onclick = guard(async () => {
-  const print = $("#print");
+print.onclick = guard(async () => {
   print.disabled = true;
-  print.textContent = "Preparing…";
+  print.setAttribute("aria-busy","true");
   try {
     await settled();
     const name = source.name.replace(/\.[^.]+$/,"")+"-print.png";
     const blob = await new Promise(resolve=>canvas.toBlob(resolve));
     download(blob,name);
   } finally {
-    print.textContent = "Download PNG";
+    print.removeAttribute("aria-busy");
     print.disabled = false;
   }
 });
@@ -639,19 +637,17 @@ $("#save").onclick = guard(async () => {
   if (edition.source === source) editionId = edition.id;
   report("Edition saved in this browser.");
 });
-$("#back").onclick = () => box.close();
-box.addEventListener("cancel",()=>document.activeElement?.blur());
 button.onclick = guard(async () => {
+  if (!box.hidden) return closeStudio();
   sync();
-  box.showModal();
-  $("nav button").focus();
+  enterStudio();
   report("Local only · 2400 px long edge");
   variations = [];
   await show(button.hasAttribute("data-print") && ["Layout","Press"].includes(tab) ? tab : "Explore");
+  $("nav [aria-pressed=true]").focus({preventScroll:true});
   await refresh();
 });
 for (const name of ["Explore","Press","Layout","Motion","Files"]) action(name,()=>show(name),$("nav"));
-action("Library",()=>document.getElementById("ca-inbox").click(),$("nav"));
 
 function press() {
   line("Print process","h2");
@@ -681,7 +677,13 @@ function press() {
   }
 }
 
-box.addEventListener("close", () => {
+function closeStudio() {
+  document.activeElement?.blur();
+  box.hidden = stage.hidden = print.hidden = true;
+  artwork.inert = false;
+  button.setAttribute("aria-expanded","false");
+  updateTitle();
+  button.focus({preventScroll:true});
   exitMotion?.();
   exitMotion = null;
   version++;
@@ -694,7 +696,10 @@ box.addEventListener("close", () => {
   base?.close();
   original?.close();
   original = originalSource = base = lastSource = lastKey = null;
-});
+  canvas.width = canvas.height = 0;
+  delete canvas.dataset.process;
+  window.dispatchEvent(new Event("resize"));
+}
 
 // Only the untouched opening artwork may be replaced by automatic recovery.
 function recoverSession() {

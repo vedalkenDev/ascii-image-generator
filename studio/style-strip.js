@@ -63,6 +63,14 @@ async function draw() {
   }
 }
 
+export function styleRecipe(input, columns) {
+  const saved = styles.find(style => style.input === input)?.settings;
+  if (!saved) return window.wasmBindings.studio_recipe(+input.value, columns);
+  const fields = [...saved];
+  fields[2] = columns;
+  return fields.join("|");
+}
+
 function refresh() {
   const {source:id, recipe} = editor.dataset;
   if (!id || !recipe || !window.wasmBindings) return;
@@ -80,12 +88,7 @@ function refresh() {
       style.settings = null;
     }
     if (fields[1] === style.label.dataset.glyph) style.settings = fields;
-    if (style.settings) {
-      style.settings[2] = String(columns);
-      style.recipe = style.settings.join("|");
-    } else {
-      style.recipe = window.wasmBindings.studio_recipe(+style.input.value, columns);
-    }
+    style.recipe = styleRecipe(style.input, columns);
   }
   if (revision !== id) source = null;
   revision = id;
@@ -94,11 +97,15 @@ function refresh() {
 
 new MutationObserver(refresh).observe(editor, {attributeFilter:["data-source","data-recipe","disabled"]});
 window.addEventListener("TrunkApplicationStarted", refresh, {once:true});
-document.addEventListener("close", () => {
+function resume() {
   // Studio and Library can stop the shared worker mid-preview.
   for (const style of styles) {
     if (style.glyph.isConnected) style.drawn = null;
   }
   schedule(100);
-}, true);
+}
+document.addEventListener("close", resume, true);
+new MutationObserver(() => {
+  if (editor.getAttribute("aria-expanded") === "false") resume();
+}).observe(editor, {attributeFilter:["aria-expanded"]});
 refresh();

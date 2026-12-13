@@ -1596,7 +1596,7 @@
       <button id="ca-inbox" type="button" aria-haspopup="dialog" aria-label="Library" title="Save images for later, import a board or cluster, and compare styles">
         <svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M1 1h4.5v4.5H1zM8.5 1H13v4.5H8.5zM1 8.5h4.5V13H1zM8.5 8.5H13V13H8.5z"/></svg><span>Library</span><b hidden></b>
       </button>
-      <button type="button" id="ca-studio" aria-haspopup="dialog" disabled>Studio</button>
+      <button type="button" id="ca-studio" aria-expanded="false" aria-controls="studio" disabled>Finish</button>
       <button id="ca-exit" type="button" aria-label="Show controls" title="Show controls (Esc)" aria-keyshortcuts="Escape">✕</button>
       <button type="button" class="ca-hint-key" aria-label="Keyboard shortcuts" aria-keyshortcuts="?" title="Keyboard shortcuts (?)" popovertarget="ca-keys">?</button>
     <section id="ca-keys" class="ca-drawer" popover aria-labelledby="ca-keys-title">
@@ -1616,9 +1616,10 @@
       <p>Cosmos can block dragging its pictures. Open the element, copy its web address and paste it here, or use the arrow beside Open image to crop your screen. Pinterest pin addresses work too.</p>
     </section>
     <div id="ca-head"></div>
+    <button type="button" id="print" class="ca-export" aria-label="Download print PNG" hidden><span class="ca-wide">Download print </span>PNG</button>
     </header>
     <main class="ca-work">
-    <!-- Before the canvas: the canvas keeps Tab for itself, so anything after it is unreachable by keyboard. -->
+    <!-- The editor canvas captures Tab. It becomes inert while the inspector is open. -->
     <aside id="ca-panel" aria-label="Controls" aria-busy="true" data-state="empty"></aside>
     <div id="ca-import" class="ca-toast" hidden>
       <span class="ca-toast-mark" aria-hidden="true"></span>
@@ -1658,6 +1659,12 @@
       <noscript>Enable JavaScript to open the editor.</noscript>
     </div>
     <canvas id="the_canvas_id" aria-label="Archive preview"></canvas>
+    <div id="stage" hidden><canvas aria-label="Print preview"></canvas></div>
+    <aside id="studio" aria-label="Finishing controls" hidden>
+      <nav aria-label="Finishing tools"></nav>
+      <div class="studio-scroll"><div id="controls"></div></div>
+      <footer><span role="status"></span><button type="button" id="save">Save edition</button></footer>
+    </aside>
     <span class="ca-original-label" aria-hidden="true">Original</span>
     </main>
     </div>
@@ -1810,13 +1817,16 @@
             event.preventDefault();
             document.getElementById(event.shiftKey || key === "y" ? "ca-redo" : "ca-undo")?.click();
           }
-          if (key === "o" && !event.altKey && !event.ctrlKey && !event.metaKey) showSource(true);
+          if (key === "o" && event.target.tagName !== "SELECT" && !event.altKey && !event.ctrlKey && !event.metaKey) showSource(true);
         }, true);
         window.addEventListener("keydown", (event) => {
-          if (event.metaKey || event.ctrlKey || event.altKey || typing(event.target)) return;
+          if (event.metaKey || event.ctrlKey || event.altKey) return;
+          if (event.key !== "Escape" && (typing(event.target) || event.target.tagName === "SELECT")) return;
           if (document.querySelector("dialog[open], .ca-drawer:popover-open")) return;
           if (event.key === "Escape" && app.hasAttribute("data-immersive")) {
             setImmersive(false);
+          } else if (event.key === "Escape" && !document.getElementById("studio").hidden) {
+            document.getElementById("ca-studio").click();
           } else if (!event.repeat && (event.key === "h" || event.key === "H")) {
             setImmersive(!app.hasAttribute("data-immersive"));
           } else if (/^[1-8]$/.test(event.key)) {

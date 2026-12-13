@@ -67,7 +67,7 @@ export function createPreviews(sheet, picture) {
     // Studio shares the renderer, so it is left alone while Studio is open.
     stop() {
       recipe = "";
-      if (!document.getElementById("studio")?.open) dispose();
+      if (document.getElementById("studio").hidden) dispose();
     },
   };
 }

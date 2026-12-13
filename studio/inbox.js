@@ -9,7 +9,8 @@ import { direct, entries, listedEntries } from "./intake.js";
 import { connectPicks } from "./pick-session.js";
 import { prepare } from "./pictures.js";
 import { createPreviews } from "./previews.js";
-import { applyRecipe, connectRecipes, libraryRecipe } from "./recipes.js";
+import { connectRecovery, currentPicture, forgetPictures, openPicture, projects } from "./studio.js";
+import { connectRecipes, libraryRecipe } from "./recipes.js";
 import { LIMITS, Queue } from "./queue.js";
 import { Explained, SITE, firstPicture, readCollection } from "./resolve.js";
 
@@ -23,6 +24,13 @@ dialog.innerHTML = `
   <header><strong id="inbox-title" tabindex="-1" autofocus>Library</strong><span id="inbox-count"></span>
     <button type="button" id="inbox-select" aria-pressed="false" hidden>Export multiple</button>
     <button type="button" id="inbox-close">Back to editor</button></header>
+  <nav aria-label="Library">
+    <button data-view="pictures" aria-pressed="true">Pictures</button>
+    <button data-view="projects" aria-pressed="false">Projects</button>
+    <button data-view="looks" aria-pressed="false">Saved looks</button>
+  </nav>
+  <label id="library-recovery"><input type="checkbox" autocomplete="off"> Remember my last picture and each picture’s edits in this browser</label>
+  <p role="status" id="library-status"></p>
   <div id="inbox-add">
     <button type="button" id="inbox-paste">Paste from clipboard</button>
     <button type="button" id="inbox-browse">Choose files</button>
@@ -56,7 +64,11 @@ dialog.innerHTML = `
     <label id="inbox-style-field" hidden><span>Preview as</span> <select id="inbox-style" autocomplete="off"><option value="">Photo</option><option value="editor">Current style</option>${STYLES.map((name, i) => `<option value="${i}">${name}</option>`).join("")}</select></label>
     <label id="inbox-watch-field" title="Looks at the clipboard when you return to this tab. Adds copied pictures and picture links, and ignores everything else. Off again after a reload." hidden><input type="checkbox" id="inbox-watch" autocomplete="off"> Read clipboard when I return</label>
     <button type="button" id="inbox-clear" hidden>Clear all</button>
-  </footer>`;
+  </footer>
+  <section id="library-projects" hidden></section>
+  <section id="library-looks" hidden>
+    <p>Save the current style or apply a look to your open picture. Looks don’t include the picture.</p>
+  </section>`;
 document.body.append(dialog);
 const $ = selector => dialog.querySelector(selector);
 const toolbar = document.getElementById("ca-inbox"), badge = toolbar.querySelector("b");
@@ -97,10 +109,11 @@ function say(words, {undo = false} = {}) {
   draw();
 }
 
-connectRecipes(styleField);
+const placeLooks = connectRecipes(styleField);
+connectRecovery($("#library-recovery input"));
 
 function showPreviews() {
-  if (!dialog.open) return;
+  if (!dialog.open || dialog.dataset.view !== "pictures") return;
   // The renderer already caps small proofs for opaque editor and saved recipes.
   const style = styleField.value;
   try {
@@ -136,7 +149,8 @@ function drawCard(card, item) {
   const name = title(item);
   const state = card.dataset.state;
   const selectable = selection && item.state === "ready";
-  const key = `${item.state} ${item.error} ${name} ${selection?.has(item.id)} ${!!batch}`;
+  const current = item.id === currentPicture();
+  const key = `${item.state} ${item.error} ${name} ${selection?.has(item.id)} ${!!batch} ${current}`;
   if (card.dataset.key === key) return;
   card.dataset.key = key;
   card.dataset.state = item.state;
@@ -150,6 +164,8 @@ function drawCard(card, item) {
   const dimensions = item.width && item.height ? `${item.width} × ${item.height}` : "";
   details.title = origin;
   details.textContent = [name.startsWith(origin + " · ") ? "" : origin, dimensions].filter(Boolean).join(" · ");
+  if (current) open.setAttribute("aria-current","true");
+  else open.removeAttribute("aria-current");
   open.disabled = item.state !== "ready" || !!batch;
   if (selectable) open.setAttribute("aria-pressed", String(selection.has(item.id)));
   else open.removeAttribute("aria-pressed");
@@ -366,14 +382,33 @@ for (const type of ["pointerenter", "pointerleave", "focusin", "focusout"]) arri
 arrival.querySelector("button").addEventListener("click", show);
 arrival.lastElementChild.addEventListener("click", dismissArrival);
 
+function view(name) {
+  if (name !== "pictures") opening?.abort();
+  dialog.dataset.view = name;
+  $("#library-status").textContent = "";
+  for (const button of dialog.querySelectorAll("nav button")) {
+    button.setAttribute("aria-pressed",String(button.dataset.view === name));
+  }
+  $("#library-projects").hidden = name !== "projects";
+  $("#library-looks").hidden = name !== "looks";
+  placeLooks(name === "looks" ? $("#library-looks") : null);
+  if (name === "projects") projects();
+  if (name === "pictures") showPreviews();
+  else previews.stop();
+}
+
+for (const button of dialog.querySelectorAll("nav button")) {
+  button.onclick = () => view(button.dataset.view);
+}
+
 function show() {
   dismissArrival();
+  const studio = document.getElementById("studio").open;
+  $("#inbox-close").textContent = studio ? "Back to Studio" : "Back to editor";
   if (!dialog.open) {
     dialog.showModal();
-    showPreviews();
-    const current = sheet.querySelector("[aria-current]");
-    if (current && current.dataset.file !== document.getElementById("ca-studio").dataset.name) current.removeAttribute("aria-current");
-    else current?.scrollIntoView({block:"nearest"});
+    view(studio ? "projects" : "pictures");
+    cards.get(currentPicture())?.scrollIntoView({block:"nearest"});
   }
   draw();
 }
@@ -382,6 +417,7 @@ function show() {
 // that lands while the Library is open.
 window.addEventListener("ca-inbox", ({detail}) => {
   show();
+  if (dialog.dataset.view !== "pictures") view("pictures");
   if (detail.entries.length || detail.collections.length || detail.skipped) receive(detail);
   else say("That held no picture or link.");
 });
@@ -390,6 +426,7 @@ window.addEventListener("ca-inbox", ({detail}) => {
 // wait here without getting in the way.
 connectPicks({
   accept(url) {
+    window.dispatchEvent(new Event("ca-pick"));
     if (!openPick(url)) receive(entries({files:[], pictures:[[url]], links:[]}), arrived);
   },
   notice,
@@ -399,6 +436,7 @@ toolbar.addEventListener("click", show);
 $("#inbox-close").addEventListener("click", () => dialog.close());
 dialog.addEventListener("close", () => {
   if (dialog.open) return;
+  placeLooks(null);
   pendingPaste = null;
   paste.disabled = false;
   opening?.abort();
@@ -471,6 +509,7 @@ function selectMode(on) {
   batch = null;
   selection = on ? new Set() : null;
   dialog.toggleAttribute("data-selecting", on);
+  for (const button of dialog.querySelectorAll("nav button")) button.disabled = on;
   select.setAttribute("aria-pressed", String(on));
   select.textContent = on ? "Exit selection" : "Export multiple";
   $("#inbox-batch").hidden = !on;
@@ -553,18 +592,11 @@ async function edit(id) {
   for (const other of cards.values()) other.removeAttribute("data-opening");
   card.setAttribute("data-opening", "");
   try {
-    const recipe = styleField.value && styleField.value !== "editor" ? libraryRecipe(styleField.value) : "";
-    await deliver(item.blob, item.name, {signal:own.signal});
-    if (opening === own) {
-      if (recipe) applyRecipe(recipe);
-      sheet.querySelector("[aria-current]")?.removeAttribute("aria-current");
-      const selected = card.querySelector(".inbox-open");
-      selected.dataset.file = item.name;
-      selected.setAttribute("aria-current", "true");
-      dialog.close();
-    }
+    const recipe = styleField.value ? libraryRecipe(styleField.value) : "";
+    await openPicture(id, recipe, () => deliver(item.blob, item.name, {signal:own.signal}), own.signal);
+    if (opening === own) dialog.close();
   } catch (error) {
-    if (opening === own) say(error instanceof Explained ? error.message : "That picture could not be opened. Try again.");
+    if (opening === own && !own.signal.aborted) say(error instanceof Explained ? error.message : "That picture could not be opened. Try again.");
   } finally {
     card.removeAttribute("data-opening");
     if (opening === own) opening = null;
@@ -572,10 +604,16 @@ async function edit(id) {
   }
 }
 
+function forget(ids) {
+  opening?.abort();
+  forgetPictures(ids).catch(() => say("Could not clear saved edits. Check browser storage."));
+}
+
 function remove(id) {
   const card = cards.get(id);
   const inside = card.contains(document.activeElement);
   const next = card.nextElementSibling ?? card.previousElementSibling;
+  forget(new Set([id]));
   queue.remove([id]);
   say("Removed 1 picture.", {undo:true});
   if (inside) focusCard(next);
@@ -645,6 +683,7 @@ $("#inbox-undo").addEventListener("click", () => {
 $("#inbox-clear").addEventListener("click", () => {
   const {total} = queue.counts;
   for (const job of queue.collections) queue.dismiss(job.id);
+  forget(new Set(queue.items.map(item => item.id)));
   queue.clear();
   say(`Removed ${plural(total, "picture")}.`, {undo:true});
   $("#inbox-close").focus();

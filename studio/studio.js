@@ -1,5 +1,6 @@
 import {pack,unpack} from "./files.js";
 import {motion} from "./motion.js";
+import {LIMITS} from "./queue.js";
 import * as archive from "./archive.js";
 import { compose, sizes } from "./print.js";
 import { treatments, render, dispose } from "./render.js";
@@ -22,6 +23,8 @@ let project, source, generation, tab, pending, version = 0, restoring = false;
 const defaults = () => ({size:"Original", fit:"Cover", margin:0, zoom:1, x:50, y:50, paper:"#efe6cf", ink:"#1a201d",
   caption:"", type:"Mono", marks:false, serial:"", effect:"Editor", strength:1, seed:1, mask:"Off",radius:35,focusX:50,focusY:50});
 function report(message) {
+  const library = document.querySelector("#inbox[open] #library-status");
+  if (library) library.textContent = message;
   if (status.textContent !== message) status.textContent = message;
 }
 function guard(fn) {
@@ -60,8 +63,10 @@ function sync() {
   if (replaced) {
     variations = [];
     generation = d.source;
-    if (!restoring) {
+    if (!restoring || source.name !== d.name || source.w !== +d.width || source.h !== +d.height) {
       editionId = undefined;
+      pictureId = incomingPicture;
+      incomingPicture = undefined;
       source = {w:+d.width, h:+d.height, name:d.name, pixels:new Blob([api().studio_pixels()])};
       project = {source, exports:[]};
     }
@@ -100,28 +105,32 @@ box.addEventListener("keydown", event => {
 });
 // Keep at most one pending edit while a write is in progress. Never delay
 // the first write behind a typing timer.
-let writing = false, nextDraft;
+let writing = 0, nextDraft, pictureId, incomingPicture;
+export const currentPicture = () => pictureId;
 async function flush() {
   if (!nextDraft) return;
   const snapshot = nextDraft;
   nextDraft = null;
-  writing = true;
+  writing++;
   try {
-    await archive.save(snapshot);
-    if (!nextDraft) button.dataset.saved = String(snapshot.time);
+    await archive.saveDraft(snapshot, LIMITS.items);
+    if (remember && writing === 1 && !nextDraft && snapshot.pictureId === pictureId) {
+      button.dataset.saved = String(snapshot.time);
+    }
   } catch {
     button.title = "Draft could not be saved. Check browser storage.";
     report(button.title);
   } finally {
-    writing = false;
+    writing--;
     if (nextDraft) flush();
   }
 }
 function draft() {
-  if (!project || !remember) return;
+  if (!project || !remember || openingPicture) return;
   if (document.querySelector("#ca-panel[data-demo]") && !restoring) return;
   delete button.dataset.saved;
-  nextDraft = structuredClone({...project,id:"draft",time:Date.now()});
+  if (nextDraft && nextDraft.pictureId !== pictureId) flush();
+  nextDraft = structuredClone({...project,pictureId,id:"draft",time:Date.now()});
   if (!writing) flush();
 }
 window.addEventListener("pagehide",flush);
@@ -134,7 +143,7 @@ new MutationObserver(() => {
   const hasPrint = !!layout && layout !== JSON.stringify(defaults());
   button.toggleAttribute("data-print",hasPrint);
   button.title=hasPrint ? "Resume print · export the layout in Studio" : "Print layout, motion and saved editions";
-  if (!remember && !box.open) return;
+  if (!remember && !box.open && !incomingPicture && !pictureId) return;
   if (!box.open && document.querySelector("#ca-panel[data-demo]")) return;
   const sameImage = generation === button.dataset.source;
   if (!sync()) return;
@@ -156,21 +165,26 @@ function thumbnail() {
   c.getContext("2d").drawImage(canvas,0,0,c.width,c.height);
   return c.toDataURL("image/png");
 }
-async function restore(item) {
+async function restore(item, {current = () => true, automatic = false} = {}) {
   const data = new Uint8Array(await item.source.pixels.arrayBuffer());
+  if (!current()) return;
   item.layout = {...defaults(),...item.layout};
   api().studio_apply(item.recipe, JSON.stringify(item.layout), item.source.name, data, item.source.w, item.source.h);
   variations = [];
   source = item.source;
   project = {source, recipe:item.recipe, layout:item.layout, exports:item.exports};
   restoring = true;
+  pictureId = item.pictureId;
   editionId = item.id;
+  if (automatic) return;
+  enterStudio();
   await show("Layout"); await refresh();
   report("Restored. Save an edition to keep a separate copy.");
 }
 
 function projectFiles() {
   const files = document.createElement("details");
+  files.open = true;
   files.innerHTML = "<summary>Project and style files</summary><div></div>";
   panel.append(files);
   const buttons = files.querySelector("div");
@@ -203,15 +217,65 @@ function projectFiles() {
   files.append(input);
   line("Projects include your image. Styles save only the treatment and mask.","p",files);
 }
-async function library() {
-  line("Local archive", "h2");
-  projectFiles();
+function enterStudio() {
+  document.getElementById("inbox").close();
+  if (!box.open) box.showModal();
+}
 
-  const toggle = document.createElement("input");
-  toggle.type = "checkbox";
+let openingPicture;
+export async function openPicture(id, preview, deliver, signal) {
+  flush();
+  openingPicture = signal;
+  try {
+    const saved = remember ? await archive.pictureEdit(id).catch(() => null) : null;
+    signal.throwIfAborted();
+    const before = button.dataset.source;
+    await deliver();
+    signal.throwIfAborted();
+    if (box.open) box.close();
+    const edit = remember && saved;
+    const recipe = preview || edit?.recipe;
+    const layout = edit?.layout || defaults();
+    if (recipe) api().studio_apply(recipe, JSON.stringify(layout), "", new Uint8Array(), 0, 0);
+    // The decoder acknowledgement can arrive either side of the editor frame.
+    if (button.dataset.source === before) incomingPicture = id;
+    else {
+      sync();
+      pictureId = id;
+      if (recipe) Object.assign(project, {recipe,layout});
+    }
+  } finally {
+    if (openingPicture === signal) {
+      openingPicture = null;
+      if (!signal.aborted && pictureId === id && !incomingPicture) draft();
+    }
+  }
+}
+
+export function forgetPictures(ids) {
+  if (ids.has(incomingPicture)) incomingPicture = undefined;
+  if (ids.has(pictureId)) {
+    pictureId = undefined;
+    delete button.dataset.saved;
+  }
+  if (ids.has(nextDraft?.pictureId)) nextDraft = null;
+  return archive.forget(ids);
+}
+
+export function connectRecovery(toggle) {
   toggle.checked = remember;
-  line("Recover my last session","label").append(toggle);
-  line("Saved in this browser. Clearing site data removes your editions.","small");
+  function change(on) {
+    remember = toggle.checked = on;
+    if (!on) {
+      nextDraft = null;
+      delete button.dataset.saved;
+    }
+  }
+  window.addEventListener("storage", event => {
+    if (event.key && event.key !== "archive-recovery") return;
+    change(event.newValue === "on");
+    if (document.querySelector("#inbox[open][data-view=projects]")) projects();
+  });
   toggle.onchange = guard(async () => {
     try {
       localStorage.setItem("archive-recovery", toggle.checked ? "on":"off");
@@ -219,23 +283,41 @@ async function library() {
       toggle.checked = remember;
       return report("Browser storage is blocked. Download a project file to keep your work.");
     }
-    remember = toggle.checked;
-    if (remember) draft();
-    else { nextDraft = null; await archive.remove("draft"); await show("Archive"); }
+    change(toggle.checked);
+    if (remember) {
+      sync();
+      draft();
+    } else await archive.forget();
+    if (!document.getElementById("library-projects").hidden) await projects();
   });
+}
+
+export async function projects() {
+  const list = document.createElement("div");
+  document.getElementById("library-projects").replaceChildren(list);
+  line("Save an edition in Studio to keep a project in this browser. Clearing site data removes these projects.","p",list);
+  action("Project and style files", async () => {
+    sync();
+    enterStudio();
+    await show("Files");
+    await refresh();
+  },list).disabled = button.disabled;
   let items;
   try { items = await archive.list(); }
   catch {
-    if (toggle.isConnected) line("Archive unavailable. Open Project and style files to download a backup.");
+    if (list.isConnected) line("Projects unavailable. Open Project and style files to download a backup.","p",list);
     return;
   }
-  if (tab !== "Archive" || !toggle.isConnected) return;
-  if (!items.length) line("Save an edition to start your collection.");
+  if (!list.isConnected) return;
+  if (!remember) items = items.filter(item => item.id !== "draft");
   for (const item of items.sort((a,b) => Number(!!b.star)-Number(!!a.star))) {
     const card = document.createElement("article");
-    panel.append(card);
+    list.append(card);
     const open = action(item.id === "draft" ? "Recover last session" : item.title, async () => {
-      await restore(await archive.read(item.id));
+      const library = document.getElementById("inbox");
+      const current = () => list.isConnected && library.open && library.dataset.view === "projects" &&
+        (item.id !== "draft" || remember);
+      await restore(await archive.read(item.id), {current});
     },card);
     if (item.thumbnail) {
       const image = new Image();
@@ -249,9 +331,11 @@ async function library() {
     if (item.id !== "draft") {
       action(item.star ? "Unstar" : "Star", async () => {
         await archive.save({...await archive.read(item.id),star:!item.star});
-        await show("Archive");
+        await projects();
       },card);
       action("Remix settings", async () => {
+        sync();
+        enterStudio();
         variations = [];
         project.layout = {...defaults(),...item.layout};
         project.recipe = item.recipe;
@@ -261,13 +345,13 @@ async function library() {
       },card);
       action("Duplicate", async () => {
         await archive.save({...await archive.read(item.id),id:crypto.randomUUID(),title:item.title+" copy",time:Date.now()});
-        await show("Archive");
+        await projects();
       },card);
     }
     const del = action("Delete", async () => {
       if (del.textContent !== "Confirm delete") { del.textContent = "Confirm delete"; del.setAttribute("aria-label",del.textContent); return; }
       await archive.remove(item.id);
-      await show("Archive");
+      await projects();
     },card);
   }
 }
@@ -477,7 +561,7 @@ async function paint(side, target) {
   }
   compose(target,base,layout,side,original);
   target.dataset.process = layout.effect;
-  if (!target.hidden) report(layout.effect+" · "+target.width+" × "+target.height+" px");
+  if (!target.hidden && !document.querySelector("#inbox[open]")) report(layout.effect+" · "+target.width+" × "+target.height+" px");
   return target;
 }
 function refresh() {
@@ -495,7 +579,7 @@ async function show(name, restart=false) {
   for (const b of box.querySelectorAll("nav button")) b.setAttribute("aria-pressed",String(b.textContent===tab));
   panel.replaceChildren();
   panel.parentElement.scrollTop = 0;
-  if (name==="Archive") await library();
+  if (name==="Files") projectFiles();
   if (name==="Explore") sheet();
   if (name==="Layout") layoutControls();
   if (name==="Press") press();
@@ -553,7 +637,6 @@ $("#save").onclick = guard(async () => {
   const edition = record();
   await archive.save(edition);
   if (edition.source === source) editionId = edition.id;
-  if (tab === "Archive") await show(tab);
   report("Edition saved in this browser.");
 });
 $("#back").onclick = () => box.close();
@@ -564,13 +647,11 @@ button.onclick = guard(async () => {
   $("nav button").focus();
   report("Local only · 2400 px long edge");
   variations = [];
-  const recover = remember && document.querySelector("#ca-panel[data-demo]") &&
-    await archive.read("draft").catch(() => null);
-  await show(recover ? "Archive" : button.hasAttribute("data-print") && ["Layout","Press"].includes(tab) ? tab : "Explore");
+  await show(button.hasAttribute("data-print") && ["Layout","Press"].includes(tab) ? tab : "Explore");
   await refresh();
-  if (recover) report("A local session is ready to recover.");
 });
-for (const name of ["Explore","Press","Layout","Motion","Archive"]) action(name,()=>show(name),$("nav"));
+for (const name of ["Explore","Press","Layout","Motion","Files"]) action(name,()=>show(name),$("nav"));
+action("Library",()=>document.getElementById("ca-inbox").click(),$("nav"));
 
 function press() {
   line("Print process","h2");
@@ -614,3 +695,42 @@ box.addEventListener("close", () => {
   original?.close();
   original = originalSource = base = lastSource = lastKey = null;
 });
+
+// Only the untouched opening artwork may be replaced by automatic recovery.
+function recoverSession() {
+  if (!remember || document.documentElement.hasAttribute("data-transferring")) return;
+  const attempt = new AbortController();
+  const {signal} = attempt;
+  const stop = () => attempt.abort();
+  for (const type of ["pointerdown","keydown","click","input","change","paste","drop","ca-import","ca-pick","pagehide"]) {
+    window.addEventListener(type, stop, {capture:true, signal});
+  }
+  window.addEventListener("message", event => {
+    if (event.data?.channel === "send-to-ascii") stop();
+  }, {signal});
+  const ready = new MutationObserver(start);
+  signal.onabort = () => ready.disconnect();
+  ready.observe(button, {attributes:true});
+  window.addEventListener("TrunkApplicationStarted", start, {signal});
+  async function start() {
+    if (!button.dataset.recipe || button.disabled || !api() || signal.aborted) return;
+    ready.disconnect();
+    window.removeEventListener("TrunkApplicationStarted", start);
+    const {source, recipe, layout} = button.dataset;
+    const current = () => !signal.aborted && remember && !button.disabled &&
+      document.querySelector("#ca-panel[data-demo]") && !document.querySelector("dialog[open]") &&
+      document.getElementById("ca-import").hidden && button.dataset.source === source &&
+      button.dataset.recipe === recipe && button.dataset.layout === layout;
+    try {
+      if (!current()) return;
+      const item = await archive.read("draft");
+      if (item && current()) await restore(item, {current,automatic:true});
+    } catch {
+      button.title = "Could not restore the last session. Open Library to see your projects.";
+    } finally {
+      stop();
+    }
+  }
+  start();
+}
+recoverSession();

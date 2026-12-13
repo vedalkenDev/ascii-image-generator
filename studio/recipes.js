@@ -124,11 +124,12 @@ export function connectRecipes(styleField) {
   };
 
   const panel = document.getElementById("ca-panel");
+  let destination;
   function mount() {
     const slot = panel.querySelector("#ca-looks");
     if (!slot || !window.wasmBindings || fieldset.isConnected) return;
     observer.disconnect();
-    slot.append(fieldset);
+    (destination || slot).append(fieldset);
     refresh();
     window.addEventListener("storage", event => {
       if (!event.key || isLook(event.key)) refresh();
@@ -138,4 +139,10 @@ export function connectRecipes(styleField) {
   observer.observe(panel, {childList:true, subtree:true});
   window.addEventListener("TrunkApplicationStarted", mount, {once:true});
   mount();
+  return target => {
+    destination = target;
+    if (!fieldset.isConnected) return;
+    (target || panel.querySelector("#ca-looks")).append(fieldset);
+    if (target) refresh();
+  };
 }

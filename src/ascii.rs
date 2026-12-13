@@ -420,8 +420,9 @@ pub fn working_copy(mut img: RgbaImage) -> RgbaImage {
 // A decoded image can be only one pixel wide. Limit the working set before
 // allocating RGB samples, tones and cells. Keep the requested slider value
 // for the next image. The status and export use the actual grid.
+const MAX_CELLS: u32 = 2 * 1024 * 1024;
+
 fn sample_size(img: &RgbaImage, s: &Settings) -> (u32, u32) {
-    const MAX_CELLS: u32 = 2 * 1024 * 1024;
     let aspect = img.width().max(1) as f32 / img.height().max(1) as f32;
     let mut cols = sampling_cols(s);
     loop {
@@ -433,12 +434,42 @@ fn sample_size(img: &RgbaImage, s: &Settings) -> (u32, u32) {
     }
 }
 
+/// Web styles alternate between square cells and taller characters. Keep
+/// one grid per mark within the same total limit as a single large grid.
+#[derive(Default)]
+pub struct SampleCache {
+    source_gen: u64,
+    grids: [Option<Samples>; 2],
+}
+
+impl SampleCache {
+    pub fn get(&mut self, source_gen: u64, img: &RgbaImage, s: &Settings, web: bool) -> &Samples {
+        if self.source_gen != source_gen {
+            self.grids = [None, None];
+            self.source_gen = source_gen;
+        }
+        let slot = usize::from(web && s.mark == Mark::Chars);
+        let (cols, rows) = sample_size(img, s);
+        if self.grids[slot].as_ref().is_some_and(|g| (g.cols, g.rows, g.web) != (cols, rows, web)) {
+            self.grids[slot] = None;
+        }
+        if self.grids[1 - slot].as_ref().is_some_and(|g| g.cols * g.rows + cols * rows > MAX_CELLS) {
+            self.grids[1 - slot] = None;
+        }
+        self.grids[slot].get_or_insert_with(|| sample_at(img, cols, rows, web))
+    }
+}
+
 pub fn sample_image(img: &RgbaImage, s: &Settings) -> Samples {
     sample_grid(img, s, cfg!(target_arch = "wasm32"))
 }
 
 fn sample_grid(img: &RgbaImage, s: &Settings, web: bool) -> Samples {
     let (cols, rows) = sample_size(img, s);
+    sample_at(img, cols, rows, web)
+}
+
+fn sample_at(img: &RgbaImage, cols: u32, rows: u32, web: bool) -> Samples {
     if web {
         let mut grid = Samples::new(cols, rows, photo::area_samples(img, cols, rows));
         grid.web = true;
@@ -1059,6 +1090,43 @@ mod tests {
         assert_eq!(a.len(), b.len());
         for (i, (a, b)) in a.iter().zip(b).enumerate() {
             assert_eq!((a.ch, a.color), (b.ch, b.color), "cell {i}");
+        }
+    }
+
+    #[test]
+    fn alternating_web_marks_reuse_samples_and_match_fresh_conversions() {
+        use crate::style::Style;
+        let img = RgbaImage::from_fn(48, 36, |x, y| image::Rgba([(5 * x) as u8, (7 * y) as u8, 99, 255]));
+        let mut cache = SampleCache::default();
+        let first = Style::Colour.settings(700);
+        let rgb = cache.get(1, &img, &first, true).rgb.as_ptr();
+        for style in [Style::Colour, Style::Terminal, Style::Stipple, Style::AmberCrt, Style::Colour] {
+            let s = style.settings(700);
+            let grid = cache.get(1, &img, &s, true);
+            if s.mark == Mark::Cells {
+                assert_eq!(rgb, grid.rgb.as_ptr());
+            }
+            assert_same_cells(&convert_samples(grid, &s).2, &convert_samples(&sample_grid(&img, &s, true), &s).2);
+        }
+        let resized = Style::Colour.settings(32);
+        assert_eq!(cache.get(1, &img, &resized, true).cols, 32);
+        let other = RgbaImage::new(48, 36);
+        for s in [resized, Style::Terminal.settings(700)] {
+            let grid = cache.get(2, &other, &s, true);
+            assert!(grid.rgb.iter().all(|&rgb| rgb == [0.0; 3]));
+        }
+    }
+
+    #[test]
+    fn portrait_grids_share_one_sample_limit() {
+        let img = RgbaImage::new(64, 256);
+        let mut cache = SampleCache::default();
+        for mark in [Mark::Chars, Mark::Cells] {
+            let s = Settings { cols: 700, mark, ..Settings::default() };
+            let grid = cache.get(1, &img, &s, true);
+            assert_eq!((grid.cols, grid.rows), sample_size(&img, &s));
+            let retained: usize = cache.grids.iter().flatten().map(|g| g.rgb.len()).sum();
+            assert!(retained <= MAX_CELLS as usize);
         }
     }
 

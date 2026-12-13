@@ -62,15 +62,23 @@ impl Converted {
         self.source_gen == source_gen && self.settings == *settings
     }
 
-    pub fn bytes(&self) -> usize {
-        let preview = match &self.preview {
+    fn preview_bytes(&self) -> usize {
+        match &self.preview {
             None => 0,
             Some(Preview::Texture(_, tex)) => tex.size()[0] * tex.size()[1] * 4,
             Some(Preview::Mesh(_, mesh)) => {
-                mesh.vertices.len() * std::mem::size_of::<egui::epaint::Vertex>() + mesh.indices.len() * 4
+                let (vertices, indices) = if cfg!(target_arch = "wasm32") {
+                    (mesh.vertices.capacity(), mesh.indices.capacity())
+                } else {
+                    (mesh.vertices.len(), mesh.indices.len())
+                };
+                vertices * std::mem::size_of::<egui::epaint::Vertex>() + indices * 4
             }
-        };
-        self.cells.len() * std::mem::size_of::<Cell>() + preview
+        }
+    }
+
+    pub fn bytes(&self) -> usize {
+        self.cells.len() * std::mem::size_of::<Cell>() + self.preview_bytes()
     }
 }
 
@@ -87,14 +95,32 @@ impl Recent {
     }
 
     /// Keeps a result that just left the screen and drops the oldest until
-    /// the rest fit. One larger than the whole budget is not kept.
+    /// the rest fit. On the web a large mesh can crowd out an entire cycle
+    /// of styles. Release the largest preview first and reuse its cells.
     pub fn keep(&mut self, result: Converted) {
+        self.keep_result(result, cfg!(target_arch = "wasm32"));
+    }
+
+    fn keep_result(&mut self, mut result: Converted, web: bool) {
+        if web && result.bytes() > self.budget {
+            result.preview = None;
+        }
         if result.bytes() > self.budget {
             return;
         }
         self.kept.push(result);
-        while self.bytes() > self.budget {
-            self.kept.remove(0);
+        let mut bytes = self.bytes();
+        while bytes > self.budget {
+            // Beyond one style cycle, evict old edits before sacrificing previews.
+            if web && self.kept.len() <= crate::style::Style::ALL.len() {
+                let largest = self.kept.iter_mut().max_by_key(|r| r.preview_bytes()).unwrap();
+                if largest.preview.is_some() {
+                    bytes -= largest.preview_bytes();
+                    largest.preview = None;
+                    continue;
+                }
+            }
+            bytes -= self.kept.remove(0).bytes();
         }
     }
 
@@ -153,6 +179,29 @@ mod tests {
         recent.keep(result(1, 20, 101));
         assert!(recent.take(1, &result(1, 20, 0).settings).is_none());
         assert!(recent.take(1, &result(1, 10, 0).settings).is_some(), "keeping nothing new drops nothing old");
+    }
+
+    #[test]
+    fn web_revisits_reuse_cells_when_only_one_preview_fits() {
+        let ctx = egui::Context::default();
+        let with_preview = |cols, side| {
+            let mut r = result(1, cols, 100);
+            let size = [side, side];
+            let image = egui::ColorImage::filled(size, egui::Color32::WHITE);
+            r.preview = Some(Preview::Texture(size, ctx.load_texture("test", image, Default::default())));
+            r
+        };
+        let budget = cell_bytes(200) + 4 * 8 * 8;
+        let mut recent = Recent::new(budget);
+        let large = with_preview(10, 16);
+        let original = large.cells.clone();
+        recent.keep_result(large, true);
+        recent.keep_result(with_preview(20, 8), true);
+        assert!(recent.bytes() <= budget);
+        let back = recent.take(1, &result(1, 10, 0).settings).unwrap();
+        assert!(Arc::ptr_eq(&back.cells, &original));
+        assert!(back.preview.is_none());
+        assert!(recent.take(1, &result(1, 20, 0).settings).unwrap().preview.is_some());
     }
 
     #[test]

@@ -196,7 +196,7 @@ struct App {
     /// One per style, in `Style::ALL` order, from the fixed specimen, for
     /// the native style cards. Built once.
     style_thumbs: Option<Arc<Vec<Thumb>>>,
-    samples: Option<(u64, u32, Mark, ascii::Samples)>,
+    samples: ascii::SampleCache,
     notice: Option<panel::Notice>,
     /// The web build's last saved file, kept downloadable from the panel.
     last_export: Option<panel::Export>,
@@ -261,7 +261,7 @@ impl App {
             busy: None,
             source_gen: 0,
             style_thumbs: None,
-            samples: None,
+            samples: ascii::SampleCache::default(),
             notice: None,
             last_export: None,
         }
@@ -325,13 +325,7 @@ impl App {
         let next = match self.recent.take(self.source_gen, &self.settings) {
             Some(kept) => kept,
             None => {
-                let key = (self.source_gen, ascii::sampling_cols(&self.settings), self.settings.mark);
-                if !self.samples.as_ref().is_some_and(|(source, cols, mark, _)| {
-                    (*source, *cols, *mark) == key
-                }) {
-                    self.samples = Some((key.0, key.1, key.2, ascii::sample_image(img, &self.settings)));
-                }
-                let (_, _, _, samples) = self.samples.as_ref().unwrap();
+                let samples = self.samples.get(self.source_gen, img, &self.settings, cfg!(target_arch = "wasm32"));
                 let recoloured = (self.grid.source_gen == self.source_gen)
                     .then(|| ascii::recolour(samples, &self.grid.settings, &self.settings, &self.grid.cells))
                     .flatten();
@@ -1563,7 +1557,8 @@ fn render_texture(ctx: &egui::Context, cols: u32, rows: u32, grid: &[Cell], [w, 
     let img = render(cols, rows, grid, side(w), side(h));
     let filter = if fit < 1.0 { egui::TextureOptions::LINEAR } else { egui::TextureOptions::NEAREST };
     let size = [img.width() as usize, img.height() as usize];
-    ctx.load_texture("preview", egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw()), filter)
+    // Both area filters write opaque pixels, so no alpha multiplication is needed.
+    ctx.load_texture("preview", egui::ColorImage::from_rgba_premultiplied(size, img.as_raw()), filter)
 }
 
 /// One texel per cell; nearest filtering keeps hard cell edges at any zoom.

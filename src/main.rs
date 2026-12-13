@@ -174,7 +174,7 @@ struct App {
     advanced_open: bool,
     /// The format Export writes.
     format: io::ExportKind,
-    side: u32,
+    sizing: panel::Sizing,
     transparent: bool,
     /// Web export encodes on the frame after the click, so Exporting… shows.
     pending_export: bool,
@@ -244,7 +244,7 @@ impl App {
             style: Style::LEAD,
             advanced_open: false,
             format: io::ExportKind::Png,
-            side: 3200,
+            sizing: panel::Sizing::default(),
             transparent: false,
             pending_export: false,
             source: None,
@@ -507,7 +507,7 @@ impl App {
         let (cols, rows, grid, mark) = self.export_grid(io::ExportKind::Png);
         #[cfg(target_arch = "wasm32")]
         {
-            match io::encode_at(io::ExportKind::Png, cols, rows, &grid, mark, self.side, self.transparent) {
+            match io::encode_at(io::ExportKind::Png, cols, rows, &grid, mark, self.sizing.size(), self.transparent) {
                 Ok(bytes) => match web_copy_png(&bytes, self.jobs_tx.clone(), ctx.clone()) {
                     Ok(()) => {
                         self.notice = None;
@@ -520,7 +520,7 @@ impl App {
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            match native_copy_image(cols, rows, &grid, mark, self.side, self.transparent) {
+            match native_copy_image(cols, rows, &grid, mark, self.sizing.side, self.transparent) {
                 Ok(()) => {
                     self.notice = Some(panel::Notice::Copied(Copied::Image));
                     self.error = None;
@@ -552,7 +552,7 @@ impl App {
         {
             let kind = self.format;
             let (cols, rows, grid, mark) = self.export_grid(kind);
-            spawn_save(self.jobs_tx.clone(), kind, self.export_name(kind), cols, rows, grid, mark, self.side, self.transparent);
+            spawn_save(self.jobs_tx.clone(), kind, self.export_name(kind), cols, rows, grid, mark, self.sizing.side, self.transparent);
         }
     }
 
@@ -577,7 +577,7 @@ impl App {
             let kind = self.format;
             let name = self.export_name(kind);
             let (cols, rows, grid, mark) = self.export_grid(kind);
-            let written = io::encode_at(kind, cols, rows, &grid, mark, self.side, self.transparent)
+            let written = io::encode_at(kind, cols, rows, &grid, mark, self.sizing.size(), self.transparent)
                 .and_then(|bytes| web_download(&name, kind.mime(), &bytes).map(|url| (bytes, url)));
             match written {
                 Ok((bytes, url)) => {
@@ -770,7 +770,7 @@ impl App {
         if view.image_format() {
             ui.horizontal(|ui| {
                 for side in panel::SIDES {
-                    if ui.selectable_label(side == self.side, format!("{side} px")).clicked() {
+                    if ui.selectable_label(side == self.sizing.side, format!("{side} px")).clicked() {
                         commands.push(Command::Size(side));
                     }
                 }

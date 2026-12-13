@@ -26,7 +26,7 @@ struct Proof {
     rows: u32,
     mark: crate::Mark,
     format: crate::io::ExportKind,
-    side: u32,
+    size: crate::io::ExportSize,
     transparent: bool,
 }
 
@@ -36,7 +36,7 @@ pub fn preview_file() -> Result<Vec<u8>, wasm_bindgen::JsValue> {
         let binding = slot.borrow();
         let p = binding.as_ref().ok_or("Load an image first.")?;
         let cells = p.cells.upgrade().ok_or("The image changed. Try again.")?;
-        crate::io::encode_at(p.format, p.cols, p.rows, &cells, p.mark, p.side, p.transparent)
+        crate::io::encode_at(p.format, p.cols, p.rows, &cells, p.mark, p.size, p.transparent)
             .map_err(wasm_bindgen::JsValue::from)
     })
 }
@@ -124,7 +124,9 @@ pub fn install(tx: Sender<Job>, ctx: egui::Context) {
     let error = doc.get_element_by_id("ca-ramp-error");
     listen(&root, "input", move |event| {
         let Some(input) = event.target().and_then(|t| t.dyn_into::<HtmlInputElement>().ok()) else { return };
-        if input.name() == "ramp" {
+        if matches!(input.name().as_str(), "export-width" | "export-height") {
+            post(&input.name(), &input.value());
+        } else if input.name() == "ramp" {
             let value = input.value();
             let invalid = !value.is_empty() && GlyphRamp::parse(&value).is_none();
             set_attr(&input, "aria-invalid", if invalid { "true" } else { "false" });
@@ -272,7 +274,7 @@ pub fn sync(app: &App) {
             *slot.borrow_mut() = view.can_export().then(|| Proof {
                 cells: std::sync::Arc::downgrade(&app.grid.cells),
                 cols: app.grid.cols, rows: app.grid.rows, mark: app.grid.settings.mark,
-                format: view.format, side: view.side, transparent: view.transparent,
+                format: view.format, size: view.sizing.size(), transparent: view.transparent,
             });
         });
     }
@@ -516,20 +518,44 @@ fn write(doc: &Document, old: Option<&View>, view: &View, edited: &[String]) {
 
     if let Some(el) = by_id("ca-size") { set_flag(&el, "hidden", !view.image_format()); }
     if let Some(el) = by_id("ca-alpha") { set_flag(&el, "hidden", !view.supports_alpha()); }
-    for input in all("input[name=size],input[name=transparent]").into_iter().filter_map(|e| e.dyn_into::<HtmlInputElement>().ok()) {
-        input.set_checked(if input.name() == "size" { input.value() == view.side.to_string() } else { view.transparent });
+    use super::{Paper, SizeMode};
+    let sizing = view.sizing;
+    let mode = match sizing.mode {
+        SizeMode::Edge => "edge", SizeMode::Custom => "custom", SizeMode::Print => "print",
+    };
+    for (id, visible) in [("ca-size-edge", mode == "edge"), ("ca-custom", mode == "custom"),
+        ("ca-print", mode == "print"), ("ca-padding", mode != "edge")] {
+        if let Some(el) = by_id(id) {
+            set_flag(&el, "hidden", !visible);
+        }
+    }
+    let paper = match sizing.paper { Paper::A4 => "a4", Paper::A5 => "a5", Paper::Letter => "letter" };
+    let orientation = if sizing.landscape { "landscape" } else { "portrait" };
+    for input in all("#ca-size input[type=radio],input[name=transparent]").into_iter().filter_map(|e| e.dyn_into::<HtmlInputElement>().ok()) {
+        let value = input.value();
+        input.set_checked(match input.name().as_str() {
+            "size-mode" => value == mode,
+            "size" => value == sizing.side.to_string(),
+            "paper" => value == paper,
+            "orientation" => value == orientation,
+            _ => view.transparent,
+        });
     }
     // Export: one action for the chosen format, with what it will measure.
     for radio in all("input[name=\"format\"]").into_iter().filter_map(|e| e.dyn_into::<HtmlInputElement>().ok()) {
         radio.set_checked(radio.value() == view.format.ext());
     }
     if let Some(el) = by_id("ca-format-note") {
-        set_text(&el, format_note(view.format));
+        let mut note = format_note(view.format).to_string();
+        if !view.image_format() { note.push_str(" Uses the character grid. Pixel sizes do not apply."); }
+        set_text(&el, &note);
     }
     if let Some(el) = by_id("ca-output") {
-        let text = match &view.output {
-            Some(size) => format!("Output {size}"),
-            None => "Load an image to see the output size.".to_string(),
+        set_flag(&el, "data-error", view.image_format() && view.size_error.is_some());
+        let text = match (&view.size_error, &view.output) {
+            (_, Some(size)) => format!("Output {size}"),
+            (Some(error), _) => error.clone(),
+            _ => "Load an image to see the output size.".to_string(),
         };
         set_text(&el, &text);
     }
@@ -559,10 +585,10 @@ fn write(doc: &Document, old: Option<&View>, view: &View, edited: &[String]) {
     // A copy this browser cannot make stays visible but off, with the reason.
     for copy in all("button[name=\"copy\"]") {
         let allowed = match copy.get_attribute("value").as_deref() {
-            Some("image") => view.clipboard.image,
+            Some("image") => view.clipboard.image && view.size_error.is_none(),
             _ => view.clipboard.text,
         };
-        set_flag(&copy, "disabled", !can || !allowed);
+        set_flag(&copy, "disabled", !view.has_still || view.readiness == Readiness::Busy || !allowed);
     }
     if let Some(el) = by_id("ca-copy-note") {
         let note = match (view.clipboard.text, view.clipboard.image) {

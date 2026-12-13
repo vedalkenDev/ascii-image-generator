@@ -303,14 +303,30 @@ pub fn to_svg(cols: u32, rows: u32, grid: &[Cell], mark: Mark) -> String {
 
 #[cfg(test)]
 fn svg_at(cols: u32, rows: u32, grid: &[Cell], mark: Mark, (cw, ch): (u32, u32)) -> String {
-    svg_with_background(cols, rows, grid, mark, (cw, ch), false)
+    let canvas = (cols * cw, rows * ch);
+    svg_with_background(cols, rows, grid, mark, &Layout { cell: (cw, ch), canvas, artwork: canvas }, false)
 }
 
-fn svg_with_background(cols: u32, rows: u32, grid: &[Cell], mark: Mark, (cw, ch): (u32, u32), transparent: bool) -> String {
-    match mark {
-        Mark::Cells => svg_rects(cols, rows, grid, cw, ch, transparent),
-        Mark::Chars => svg_text_rows(cols, rows, grid, cw, ch, transparent),
+fn svg_with_background(cols: u32, rows: u32, grid: &[Cell], mark: Mark, layout: &Layout, transparent: bool) -> String {
+    let (w, h) = layout.canvas;
+    let (cw, ch) = layout.cell;
+    let (sw, sh) = (cols * cw, rows * ch);
+    let mut out = svg_open_at(w, h, transparent);
+    if (w, h) != (sw, sh) {
+        let scale = (w as f64 / sw as f64).min(h as f64 / sh as f64);
+        let x = (w as f64 - sw as f64 * scale) / 2.0;
+        let y = (h as f64 - sh as f64 * scale) / 2.0;
+        out.push_str(&format!("<g transform=\"translate({x} {y}) scale({scale})\">\n"));
     }
+    match mark {
+        Mark::Cells => svg_rects(cols, rows, grid, cw, ch, &mut out),
+        Mark::Chars => svg_text_rows(cols, rows, grid, cw, ch, &mut out),
+    }
+    if (w, h) != (sw, sh) {
+        out.push_str("</g>\n");
+    }
+    out.push_str("</svg>\n");
+    out
 }
 
 fn fill_attr(c: [u8; 3]) -> String {
@@ -332,10 +348,7 @@ fn svg_open_at(w: u32, h: u32, transparent: bool) -> String {
     )
 }
 
-fn svg_rects(cols: u32, rows: u32, grid: &[Cell], cw: u32, ch: u32, transparent: bool) -> String {
-    let w = cols * cw;
-    let h = rows * ch;
-    let mut out = svg_open_at(w, h, transparent);
+fn svg_rects(cols: u32, rows: u32, grid: &[Cell], cw: u32, ch: u32, out: &mut String) {
     for y in 0..rows {
         let row = (y * cols) as usize;
         let mut x = 0u32;
@@ -366,8 +379,6 @@ fn svg_rects(cols: u32, rows: u32, grid: &[Cell], cw: u32, ch: u32, transparent:
             x += n;
         }
     }
-    out.push_str("</svg>\n");
-    out
 }
 
 /// Noto Sans Mono ascender and descender, in em (hhea, also OS/2 typo).
@@ -389,11 +400,8 @@ fn glyph_group(cw: u32, ch: u32) -> (String, f32, f32) {
     (open, stretch, MONO_ASCENT * fs)
 }
 
-fn svg_text_rows(cols: u32, rows: u32, grid: &[Cell], cw: u32, ch: u32, transparent: bool) -> String {
-    let w = cols * cw;
-    let h = rows * ch;
+fn svg_text_rows(cols: u32, rows: u32, grid: &[Cell], cw: u32, ch: u32, out: &mut String) {
     let (group, stretch, baseline) = glyph_group(cw, ch);
-    let mut out = svg_open_at(w, h, transparent);
     out.push_str(&group);
     for y in 0..rows {
         let row = (y * cols) as usize;
@@ -418,8 +426,7 @@ fn svg_text_rows(cols: u32, rows: u32, grid: &[Cell], cw: u32, ch: u32, transpar
             out.push_str(&line);
         }
     }
-    out.push_str("</g>\n</svg>\n");
-    out
+    out.push_str("</g>\n");
 }
 
 pub fn to_html(cols: u32, rows: u32, grid: &[Cell]) -> String {
@@ -786,14 +793,104 @@ pub fn encode(
     }
 }
 
-/// Export at a whole-cell size, with alpha supported by PNG, WebP and SVG.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExportSize {
+    LongEdge(u32),
+    Exact(u32, u32),
+}
+
+impl From<u32> for ExportSize {
+    fn from(side: u32) -> Self {
+        Self::LongEdge(side)
+    }
+}
+
+struct Layout {
+    canvas: (u32, u32),
+    cell: (u32, u32),
+    artwork: (u32, u32),
+}
+
+impl ExportSize {
+    pub fn dimensions(self, cols: u32, rows: u32, mark: Mark) -> Result<(u32, u32), String> {
+        Ok(self.layout(cols, rows, mark)?.canvas)
+    }
+
+    fn layout(self, cols: u32, rows: u32, mark: Mark) -> Result<Layout, String> {
+        let bounded = |(w, h): (u32, u32)| {
+            w.max(h) <= 16_383 && u64::from(w) * u64::from(h) <= 32 * 1024 * 1024
+        };
+        if cols == 0 || rows == 0 {
+            return Err("Load an image first.".into());
+        }
+        let (canvas, artwork, side) = match self {
+            Self::LongEdge(0) | Self::Exact(0, _) | Self::Exact(_, 0) => {
+                return Err("Enter whole numbers from 1 to 16383 px for both dimensions.".into());
+            }
+            Self::LongEdge(side) => {
+                let px = output_px_at(cols, rows, mark, side);
+                (px, px, side)
+            }
+            Self::Exact(w, h) => {
+                if w.max(h) > 16_383 {
+                    return Err("Width and height cannot exceed 16383 px.".into());
+                }
+                // Resampling needs space for both the source and the finished canvas.
+                if w * h > 12_000_000 {
+                    return Err("Use 12 megapixels or less for an exact canvas.".into());
+                }
+                let aspect = cols as f64 * mark.aspect() as f64 / rows as f64;
+                let aw = w.min((h as f64 * aspect).round() as u32).max(1);
+                let ah = h.min((w as f64 / aspect).round() as u32).max(1);
+                ((w, h), (aw, ah), aw.max(ah))
+            }
+        };
+        if !bounded(output_px_at(cols, rows, mark, side)) {
+            return Err("Export is too large. Choose a smaller size or grid (maximum 32 megapixels and 16383px per side).".into());
+        }
+        Ok(Layout { canvas, artwork, cell: cell_px_at(cols, rows, mark, side) })
+    }
+}
+
+fn fit_canvas(mut img: RgbaImage, layout: &Layout, transparent: bool) -> RgbaImage {
+    let (w, h) = layout.canvas;
+    let (aw, ah) = layout.artwork;
+    if img.dimensions() != (aw, ah) {
+        // Filter premultiplied colours so clear pixels cannot darken the edges.
+        if transparent {
+            for px in img.pixels_mut() {
+                let alpha = px[3] as u16;
+                for c in &mut px.0[..3] {
+                    *c = ((*c as u16 * alpha + 127) / 255) as u8;
+                }
+            }
+        }
+        img = image::imageops::resize(&img, aw, ah, image::imageops::FilterType::Triangle);
+        if transparent {
+            for px in img.pixels_mut() {
+                let alpha = px[3].max(1) as u16;
+                for c in &mut px.0[..3] {
+                    *c = ((*c as u16 * 255 + alpha / 2) / alpha).min(255) as u8;
+                }
+            }
+        }
+    }
+    if (aw, ah) == (w, h) {
+        return img;
+    }
+    let background = if transparent { [0; 4] } else { [5, 5, 8, 255] };
+    let mut canvas = RgbaImage::from_pixel(w, h, image::Rgba(background));
+    image::imageops::replace(&mut canvas, &img, ((w - aw) / 2).into(), ((h - ah) / 2).into());
+    canvas
+}
+
 pub fn encode_at(
     kind: ExportKind,
     cols: u32,
     rows: u32,
     grid: &[Cell],
     mark: Mark,
-    side: u32,
+    size: impl Into<ExportSize>,
     transparent: bool,
 ) -> Result<Vec<u8>, String> {
     if cols == 0 || rows == 0 || u64::from(cols) * u64::from(rows) != grid.len() as u64 {
@@ -805,22 +902,15 @@ pub fn encode_at(
         ExportKind::Ansi => return Ok(to_ansi(cols, rows, grid).into_bytes()),
         _ => {}
     }
-    let cell = cell_px_at(cols, rows, mark, side);
-    let (w, h) = output_px_at(cols, rows, mark, side);
-    // Bound allocation before either rasterizer or encoder sees the dimensions.
-    if side == 0 {
-        return Err("Export size must be greater than zero.".into());
-    }
-    if w > 16_383 || h > 16_383 || u64::from(w) * u64::from(h) > 32 * 1024 * 1024 {
-        return Err("Export is too large. Choose a smaller size or grid (maximum 32 megapixels and 16383px per side).".into());
-    }
+    let layout = size.into().layout(cols, rows, mark)?;
+    let cell = layout.cell;
     if kind == ExportKind::Svg {
-        return Ok(svg_with_background(cols, rows, grid, mark, cell, transparent).into_bytes());
+        return Ok(svg_with_background(cols, rows, grid, mark, &layout, transparent).into_bytes());
     }
     let transparent = transparent && kind != ExportKind::Jpeg;
     let img = match mark {
-            Mark::Chars => stamp_glyphs_at(cols, rows, grid, cell, transparent)?,
-            Mark::Cells => mosaic_cells_at(cols, rows, grid, cell, transparent),
+        Mark::Chars => stamp_glyphs_at(cols, rows, grid, cell, transparent)?,
+        Mark::Cells => mosaic_cells_at(cols, rows, grid, cell, transparent),
     };
     let format = match kind {
         ExportKind::Png => ImageFormat::Png,
@@ -828,7 +918,7 @@ pub fn encode_at(
         ExportKind::Webp => ImageFormat::WebP,
         _ => unreachable!(),
     };
-    encode_image(img, format)
+    encode_image(fit_canvas(img, &layout, transparent), format)
 }
 
 fn xml_escape(ch: char) -> String {
@@ -921,6 +1011,51 @@ mod tests {
         assert!(img.pixels().filter(|p| p[3] > 0).all(|p| p.0[..3] == grid[0].color));
         let svg = encode_at(ExportKind::Svg, 2, 1, &grid, Mark::Chars, 64, true).unwrap();
         assert!(!String::from_utf8(svg).unwrap().contains("<rect"));
+    }
+
+    #[test]
+    fn exact_canvas_centers_the_entire_grid_and_preserves_alpha() {
+        let grid = [export_cell('█'), Cell { ch: '█', color: [10, 20, 30] }];
+        for kind in [ExportKind::Png, ExportKind::Webp, ExportKind::Svg, ExportKind::Jpeg] {
+            let bytes = encode_at(kind, 2, 1, &grid, Mark::Cells, ExportSize::Exact(62, 71), true).unwrap();
+            let img = if kind == ExportKind::Svg {
+                let tree = usvg::Tree::from_data(&bytes, &usvg::Options::default()).unwrap();
+                let size = tree.size().to_int_size();
+                let mut pixmap = tiny_skia::Pixmap::new(size.width(), size.height()).unwrap();
+                resvg::render(&tree, tiny_skia::Transform::default(), &mut pixmap.as_mut());
+                pixmap_to_rgba(pixmap).unwrap()
+            } else {
+                image::load_from_memory(&bytes).unwrap().into_rgba8()
+            };
+            assert_eq!(img.dimensions(), (62, 71));
+            if kind == ExportKind::Jpeg {
+                assert_eq!(img.get_pixel(0, 0)[3], 255);
+                continue;
+            }
+            assert_eq!(img.get_pixel(0, 19)[3], 0);
+            assert_eq!(img.get_pixel(0, 20).0, [210, 80, 40, 255]);
+            assert_eq!(img.get_pixel(61, 50).0, [10, 20, 30, 255]);
+            assert_eq!(img.get_pixel(61, 51)[3], 0);
+        }
+        let png = encode_at(ExportKind::Png, 2, 1, &grid, Mark::Cells, ExportSize::Exact(37, 12), false).unwrap();
+        let img = image::load_from_memory(&png).unwrap().into_rgba8();
+        assert_eq!(img.get_pixel(5, 0).0, [5, 5, 8, 255]);
+        assert_eq!(img.get_pixel(6, 0).0, [210, 80, 40, 255]);
+        assert_eq!(img.get_pixel(29, 11).0, [10, 20, 30, 255]);
+        assert_eq!(img.get_pixel(30, 11).0, [5, 5, 8, 255]);
+    }
+
+    #[test]
+    fn exact_canvas_resamples_characters_and_checks_limits_before_rendering() {
+        let grid = [export_cell('A'); 3];
+        for (w, h) in [(0, 1), (1, 0), (1, 16384), (u32::MAX, 1), (4000, 3001)] {
+            assert!(encode_at(ExportKind::Png, 3, 1, &grid, Mark::Chars, ExportSize::Exact(w, h), true).is_err());
+        }
+        let png = encode_at(ExportKind::Png, 3, 1, &grid, Mark::Chars, ExportSize::Exact(101, 113), true).unwrap();
+        let img = image::load_from_memory(&png).unwrap().into_rgba8();
+        assert_eq!(img.dimensions(), (101, 113));
+        assert!(img.rows().take(23).flatten().all(|p| p[3] == 0));
+        assert!(img.pixels().any(|p| p[3] > 0));
     }
 
     #[test]

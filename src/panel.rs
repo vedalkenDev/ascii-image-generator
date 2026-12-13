@@ -447,6 +447,45 @@ impl Adjust {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum SizeMode { Edge, Custom, Print }
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Paper { A4, A5, Letter }
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Sizing {
+    pub side: u32,
+    mode: SizeMode,
+    custom: (u32, u32),
+    paper: Paper,
+    landscape: bool,
+}
+
+impl Default for Sizing {
+    fn default() -> Self {
+        Self { side: 3200, mode: SizeMode::Edge, custom: (1920, 1080), paper: Paper::A4, landscape: false }
+    }
+}
+
+impl Sizing {
+    pub fn size(self) -> io::ExportSize {
+        let (w, h) = match self.mode {
+            SizeMode::Edge => return io::ExportSize::LongEdge(self.side),
+            SizeMode::Custom => self.custom,
+            SizeMode::Print => {
+                let (w, h) = match self.paper {
+                    Paper::A4 => (2480, 3508),
+                    Paper::A5 => (1748, 2480),
+                    Paper::Letter => (2550, 3300),
+                };
+                if self.landscape { (h, w) } else { (w, h) }
+            }
+        };
+        io::ExportSize::Exact(w, h)
+    }
+}
+
 /// Everything either surface can ask of the app.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Command {
@@ -474,6 +513,11 @@ pub enum Command {
     SaveRecipe,
     ApplyRecipe,
     Size(u32),
+    SizeMode(SizeMode),
+    Width(u32),
+    Height(u32),
+    Paper(Paper),
+    Landscape(bool),
     Transparent(bool),
     Format(ExportKind),
     Export,
@@ -601,7 +645,12 @@ impl App {
                     self.settings = saved;
                 }
             }
-            Command::Size(side) if SIDES.contains(&side) => self.side = side,
+            Command::Size(side) if SIDES.contains(&side) => self.sizing.side = side,
+            Command::SizeMode(mode) => self.sizing.mode = mode,
+            Command::Width(w) => self.sizing.custom.0 = w,
+            Command::Height(h) => self.sizing.custom.1 = h,
+            Command::Paper(paper) => self.sizing.paper = paper,
+            Command::Landscape(on) => self.sizing.landscape = on,
             Command::Transparent(on) => self.transparent = on,
             Command::Format(kind) if FORMATS.contains(&kind) => self.format = kind,
             Command::Export => self.export(ctx),
@@ -619,34 +668,6 @@ pub struct Export {
     pub name: String,
     pub detail: String,
     pub url: String,
-}
-
-/// What a file of this kind will measure: pixels for images, the grid for
-/// text and vectors.
-pub fn output_size(kind: ExportKind, cols: u32, rows: u32, mark: Mark, side: u32) -> String {
-    match kind {
-        ExportKind::Png | ExportKind::Jpeg | ExportKind::Webp => {
-            let (w, h) = io::output_px_at(cols, rows, mark, side);
-            format!("{w} × {h} px")
-        }
-        ExportKind::Txt | ExportKind::Ansi | ExportKind::Html => format!("{cols} × {rows} characters"),
-        ExportKind::Svg => {
-            let (w, h) = io::output_px_at(cols, rows, mark, side);
-            format!("{w} × {h} px, vector")
-        },
-    }
-}
-
-/// The same measure in the few characters the Export button has room for.
-pub fn output_short(kind: ExportKind, cols: u32, rows: u32, mark: Mark, side: u32) -> String {
-    match kind {
-        ExportKind::Png | ExportKind::Jpeg | ExportKind::Webp => {
-            let (w, h) = io::output_px_at(cols, rows, mark, side);
-            format!("{w}×{h}")
-        }
-        ExportKind::Txt | ExportKind::Ansi | ExportKind::Html => format!("{cols}×{rows} chars"),
-        ExportKind::Svg => format!("{cols}×{rows} cells"),
-    }
 }
 
 /// The written file: its measure read back from the bytes, then its size.
@@ -766,7 +787,8 @@ pub struct View {
     pub source_gen: u64,
     pub has_still: bool,
     pub format: ExportKind,
-    pub side: u32,
+    pub sizing: Sizing,
+    pub size_error: Option<String>,
     pub transparent: bool,
     /// What the chosen format will measure, once there is a grid.
     pub output: Option<String>,
@@ -808,6 +830,19 @@ impl View {
             _ if app.source.is_none() => "Choose image",
             _ => "Replace",
         };
+        let (cols, rows) = (app.grid.cols, app.grid.rows);
+        let pixels = has_still.then(|| app.sizing.size().dimensions(cols, rows, app.grid.settings.mark));
+        let (output, output_short) = match &pixels {
+            None => (None, None),
+            Some(_) if matches!(app.format, ExportKind::Txt | ExportKind::Ansi | ExportKind::Html) => {
+                (Some(format!("{cols} × {rows} characters")), Some(format!("{cols}×{rows} chars")))
+            }
+            Some(Ok((w, h))) => {
+                let suffix = if app.format == ExportKind::Svg { ", vector" } else { "" };
+                (Some(format!("{w} × {h} px{suffix}")), Some(format!("{w}×{h}")))
+            }
+            Some(Err(_)) => (None, None),
+        };
         Self {
             readiness,
             status,
@@ -836,10 +871,11 @@ impl View {
             source_gen: app.source_gen,
             has_still,
             format: app.format,
-            side: app.side,
+            sizing: app.sizing,
+            size_error: pixels.and_then(Result::err),
             transparent: app.transparent,
-            output: has_still.then(|| output_size(app.format, app.grid.cols, app.grid.rows, s.mark, app.side)),
-            output_short: has_still.then(|| output_short(app.format, app.grid.cols, app.grid.rows, s.mark, app.side)),
+            output,
+            output_short,
             exporting: app.busy == Some("Exporting…"),
             export: app.last_export.clone(),
             feedback: match (&app.error, &app.notice) {
@@ -862,7 +898,7 @@ impl View {
     }
 
     pub fn can_export(&self) -> bool {
-        self.has_still && self.readiness != Readiness::Busy
+        self.has_still && self.readiness != Readiness::Busy && self.output.is_some()
     }
 }
 
@@ -911,6 +947,17 @@ pub fn parse(name: &str, value: &str) -> Option<Command> {
         "reset" => Command::Reset,
         "save-recipe" => Command::SaveRecipe,
         "apply-recipe" => Command::ApplyRecipe,
+        "size-mode" => Command::SizeMode(match value {
+            "edge" => SizeMode::Edge, "custom" => SizeMode::Custom, "print" => SizeMode::Print, _ => return None,
+        }),
+        "paper" => Command::Paper(match value {
+            "a4" => Paper::A4, "a5" => Paper::A5, "letter" => Paper::Letter, _ => return None,
+        }),
+        "orientation" => Command::Landscape(match value {
+            "portrait" => false, "landscape" => true, _ => return None,
+        }),
+        "export-width" => Command::Width(value.parse().unwrap_or(0)),
+        "export-height" => Command::Height(value.parse().unwrap_or(0)),
         "size" => Command::Size(*SIDES.iter().find(|side| side.to_string() == value)?),
         "transparent" => Command::Transparent(flag()?),
         "format" => Command::Format(*FORMATS.iter().find(|k| k.ext() == value)?),
@@ -1031,6 +1078,10 @@ fn glyph(style: Style) -> &'static str {
 
 /// The header's Export button and its drawer.
 pub fn head_markup() -> String {
+    let choices = |name: &str, options: &[(&str, &str)]| options.iter().map(|(value, label)| {
+        format!(r#"<label class="ca-seg-item"><input type="radio" name="{name}" value="{value}"><span>{label}</span></label>"#)
+    }).collect::<String>();
+    let (width, height) = Sizing::default().custom;
     let formats = |kinds: &[ExportKind]| -> String { kinds
         .iter()
         .map(|k| {
@@ -1056,11 +1107,26 @@ pub fn head_markup() -> String {
              <div class=\"ca-seg\" role=\"group\" aria-label=\"Vector\">{vector}</div>\
              <div class=\"ca-seg\" role=\"group\" aria-label=\"Text\">{text}</div></fieldset>\
            <p class=\"ca-help\" id=\"ca-format-note\">{note}</p>\
-           <fieldset class=\"ca-group\" id=\"ca-size\"><legend>Target long edge · px</legend>\
-           <div class=\"ca-seg\">{sizes}</div>\
-           <p class=\"ca-help\">Rounds up to keep every mark whole.</p></fieldset>\
+           <fieldset class=\"ca-group\" id=\"ca-size\"><legend>Size</legend>\
+             <div class=\"ca-seg\">{modes}</div>\
+             <div id=\"ca-size-edge\">\
+               <div class=\"ca-seg\" role=\"group\" aria-label=\"Target long edge in pixels\">{sizes}</div>\
+               <p class=\"ca-help\">Long edge in px. Rounds up to whole cells.</p>\
+             </div>\
+             <div id=\"ca-custom\" hidden>\
+               <label>Width · px<input type=\"number\" inputmode=\"numeric\" min=\"1\" max=\"16383\" name=\"export-width\" value=\"{width}\" aria-describedby=\"ca-output\"></label>\
+               <span aria-hidden=\"true\">×</span>\
+               <label>Height · px<input type=\"number\" inputmode=\"numeric\" min=\"1\" max=\"16383\" name=\"export-height\" value=\"{height}\" aria-describedby=\"ca-output\"></label>\
+             </div>\
+             <div id=\"ca-print\" hidden>\
+               <div class=\"ca-seg\" role=\"group\" aria-label=\"Paper size\">{papers}</div>\
+               <div class=\"ca-seg\" role=\"group\" aria-label=\"Orientation\">{orientations}</div>\
+               <p class=\"ca-help\">Pixel dimensions for print at 300 ppi.</p>\
+             </div>\
+             <p class=\"ca-help\" id=\"ca-padding\" hidden>Fits the whole image with centered padding.</p>\
+           </fieldset>\
            <label id=\"ca-alpha\"><input type=\"checkbox\" name=\"transparent\"> Transparent background</label>\
-           <p class=\"ca-output\" id=\"ca-output\">Load an image to see the output size.</p>\
+           <p class=\"ca-output\" id=\"ca-output\" aria-live=\"polite\">Load an image to see the output size.</p>\
            <button type=\"button\" class=\"ca-download\" id=\"ca-download\" name=\"export\" disabled>Download PNG</button>\
            <button type=\"button\" class=\"ca-secondary\" id=\"ca-proof\" aria-haspopup=\"dialog\" disabled>Preview file and size</button>\
            <div class=\"ca-copies\"><button type=\"button\" class=\"ca-secondary\" name=\"copy\" value=\"text\" disabled>Copy text</button>\
@@ -1069,6 +1135,9 @@ pub fn head_markup() -> String {
            <p class=\"ca-artifact\" id=\"ca-artifact\" hidden></p>\
          </div>",
         images = formats(&FORMATS[..3]), vector = formats(&FORMATS[3..4]), text = formats(&FORMATS[4..]),
+        modes = choices("size-mode", &[("edge", "Long edge"), ("custom", "Custom"), ("print", "Print")]),
+        papers = choices("paper", &[("a4", "A4"), ("a5", "A5"), ("letter", "US Letter")]),
+        orientations = choices("orientation", &[("portrait", "Portrait"), ("landscape", "Landscape")]),
         sizes = SIDES.map(|side| format!(r#"<label class="ca-seg-item"><input type="radio" name="size" value="{side}"><span>{side}</span></label>"#)).join(""),
         note = format_note(FORMATS[0]),
     )
@@ -1668,8 +1737,8 @@ mod tests {
         assert_eq!((ready.readiness, ready.open_label), (Readiness::Ready, "Replace"));
         assert!(ready.status.starts_with(&format!("photo.jpg · 500 × {} cells · Colour", app.grid.rows)), "{}", ready.status);
         assert!(ready.can_export());
-        assert_eq!(ready.output.as_deref(), Some(output_size(ExportKind::Png, app.grid.cols, app.grid.rows, Mark::Cells, app.side).as_str()));
         let (w, h) = io::output_px(app.grid.cols, app.grid.rows, Mark::Cells);
+        assert_eq!(ready.output, Some(format!("{w} × {h} px")));
         assert_eq!(ready.output_short, Some(format!("{w}×{h}")));
         post(&mut app, &ctx, "format", "txt");
         let text = View::of(&app);
@@ -1678,14 +1747,39 @@ mod tests {
     }
 
     #[test]
+    fn print_and_custom_sizes_survive_format_changes_and_reject_invalid_images() {
+        let (mut app, ctx) = loaded();
+        post(&mut app, &ctx, "size-mode", "print");
+        for (paper, w, h) in [("a4", 2480, 3508), ("a5", 1748, 2480), ("letter", 2550, 3300)] {
+            post(&mut app, &ctx, "paper", paper);
+            for (orientation, x, y) in [("portrait", w, h), ("landscape", h, w)] {
+                post(&mut app, &ctx, "orientation", orientation);
+                assert_eq!(View::of(&app).output.unwrap(), format!("{x} × {y} px"));
+            }
+        }
+        post(&mut app, &ctx, "size-mode", "custom");
+        for bad in ["", "0", "-1", "2.5", "16384", "999999999999"] {
+            post(&mut app, &ctx, "export-width", bad);
+            assert!(!View::of(&app).can_export());
+        }
+        post(&mut app, &ctx, "format", "txt");
+        assert!(View::of(&app).can_export());
+        post(&mut app, &ctx, "format", "svg");
+        assert!(!View::of(&app).can_export());
+        post(&mut app, &ctx, "export-width", "513");
+        post(&mut app, &ctx, "export-height", "777");
+        assert_eq!(View::of(&app).output.unwrap(), "513 × 777 px, vector");
+    }
+
+    #[test]
     fn output_size_matches_what_export_writes() {
         let (mut app, ctx) = loaded();
         for (style, cols) in [(Style::Colour, 150), (Style::AmberCrt, 137), (Style::Newsprint, 333), (Style::Colour, 700), (Style::Colour, 16)] {
             post(&mut app, &ctx, "style", &style_index(style));
             post(&mut app, &ctx, "columns", &cols.to_string());
-            let png = io::encode_at(ExportKind::Png, app.grid.cols, app.grid.rows, &app.grid.cells, app.settings.mark, app.side, false).unwrap();
+            let png = io::encode_at(ExportKind::Png, app.grid.cols, app.grid.rows, &app.grid.cells, app.settings.mark, app.sizing.size(), false).unwrap();
             let (w, h) = image::load_from_memory(&png).unwrap().into_rgba8().dimensions();
-            assert_eq!(output_size(ExportKind::Png, app.grid.cols, app.grid.rows, app.settings.mark, app.side), format!("{w} × {h} px"), "{} at {cols}", style.name());
+            assert_eq!(View::of(&app).output.unwrap(), format!("{w} × {h} px"), "{} at {cols}", style.name());
             assert!(describe(ExportKind::Png, &png, app.grid.cols, app.grid.rows).starts_with(&format!("{w} × {h} px, ")));
         }
         assert_eq!(describe(ExportKind::Txt, &[0; 10], 4, 3), "4 × 3 characters, 10 B");

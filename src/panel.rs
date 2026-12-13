@@ -950,7 +950,7 @@ pub fn parse(name: &str, value: &str) -> Option<Command> {
         "size-mode" => Command::SizeMode(match value {
             "edge" => SizeMode::Edge, "custom" => SizeMode::Custom, "print" => SizeMode::Print, _ => return None,
         }),
-        "paper" => Command::Paper(match value {
+        "export-paper" => Command::Paper(match value {
             "a4" => Paper::A4, "a5" => Paper::A5, "letter" => Paper::Letter, _ => return None,
         }),
         "orientation" => Command::Landscape(match value {
@@ -1136,7 +1136,7 @@ pub fn head_markup() -> String {
          </div>",
         images = formats(&FORMATS[..3]), vector = formats(&FORMATS[3..4]), text = formats(&FORMATS[4..]),
         modes = choices("size-mode", &[("edge", "Long edge"), ("custom", "Custom"), ("print", "Print")]),
-        papers = choices("paper", &[("a4", "A4"), ("a5", "A5"), ("letter", "US Letter")]),
+        papers = choices("export-paper", &[("a4", "A4"), ("a5", "A5"), ("letter", "US Letter")]),
         orientations = choices("orientation", &[("portrait", "Portrait"), ("landscape", "Landscape")]),
         sizes = SIDES.map(|side| format!(r#"<label class="ca-seg-item"><input type="radio" name="size" value="{side}"><span>{side}</span></label>"#)).join(""),
         note = format_note(FORMATS[0]),
@@ -1751,7 +1751,7 @@ mod tests {
         let (mut app, ctx) = loaded();
         post(&mut app, &ctx, "size-mode", "print");
         for (paper, w, h) in [("a4", 2480, 3508), ("a5", 1748, 2480), ("letter", 2550, 3300)] {
-            post(&mut app, &ctx, "paper", paper);
+            post(&mut app, &ctx, "export-paper", paper);
             for (orientation, x, y) in [("portrait", w, h), ("landscape", h, w)] {
                 post(&mut app, &ctx, "orientation", orientation);
                 assert_eq!(View::of(&app).output.unwrap(), format!("{x} × {y} px"));

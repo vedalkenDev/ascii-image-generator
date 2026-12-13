@@ -107,7 +107,9 @@ File size is not the limit. After decode, the long side is capped at **2048px** 
 
 The arrow beside **Export** opens format and size options. Choose an image (PNG, JPEG or WebP), vector (SVG) or text (TXT or ANSI). You can also copy the rendered image or the character grid.
 
-Size targets the long edge at **1600**, **3200** (default) or **4800** pixels. The editor rounds up to whole cells and shows the actual dimensions before export. A 500-column landscape can therefore be 3500 pixels wide at the 3200 setting. Zoom and pan only affect the preview. In Export options, **Preview file and size** encodes the current file and shows its byte count. Download the same bytes from this view. Text previews show up to 16 KiB of source.
+The default size mode targets the long edge at **1600**, **3200** (default) or **4800** pixels. The editor rounds up to whole cells and shows the actual dimensions before export. A 500-column landscape can therefore be 3500 pixels wide at the 3200 setting. Zoom and pan only affect the preview. In Export options, **Preview file and size** encodes the current file and shows its byte count. Download the same bytes from this view. Text previews show up to 16 KiB of source.
+
+Choose **Custom** to enter an exact width and height, or **Print** for A4, A5 or US Letter in portrait or landscape. Both modes centre the entire artwork and pad the remaining space. Exact canvases support up to 12 megapixels and 16,383 pixels per side. Print presets calculate dimensions at 300 ppi. PNG and JPEG also include the print density in the file.
 
 PNG, WebP and SVG can leave the background transparent. Areas covered by solid cells remain opaque. JPEG uses a solid background. Text uses the grid dimensions and ignores size and background settings.
 

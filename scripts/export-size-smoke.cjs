@@ -105,7 +105,7 @@ async function run(browser) {
     await page.screenshot({ path: path.join(out, engine + "-export-" + mode + ".png") });
   }
   for (const [paper, w, h] of [["a4", 2480, 3508], ["a5", 1748, 2480], ["letter", 2550, 3300]]) {
-    await choose("paper", paper);
+    await choose("export-paper", paper);
     await choose("orientation", "portrait");
     await output(`${w} × ${h} px`);
     await choose("orientation", "landscape");

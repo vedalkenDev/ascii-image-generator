@@ -536,7 +536,7 @@ fn write(doc: &Document, old: Option<&View>, view: &View, edited: &[String]) {
         input.set_checked(match input.name().as_str() {
             "size-mode" => value == mode,
             "size" => value == sizing.side.to_string(),
-            "paper" => value == paper,
+            "export-paper" => value == paper,
             "orientation" => value == orientation,
             _ => view.transparent,
         });

@@ -56,6 +56,10 @@ async function run(browser) {
     return ["ramp=" + hex, "directional=true", "edge=0.75", "dither=Atkinson", "|Gradient|"]
       .every(field => value.includes(field));
   }, Buffer.from(ramp).toString("hex"));
+  await page.click("#ca-focus-controls summary");
+  await page.fill("#ca-focus-number", "0.85");
+  await page.press("#ca-focus-number", "Enter");
+  await page.waitForFunction(() => document.querySelector("#ca-studio").dataset.recipe.includes("|focus=0.85|"));
   const second = await recipe();
   await page.keyboard.press("Escape");
   await openRecipes();

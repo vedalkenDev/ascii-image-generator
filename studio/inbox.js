@@ -125,7 +125,7 @@ function showPreviews() {
     }
   }
   $("#inbox-style-field span").textContent = selection && previewRecipe
-    ? `Preview · ${previewRecipe.split("|")[2]} cols` : "Preview as";
+    ? `Look · ${previewRecipe.split("|")[2]} cols` : "Preview as";
   sheet.toggleAttribute("data-styled", !!previewRecipe);
   for (const [id, card] of cards) previewCard(card, queue.get(id));
   draw();

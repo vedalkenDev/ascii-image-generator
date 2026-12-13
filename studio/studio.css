@@ -520,7 +520,7 @@
   #ca-recipes input { min-height:44px; font-size:16px; }
 }
 
-#inbox[data-selecting] :is(#inbox-add,#inbox-clear,#inbox-sheet .inbox-remove) { display:none; }
+#inbox[data-selecting] :is(nav,#library-recovery,#inbox-add,#inbox-watch-field,#inbox-clear,#inbox-sheet .inbox-remove) { display:none; }
 #inbox[data-selecting] #inbox-sheet p { padding-right:0; }
 #inbox #inbox-select { color:var(--cyan); border-color:var(--cyan); }
 #inbox-batch { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }

@@ -57,7 +57,7 @@ The web renderer averages the pixels covered by each cell, including partial pix
 - On touchscreens, pinch to zoom and drag with two fingers to pan. Press and hold the artwork, hold **Original**, or hold the **O** key to see the source. Release to return to your edit. Scroll over the artwork to zoom around the pointer. Hold **Alt** or **Option** while scrolling to change detail. Drag to pan while zoomed, or hold Space and drag. Double-click to zoom in or fit. Double-click a slider or press Alt+Home while focused to reset that value.
 - Press **H** or choose **? → Hide controls** to focus on the artwork. Press **Esc** or **H**, or select **×**, to show the controls again.
 - **Undo** and **Redo** track up to 64 edits. One slider drag counts as one edit. Use Ctrl or Command with Z, adding Shift to redo.
-- Under **Adjust**, enter a name and choose **Save look**. The browser stores the column count, characters, palette, and dithering with the look. Choose a saved look and select **Apply** to reuse it. Older per-style quick saves appear in the same list.
+- Under **Adjust**, enter a name and choose **Save look**. The browser stores the column count, characters, palette, and dithering with the look. Each saved look shows your current picture. Click its preview to apply it, or use **Undo** to return to your previous settings. Older quick saves appear alongside named looks.
 
 Once you choose or edit a look, the next image keeps it. A manual Detail value locks the column count independently. Opening an image clears the previous picture’s history and inactive style edits.
 
@@ -160,7 +160,7 @@ A single image dropped on the canvas opens in the editor. Drop it onto **Add to 
 
 Pick a style or saved look under **Preview as** to see every picture in the Library with it. Click a picture to open it in the editor with that style. Thumbnails use up to 72 columns for built-in styles and 120 for the current look or saved looks. **Cancel** stops the reading, **Retry** takes up the failed and cancelled pictures again, and **Undo** brings back the last removal or **Clear all**.
 
-For a batch, choose **Export multiple**, then click individual pictures or **Select all**. Under **Export as**, choose the current style, a built-in style or a saved look. **Export PNGs (.zip)** renders each selected picture at the full recipe column count with a 3200-pixel long-edge target. It leaves your editor image alone. The ZIP limit is 256 MiB. If a file cannot be decoded, deselect it and retry. Cancelling discards the unfinished ZIP. **Exit selection** returns to editing individual pictures.
+For a batch, choose **Export multiple**, then click individual pictures or **Select all**. Choose the current look, a built-in style or a saved look in the footer. Selected pictures preview the treatment at its saved column count. Unselected pictures show the original photos. **Export PNGs (.zip)** renders each selected picture at the full recipe column count with a 3200-pixel long-edge target. It leaves your editor image alone. The ZIP limit is 256 MiB. If a file cannot be decoded, deselect it and retry. Cancelling discards the unfinished ZIP. **Exit selection** returns to editing individual pictures.
 
 The Library is saved in this browser and is still there after a reload. Links that were waiting continue. Files that had not been read yet need adding again.
 

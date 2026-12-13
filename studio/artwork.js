@@ -48,8 +48,7 @@ canvas.addEventListener("wheel", event => {
   hideTimer = setTimeout(() => feedback.remove(), 700);
 }, {capture:true, passive:false});
 
-// A stationary mouse press uses the same Original toggle as keyboard activation.
-// Leave touch, double clicks and drag capture to the canvas.
+// A stationary press uses the same Original toggle as keyboard activation.
 let press;
 function release() {
   if (!press) return;
@@ -59,15 +58,17 @@ function release() {
   }
   press = null;
 }
-canvas.addEventListener("pointerdown", event => {
-  if (event.pointerType !== "mouse" || event.button !== 0 || event.buttons !== 1 ||
-      event.altKey || event.metaKey || event.ctrlKey || event.shiftKey || !available()) return;
+function hold(event) {
   press = {x:event.clientX, y:event.clientY, timer:setTimeout(() => {
     if (!available() || document.getElementById("ca-source").value === "true") return;
     press.showing = true;
     feedback.remove();
     document.getElementById("ca-original").click();
   }, 400)};
+}
+canvas.addEventListener("pointerdown", event => {
+  if (event.pointerType === "mouse" && event.button === 0 && event.buttons === 1 &&
+      !event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey && available()) hold(event);
 }, true);
 window.addEventListener("pointermove", event => {
   if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 4) release();
@@ -83,3 +84,55 @@ for (const type of ["pointerdown", "blur", "keydown", "visibilitychange"]) {
     finishWheel();
   }, true);
 }
+
+// Own canvas touches here. eframe also listens for both pointer and touch events.
+canvas.style.touchAction = "none";
+canvas.style.webkitTouchCallout = "none";
+for (const type of ["touchstart", "touchmove", "touchend", "touchcancel"]) {
+  canvas.addEventListener(type, event => {
+    event.stopImmediatePropagation();
+    event.preventDefault();
+  }, {capture:true, passive:false});
+}
+
+const fingers = new Map();
+function span() {
+  const [a, b = a] = fingers.values();
+  return {
+    x:(a.clientX + b.clientX) / 2,
+    y:(a.clientY + b.clientY) / 2,
+    distance:Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)
+  };
+}
+canvas.addEventListener("pointerdown", event => {
+  if (event.pointerType !== "touch") return;
+  event.stopImmediatePropagation();
+  event.preventDefault();
+  if (!available()) return;
+  canvas.setPointerCapture(event.pointerId);
+  fingers.set(event.pointerId, event);
+  if (event.isPrimary && fingers.size === 1) hold(event);
+}, true);
+canvas.addEventListener("pointermove", event => {
+  if (!fingers.has(event.pointerId)) return;
+  event.stopImmediatePropagation();
+  const before = span();
+  fingers.set(event.pointerId, event);
+  if (fingers.size > 2 || press) return;
+  const after = span();
+  const scale = before.distance && after.distance ? after.distance / before.distance : 1;
+  const rect = canvas.getBoundingClientRect();
+  const field = document.getElementById("ca-inspect");
+  field.value = [before.x - rect.left, before.y - rect.top,
+    after.x - before.x, after.y - before.y, scale].join(",");
+  field.dispatchEvent(new Event("change", {bubbles:true}));
+}, true);
+for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
+  canvas.addEventListener(type, event => {
+    if (event.pointerType !== "touch") return;
+    event.stopImmediatePropagation();
+    fingers.delete(event.pointerId);
+  }, true);
+}
+window.addEventListener("blur", () => fingers.clear());
+document.addEventListener("visibilitychange", () => fingers.clear());

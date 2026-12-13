@@ -5,6 +5,7 @@ use crate::{App, Settings, Style};
 struct Snapshot {
     layout: String,
     style: Style,
+    auto_style: bool,
     settings: Settings,
     remembered: [Option<Settings>; Style::ALL.len()],
     reference: Option<(Style, Settings)>,
@@ -41,6 +42,7 @@ impl App {
         Snapshot {
             layout: self.edits.layout.clone(),
             style: self.style,
+            auto_style: self.auto_style,
             settings: self.settings,
             remembered: self.edits.remembered,
             reference: self.edits.reference,
@@ -78,6 +80,7 @@ impl App {
             let current_settings_changed = current.settings != old.settings || current.style != old.style;
             to.push(current);
             self.style = old.style;
+            self.auto_style = old.auto_style;
             self.settings = old.settings;
             edits.remembered = old.remembered;
             edits.reference = old.reference;

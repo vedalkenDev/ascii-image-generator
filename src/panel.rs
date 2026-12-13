@@ -395,7 +395,25 @@ impl Adjust {
         if s.look == Look::Visor && s.dither == Dither::Default {
             advanced.push(Tune::Dial(Dial::Texture));
         }
-        Self { tone, palette, advanced }
+        let mut adjust = Self { tone, palette, advanced };
+        if cfg!(target_arch = "wasm32") {
+            adjust.limit_to_renderer(s);
+        }
+        adjust
+    }
+
+    fn limit_to_renderer(&mut self, s: &Settings) {
+        // Dots use full ink regardless of tone, except for gradient stops.
+        if s.look == Look::Stipple {
+            match s.color_kind {
+                ColorKind::Cream => self.palette.clear(),
+                ColorKind::Duo => self.palette.retain(|&t| t != Tune::Duo(Duo::Ink)),
+                _ => {}
+            }
+        }
+        if s.color_kind == ColorKind::Visor && s.spectrum_mix == 1.0 {
+            self.palette.retain(|&t| t == Tune::Dial(Dial::Mix));
+        }
     }
 
     pub fn offers(&self, item: Tune) -> bool {
@@ -406,9 +424,13 @@ impl Adjust {
 /// Everything either surface can ask of the app.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Command {
-    Suggest, Undo, Redo, Pin, Compare, Gesture(bool), Original(bool), Zoom(i8),
+    #[cfg(not(target_arch = "wasm32"))]
+    Suggest,
+    Undo, Redo, Pin, Compare, Gesture(bool), Original(bool), Zoom(i8),
+    Inspect { midpoint: eframe::egui::Vec2, delta: eframe::egui::Vec2, scale: f32 },
     Style(Style),
     Medium(Look),
+    Letters,
     Ramp(Option<GlyphRamp>),
     Directional(bool),
     Dither(Dither),
@@ -445,6 +467,10 @@ impl App {
     pub(crate) fn run(&mut self, command: Command, ctx: &eframe::egui::Context) {
         match command {
             Command::Original(show) => { self.inspection.original = show; return; }
+            Command::Inspect { midpoint, delta, scale } => {
+                self.inspection.touch(midpoint, delta, scale);
+                return;
+            }
             Command::Zoom(step) => {
                 let factor = match step { 1 => 1.5, -1 => 1.0/1.5, _ => 0.0 };
                 self.inspection.scale(factor, eframe::egui::Vec2::ZERO);
@@ -453,8 +479,9 @@ impl App {
             Command::Undo | Command::Redo => {
                 let redo = matches!(command, Command::Redo);
                 if self.edits.available()[redo as usize] {
-                    self.auto_detail = false;
+                    let cols = self.settings.cols;
                     self.history(redo);
+                    if self.settings.cols != cols { self.auto_detail = false; }
                 }
                 return;
             }
@@ -470,24 +497,37 @@ impl App {
             Command::Export | Command::CopyText | Command::CopyImage if self.dirty => self.rebuild(),
             _ => {}
         }
-        self.edit(|app| app.apply_command(command, ctx));
+        self.edit(|app| {
+            let before = app.settings;
+            app.apply_command(command, ctx);
+            if matches!(command, Command::Style(_) | Command::Reset)
+                || (before != app.settings && !matches!(command, Command::Columns(_)))
+            {
+                app.auto_style = false;
+            }
+        });
+    }
+
+    pub(crate) fn suggested_style(&self) -> Option<(Style, Settings)> {
+        let mut suggested = crate::ascii::suggest(self.source.as_deref()?);
+        suggested.cols = self.settings.cols;
+        let style = Style::ALL.into_iter().find(|s| s.look() == suggested.look)?;
+        Some((style, suggested))
     }
 
     fn apply_command(&mut self, command: Command, ctx: &eframe::egui::Context) {
         let offers = |s: &Settings, item: Tune| Adjust::of(s).offers(item);
         match command {
+            #[cfg(not(target_arch = "wasm32"))]
             Command::Suggest => {
-                if let Some(img) = self.source.as_ref() {
-                    let mut suggested = crate::ascii::suggest(img);
-                    suggested.cols = self.settings.cols;
-                    if let Some(style) = Style::ALL.into_iter().find(|s| s.look() == suggested.look) {
-                        self.select(style, suggested);
-                    }
+                if let Some((style, settings)) = self.suggested_style() {
+                    self.select(style, settings);
                 }
             }
             Command::Pin if self.source.is_some() => self.edits.reference = Some((self.style, self.settings)),
             Command::Compare => self.swap_reference(),
             Command::Style(style) => self.apply_style(style),
+            Command::Letters => use_characters(&mut self.settings),
             Command::Medium(look) => look.set_medium(&mut self.settings),
             Command::Ramp(ramp) => {
                 if ramp.is_some() { use_characters(&mut self.settings); }
@@ -531,6 +571,7 @@ impl App {
             Command::ApplyRecipe => {
                 if let Some(saved) = self.recipes[self.style.index()] {
                     self.auto_detail = false;
+                    self.auto_style = false;
                     self.settings = saved;
                 }
             }
@@ -684,6 +725,7 @@ pub struct View {
     pub settings: Settings,
     pub adjust: Adjust,
     pub auto_detail: bool,
+    pub auto_style: bool,
     /// Advanced controls tuned away from the style, so a collapsed section
     /// still says it holds changes.
     pub advanced_changed: usize,
@@ -755,6 +797,7 @@ impl View {
             settings: s,
             adjust,
             auto_detail: app.auto_detail,
+            auto_style: app.auto_style,
             advanced_changed,
             advanced_open: app.advanced_open,
             zoom: (app.inspection.zoom * 100.0).round() as u16,
@@ -808,12 +851,27 @@ pub fn parse(name: &str, value: &str) -> Option<Command> {
     };
     let command = match name {
         "original" => Command::Original(flag()?),
+        "inspect" => {
+            let mut parts = value.split(',');
+            let mut motion = [0.0_f32; 5];
+            for v in &mut motion {
+                *v = parts.next()?.parse().ok()?;
+                if !v.is_finite() { return None; }
+            }
+            let [x, y, dx, dy, scale] = motion;
+            if parts.next().is_some() || scale <= 0.0 { return None; }
+            Command::Inspect {
+                midpoint: eframe::egui::vec2(x, y),
+                delta: eframe::egui::vec2(dx, dy),
+                scale,
+            }
+        }
         "zoom" => Command::Zoom(match value { "in" => 1, "out" => -1, "fit" => 0, _ => return None }),
-        "suggest" => Command::Suggest,
         "undo" => Command::Undo,
         "redo" => Command::Redo,
         "gesture" => Command::Gesture(flag()?),
         "style" => Command::Style(*Style::ALL.get(index()?)?),
+        "letters" => Command::Letters,
         "medium" => Command::Medium(*Look::ALL.get(index()?)?),
         "mark" => Command::Mark(*MarkChoice::ALL.get(index()?)?),
         "colour" => Command::Colour(web_colours().nth(index()?)?),
@@ -1051,7 +1109,6 @@ pub fn panel_markup() -> String {
          <div class=\"ca-tools\" role=\"group\" aria-label=\"Explore\">\
          <button name=\"undo\" id=\"ca-undo\" aria-keyshortcuts=\"Control+z Meta+z\" disabled>Undo</button>\
          <button name=\"redo\" id=\"ca-redo\" disabled>Redo</button>\
-         <button name=\"suggest\" id=\"ca-suggest\" title=\"Suggest a style using this image\">Suggest</button>\
          <button id=\"ca-original\" aria-pressed=\"false\" title=\"Hold to see the original (O)\">Original</button>\
          <div class=\"ca-magnify\">\
          <button name=\"zoom\" value=\"out\" aria-label=\"Zoom out\">−</button>\
@@ -1059,6 +1116,7 @@ pub fn panel_markup() -> String {
          <button name=\"zoom\" value=\"in\" aria-label=\"Zoom in\">+</button>\
          </div></div>\
          <input type=\"hidden\" name=\"gesture\" id=\"ca-gesture\">\
+         <input type=\"hidden\" name=\"inspect\" id=\"ca-inspect\">\
          <input type=\"hidden\" name=\"original\" id=\"ca-source\">\
          <div class=\"ca-drawer ca-options\" id=\"ca-options\" popover aria-labelledby=\"ca-options-title\">\
            <h2 class=\"ca-drawer-head\" ><span id=\"ca-options-title\">Options</span><button class=\"ca-link\" popovertarget=\"ca-options\" popovertargetaction=\"hide\">Done</button></h2>\
@@ -1068,10 +1126,11 @@ pub fn panel_markup() -> String {
              <button type=\"button\" class=\"ca-link\" id=\"ca-reset\" name=\"reset\" aria-disabled=\"true\">Reset</button></div>\
            <div id=\"ca-looks\"></div>\
            <h3>Shape</h3>\
-           <fieldset class=\"ca-group\" data-when=\"choosing\"><legend>Medium</legend>\
+           <fieldset class=\"ca-group\"><legend>Medium</legend>\
              <div class=\"ca-seg ca-wrap\">{media}</div></fieldset>\
-           <fieldset class=\"ca-group\" data-when=\"choosing\"><legend>Mark</legend>\
+           <fieldset class=\"ca-group\"><legend>Mark</legend>\
              <div class=\"ca-seg\">{marks}</div></fieldset>\
+           <button type=\"button\" class=\"ca-link\" id=\"ca-letters\" name=\"letters\">Switch to editable characters</button>\
            <details class=\"ca-advanced\" id=\"ca-placement\"><summary>Characters</summary>\
              <div><fieldset class=\"ca-group\"><legend>Character sets</legend>\
                <div class=\"ca-samples\">{ramps}</div></fieldset>\
@@ -1089,7 +1148,7 @@ pub fn panel_markup() -> String {
              </div></details>\
            {knob}{edge}\
            <h3>Colour</h3>\
-           <fieldset class=\"ca-group\" data-when=\"choosing\"><legend>Palette</legend>\
+           <fieldset class=\"ca-group\"><legend>Palette</legend>\
              <div class=\"ca-seg ca-wrap\">{colours}</div></fieldset>\
            <div id=\"ca-gradient\" hidden><div class=\"ca-samples\" role=\"group\" aria-label=\"Gradient swatches\">{gradients}</div><div id=\"ca-gradient-strip\" aria-hidden=\"true\"></div>{stops}</div>\
            {palette}\
@@ -1207,6 +1266,77 @@ mod tests {
         assert!(app.settings == custom);
         post(&mut app, &ctx, "medium", "4");
         assert!(app.settings.custom_ramp.is_none() && !app.settings.directional);
+    }
+
+    #[test]
+    fn plain_imports_choose_a_treatment_until_the_user_takes_over() {
+        let (mut app, ctx) = loaded();
+        app.auto_style = true;
+        let import = |app: &mut App, pixel| {
+            app.jobs_tx.send(crate::Job::Loaded {
+                name: "photo.png".into(),
+                img: RgbaImage::from_pixel(64, 64, Rgba(pixel)),
+            }).unwrap();
+            app.poll_jobs(&ctx);
+        };
+        let flat = [128, 128, 128, 255];
+        let red = [255, 0, 0, 255];
+        post(&mut app, &ctx, "columns", "97");
+        import(&mut app, flat);
+        assert_eq!(app.style, Style::Spectrum);
+        assert_eq!((app.settings.cols, app.settings.tone_contrast), (97, 1.1));
+        post(&mut app, &ctx, "undo", "");
+        assert_eq!(app.style, Style::Colour);
+        post(&mut app, &ctx, "redo", "");
+        assert_eq!(app.style, Style::Spectrum);
+        import(&mut app, red);
+        assert_eq!(app.style, Style::Colour);
+        assert_eq!((app.settings.cols, app.settings.tone_gamma), (97, 1.2));
+        post(&mut app, &ctx, "style", &style_index(Style::Spectrum));
+        assert!(app.settings == Style::Spectrum.settings(97));
+        post(&mut app, &ctx, "undo", "");
+        post(&mut app, &ctx, "brightness", "0.25");
+        let edited = app.settings;
+        import(&mut app, flat);
+        assert!(app.settings == edited);
+        assert_eq!(app.edits.available(), [false, false]);
+        assert!(!markup().contains("Suggest"));
+    }
+
+    #[test]
+    fn reselecting_a_style_or_restoring_an_identical_recipe_is_explicit() {
+        for action in ["style", "apply-recipe"] {
+            let (mut app, ctx) = loaded();
+            app.auto_style = true;
+            app.recipes[app.style.index()] = Some(app.settings);
+            post(&mut app, &ctx, action, "0");
+            app.jobs_tx.send(crate::Job::Loaded {
+                name: "gray.png".into(),
+                img: RgbaImage::from_pixel(32, 32, Rgba([80, 80, 80, 255])),
+            }).unwrap();
+            app.poll_jobs(&ctx);
+            assert_eq!(app.style, Style::Colour);
+        }
+    }
+
+    #[test]
+    fn web_adjust_omits_unused_ink_and_spectrum_controls() {
+        let palette = |s: &Settings| {
+            let mut a = Adjust::of(s);
+            a.limit_to_renderer(s);
+            a.palette.into_iter().map(|t| t.key()).collect::<Vec<_>>()
+        };
+        let mut s = Style::Stipple.settings(100);
+        assert!(palette(&s).is_empty());
+        s.color_kind = ColorKind::Duo;
+        assert_eq!(palette(&s), ["paper"]);
+        s.color_kind = ColorKind::Teal;
+        assert_eq!(palette(&s), ["strength"]);
+        s.color_kind = ColorKind::Visor;
+        s.spectrum_mix = 1.0;
+        assert_eq!(palette(&s), ["mix"]);
+        s.spectrum_mix = 0.5;
+        assert_eq!(palette(&s), ["shift", "range", "mix"]);
     }
 
     #[test]

@@ -167,6 +167,7 @@ struct App {
     inspection: inspection::Inspection,
     demo: bool,
     auto_detail: bool,
+    auto_style: bool,
     settings: Settings,
     /// The chosen style. Tuning keeps it chosen and marks it custom.
     style: Style,
@@ -232,13 +233,12 @@ impl App {
 
     fn blank(reduced_motion: bool) -> Self {
         let (jobs_tx, jobs_rx) = mpsc::channel();
-        // Every still opens in the lead unless something was chosen first;
-        // a later still keeps whatever is chosen then.
         Self {
             recipes: panel::recipe::load(),
             edits: edits::Edits::default(),
             inspection: inspection::Inspection::default(),
             demo: false,
+            auto_style: cfg!(target_arch = "wasm32"),
             auto_detail: cfg!(target_arch = "wasm32"),
             settings: Style::lead(),
             style: Style::LEAD,
@@ -361,6 +361,15 @@ impl App {
             match job {
                 Job::Loaded { name, img } => {
                     self.set_source(img, name, ctx);
+                    if self.auto_style {
+                        if let Some((style, settings)) = self.suggested_style() {
+                            // Keep the previous image's treatment in Undo only.
+                            self.edit(|app| {
+                                app.style = style;
+                                app.settings = settings;
+                            });
+                        }
+                    }
                     self.busy = None;
                 }
                 Job::Failed(e) => {
@@ -388,10 +397,12 @@ impl App {
                     self.auto_detail = false;
                     if let Some((name, img)) = source {
                         self.set_source(img, name, ctx);
+                        self.auto_style = false;
                         self.select(style, settings);
                         self.edits.layout = layout;
                     } else {
                         self.edit(|app| {
+                            app.auto_style = false;
                             if app.style != style || app.settings != settings {
                                 app.select(style, settings);
                             }

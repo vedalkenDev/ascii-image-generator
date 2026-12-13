@@ -5,6 +5,7 @@ pub struct Inspection {
     pub zoom: f32,
     pub original: bool,
     offset: Vec2,
+    center: Vec2,
     source: Option<egui::TextureHandle>,
 }
 
@@ -14,12 +15,20 @@ impl Default for Inspection {
             zoom: 1.0,
             original: false,
             offset: Vec2::ZERO,
+            center: Vec2::ZERO,
             source: None,
         }
     }
 }
 
 impl Inspection {
+    pub fn touch(&mut self, midpoint: Vec2, delta: Vec2, factor: f32) {
+        self.scale(factor, midpoint - self.center);
+        if self.zoom > 1.0 {
+            self.offset += delta;
+        }
+    }
+
     pub fn scale(&mut self, factor: f32, anchor: Vec2) {
         let old = self.zoom;
         self.zoom = (self.zoom * factor).clamp(1.0, 4.0);
@@ -35,6 +44,7 @@ impl App {
     pub fn inspect(&mut self, ui: &mut egui::Ui, fit: Rect, avail: Rect) {
         let response = ui.allocate_rect(avail, egui::Sense::click_and_drag());
         let view = &mut self.inspection;
+        view.center = fit.center().to_vec2();
         if response.double_clicked() {
             view.scale(
                 if view.zoom > 1.0 { 0.0 } else { 2.0 },
@@ -96,5 +106,23 @@ impl App {
         } else {
             paint_preview(ui, rect, self);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pinch_keeps_the_point_under_the_moving_midpoint() {
+        let mut view = Inspection { center: Vec2::new(300.0, 200.0), ..Inspection::default() };
+        let start = Vec2::new(240.0, 220.0);
+        let drag = Vec2::new(13.0, -10.0);
+        view.touch(start, drag, 2.0);
+        assert_eq!(view.center + view.offset + (start - view.center) * view.zoom, start + drag);
+        view.touch(start + drag, -drag, 1.0);
+        assert_eq!(view.offset, Vec2::new(60.0, -20.0));
+        view.touch(start, drag, 0.2);
+        assert_eq!((view.zoom, view.offset), (1.0, Vec2::ZERO));
     }
 }

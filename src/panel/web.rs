@@ -94,7 +94,7 @@ pub fn install(tx: Sender<Job>, ctx: egui::Context) {
         head.set_inner_html(&head_markup());
     }
     // One set of listeners hears the header's actions and the panel's.
-    let root = doc.get_element_by_id("ca-app").unwrap_or(panel);
+    let root = doc.get_element_by_id("ca-app").unwrap_or_else(|| panel.clone());
 
     let repaint = ctx.clone();
     let send = Rc::new(move |name: &str, value: &str| {
@@ -166,6 +166,15 @@ pub fn install(tx: Sender<Job>, ctx: egui::Context) {
     let ramp_error = doc.get_element_by_id("ca-ramp-error");
     listen(&root, "click", move |event| {
         let Some(target) = event.target().and_then(|t| t.dyn_into::<Element>().ok()) else { return };
+        // A checked radio fires click but no change when chosen again.
+        if let Some(input) = target.dyn_ref::<HtmlInputElement>() {
+            if input.name() == "style" && input.checked()
+                && panel.get_attribute("data-style") == Some(input.value())
+            {
+                post("style", &input.value());
+            }
+            return;
+        }
         let Ok(Some(button)) = target.closest("button[name]") else { return };
         // Reset stays focusable while there is nothing to reset, so it says
         // so with `aria-disabled` instead of leaving the keyboard stranded.
@@ -307,13 +316,15 @@ fn write(doc: &Document, old: Option<&View>, view: &View, edited: &[String]) {
         set_flag(&panel, "data-demo", view.demo);
         set_attr(&panel, "data-state", if view.has_still { "ready" } else { "empty" });
     }
+    if let Some(note) = by_id("ca-drop-treatment") {
+        set_text(&note, if view.auto_style { "Choose a style automatically" } else { "Keep your style and settings" });
+    }
     if let Some(open) = by_id("ca-open") {
         set_text(&open, view.open_label);
         set_flag(&open, "disabled", view.readiness == Readiness::Busy);
     }
 
-    for (id, enabled) in [("ca-undo", view.history[0]), ("ca-redo", view.history[1]),
-        ("ca-suggest", view.has_still)] {
+    for (id, enabled) in [("ca-undo", view.history[0]), ("ca-redo", view.history[1])] {
         if let Some(button) = by_id(id) { set_flag(&button, "disabled", !enabled); }
     }
     if let Some(button) = by_id("ca-original") {
@@ -368,12 +379,13 @@ fn write(doc: &Document, old: Option<&View>, view: &View, edited: &[String]) {
             radio.set_checked(chosen.is_some_and(|c| radio.value() == c.to_string()));
         }
     }
-    for el in all("[data-when=\"choosing\"]") {
-        set_flag(&el, "hidden", view.mark.is_none());
-    }
-
+    let characters = view.settings.mark == crate::Mark::Chars
+        && matches!(view.settings.look, crate::ascii::Look::Ansi | crate::ascii::Look::Crt);
     if let Some(section) = by_id("ca-placement") {
-        set_flag(&section, "hidden", view.settings.mark != crate::Mark::Chars);
+        set_flag(&section, "hidden", !characters);
+    }
+    if let Some(button) = by_id("ca-letters") {
+        set_flag(&button, "hidden", characters);
     }
     if let Some(field) = by_id("ca-directional").and_then(|e| e.dyn_into::<HtmlInputElement>().ok()) {
         field.set_checked(view.settings.directional);

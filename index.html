@@ -1121,7 +1121,6 @@
       }
       .ca-magnify { display: flex; margin-left: 4px; border-left: 1px solid var(--line); }
       #ca-fit { min-width: 46px; color: var(--cyan); padding: 0 4px; }
-      #ca-suggest:enabled { color: var(--cyan); }
       #ca-original { touch-action: none; user-select: none; -webkit-touch-callout: none; }
       #ca-app[data-immersive] .ca-tools { display: none; }
       .ca-options { max-height: min(72dvh, calc(100dvh - 150px)); }
@@ -1496,7 +1495,7 @@
       :is(.ca-dims,#ca-output,#ca-fit,#ca-state,#file-proof output,#studio output) { font-variant-numeric: tabular-nums; }
       @media (min-width: 760px) {
         .ca-tools, .ca-tune { background: var(--charcoal); padding-block: 8px; }
-        .ca-tools :is(#ca-suggest,#ca-original), .ca-magnify { border-left: 1px solid var(--line); }
+        .ca-tools #ca-original, .ca-magnify { border-left: 1px solid var(--line); }
         .ca-tune { gap: 12px; }
         .ca-more, #ca-columns-number { height: 36px; }
         .ca-dock { width: max-content; border-block: 1px solid var(--line); background: var(--charcoal); }
@@ -1516,7 +1515,7 @@
         .ca-dock { scroll-snap-type: x proximity; }
         #ca-app .ca-bar :is(#ca-open,#ca-open-more,.ca-hint-key,#ca-exit,#ca-inbox,#ca-studio,.ca-export,.ca-caret) { min-height: 40px; }
         .ca-tools button, .ca-more, #ca-auto-detail, #ca-columns, #ca-columns-number { min-height: 44px; }
-        .ca-tools :is(#ca-suggest,#ca-original) { border-left: 1px solid var(--line); }
+        .ca-tools #ca-original { border-left: 1px solid var(--line); }
       }
       @media (min-width: 390px) and (max-width: 759px) {
         .ca-tools button { font-size: 12px; padding-inline: 4px; }
@@ -1611,7 +1610,7 @@
       <div>Undo <kbd>Ctrl / ⌘ Z</kbd></div>
       <div>Redo <kbd>Ctrl / ⌘ Shift Z</kbd></div>
       <div>Close <kbd>Esc</kbd></div>
-      <p>Scroll to zoom. Double-click the artwork to zoom or fit, or a slider to reset it.</p>
+      <p>Scroll or pinch to zoom. Drag to pan when zoomed. Hold the artwork for the original. Double-click the artwork to zoom or fit, or a slider to reset it.</p>
       <p>Drop or paste several pictures, a list of links, or a public Pinterest board or Cosmos cluster address to collect them in the Library.</p>
       <p>Cosmos can block dragging its pictures. Open the element, copy its web address and paste it here, or use the arrow beside Open image to crop your screen. Pinterest pin addresses work too.</p>
     </section>
@@ -1638,7 +1637,7 @@
       <div class="ca-drop-edit">
         <strong class="first">Open in editor</strong>
         <strong class="replace">Replace current image</strong>
-        <span>Keep your style and settings</span>
+        <span id="ca-drop-treatment">Choose a style automatically</span>
       </div>
       <div id="ca-drop-save">
         <strong>Add to Library</strong>
@@ -1693,7 +1692,7 @@
         const slow = setTimeout(() => {
           document.getElementById("ca-retry").hidden = false;
         }, 12000);
-        // Keyboard shortcuts, Suggest and history can all select an offscreen style.
+        // Keyboard shortcuts, imports and history can all select an offscreen style.
         function revealStyle() {
           const dock = panel.querySelector(".ca-dock");
           const chosen = dock?.querySelector(".ca-style:has(input:checked)");

@@ -337,6 +337,28 @@
         line-height: 1.25;
         color: var(--cream);
       }
+      #ca-auto-detail {
+        min-height: 32px;
+        padding: 0 6px;
+        border: 1px solid var(--line);
+        background: transparent;
+        color: var(--sage);
+        font: inherit;
+        font-size: 12px;
+        cursor: pointer;
+      }
+      #ca-auto-detail[aria-pressed="true"] {
+        background: var(--selected);
+        border-color: var(--cyan);
+        color: var(--cyan);
+      }
+      .ca-options > h3 {
+        margin: 4px 0 0;
+        border-top: 1px solid var(--line);
+        padding-top: 14px;
+        font-size: 14px;
+        color: var(--amber);
+      }
       #ca-columns {
         width: 120px;
         min-width: 80px;
@@ -811,8 +833,8 @@
       .ca-switch:has(:checked) .ca-contours span:last-child,
       .ca-switch:has(:not(:checked)[type=checkbox]) .ca-contours span:first-child { color: var(--amber); background: var(--selected); }
       #ca-direction-help { font-size: 12px; color: var(--sage); }
-      #ca-placement .ca-seg-item { gap: 6px; min-height: 38px; }
-      #ca-placement .ca-seg-item:first-child { flex-basis: 100%; }
+      .ca-options .ca-seg-item:has(input[name=dither]) { gap: 6px; min-height: 38px; }
+      .ca-options .ca-seg-item:has(input[name=dither]):first-child { flex-basis: 100%; }
       .ca-texture { width: 30px; height: 18px; flex: none; color: var(--cream); }
       .ca-texture.default { background: linear-gradient(90deg, var(--stage), currentColor); }
       .ca-texture.off { background: var(--sage); }
@@ -825,7 +847,7 @@
       }
       .ca-texture.bold { background-size: 12px 10px; }
       @media (pointer:coarse) {
-        #ca-placement .ca-seg-item, #ca-placement .ca-switch label, #ca-gradient input[type=color] { min-height: 44px; }
+        .ca-options .ca-seg-item:has(input[name=dither]), #ca-placement .ca-switch label, #ca-gradient input[type=color] { min-height: 44px; }
       }
       #ca-gradient-strip { grid-column: 1 / -1; height: 10px; }
       #ca-gradient input { display: block; width: 100%; margin-top: 4px; height: 32px; }
@@ -1512,7 +1534,7 @@
         .ca-style { scroll-snap-align: start; min-height: 42px; }
         .ca-dock { scroll-snap-type: x proximity; }
         #ca-app .ca-bar :is(#ca-open,#ca-open-more,.ca-hint-key,#ca-exit,#ca-inbox,#ca-studio,.ca-export,.ca-caret) { min-height: 40px; }
-        .ca-tools button, .ca-more, #ca-columns, #ca-columns-number { min-height: 44px; }
+        .ca-tools button, .ca-more, #ca-auto-detail, #ca-columns, #ca-columns-number { min-height: 44px; }
         .ca-tools :is(#ca-suggest,#ca-original) { border-left: 1px solid var(--line); }
       }
       @media (min-width: 390px) and (max-width: 759px) {

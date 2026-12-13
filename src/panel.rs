@@ -417,6 +417,7 @@ pub enum Command {
     Mark(MarkChoice),
     Colour(ColorKind),
     Columns(u32),
+    AutoDetail,
     Dial(Dial, f32),
     Switch(Switch, bool),
     Duo(Duo, [u8; 3]),
@@ -449,8 +450,18 @@ impl App {
                 self.inspection.scale(factor, eframe::egui::Vec2::ZERO);
                 return;
             }
-            Command::Undo => return self.history(false),
-            Command::Redo => return self.history(true),
+            Command::Undo | Command::Redo => {
+                let redo = matches!(command, Command::Redo);
+                if self.edits.available()[redo as usize] {
+                    self.auto_detail = false;
+                    self.history(redo);
+                }
+                return;
+            }
+            Command::AutoDetail => {
+                self.auto_detail = !self.auto_detail;
+                return;
+            }
             Command::Gesture(on) => {
                 self.edits.gesture(on);
                 if !on { self.transient = false; }
@@ -495,7 +506,10 @@ impl App {
             }
             Command::Mark(mark) => mark.apply(&mut self.settings),
             Command::Colour(kind) => self.settings.color_kind = kind,
-            Command::Columns(cols) => self.settings.cols = cols.clamp(*COLUMNS.start(), *COLUMNS.end()),
+            Command::Columns(cols) => {
+                self.auto_detail = false;
+                self.settings.cols = cols.clamp(*COLUMNS.start(), *COLUMNS.end());
+            }
             Command::Dial(dial, v) if offers(&self.settings, Tune::Dial(dial)) && v.is_finite() => {
                 let range = dial.range(self.settings.look);
                 *dial.value(&mut self.settings) = v.clamp(*range.start(), *range.end());
@@ -515,7 +529,10 @@ impl App {
                 }
             }
             Command::ApplyRecipe => {
-                if let Some(saved) = self.recipes[self.style.index()] { self.settings = saved; }
+                if let Some(saved) = self.recipes[self.style.index()] {
+                    self.auto_detail = false;
+                    self.settings = saved;
+                }
             }
             Command::Size(side) if SIDES.contains(&side) => self.side = side,
             Command::Transparent(on) => self.transparent = on,
@@ -666,6 +683,7 @@ pub struct View {
     pub colour: Option<usize>,
     pub settings: Settings,
     pub adjust: Adjust,
+    pub auto_detail: bool,
     /// Advanced controls tuned away from the style, so a collapsed section
     /// still says it holds changes.
     pub advanced_changed: usize,
@@ -702,7 +720,9 @@ impl View {
         let custom = app.style.is_custom(&s);
         let adjust = Adjust::of(&s);
         let base = app.style.settings(s.cols);
-        let advanced_changed = adjust.advanced.iter().filter(|t| t.value(&s) != t.value(&base)).count();
+        let advanced_changed = adjust.advanced.iter().filter(|&&t| {
+            !(cfg!(target_arch = "wasm32") && t == Tune::Dial(Dial::Texture)) && t.value(&s) != t.value(&base)
+        }).count();
         let style_name = if custom { format!("{} (custom)", app.style.name()) } else { app.style.name().to_string() };
         let (readiness, status) = if let Some(busy) = app.busy {
             (Readiness::Busy, busy.to_string())
@@ -734,6 +754,7 @@ impl View {
             colour: web_colours().position(|k| k == s.color_kind),
             settings: s,
             adjust,
+            auto_detail: app.auto_detail,
             advanced_changed,
             advanced_open: app.advanced_open,
             zoom: (app.inspection.zoom * 100.0).round() as u16,
@@ -800,6 +821,7 @@ pub fn parse(name: &str, value: &str) -> Option<Command> {
         "directional" => Command::Directional(flag()?),
         "gradient" => Command::Gradient(GRADIENTS.get(index()?)?.1),
         "dither" => Command::Dither(*Dither::ALL.get(index()?)?),
+        "auto-detail" => Command::AutoDetail,
         "columns" => Command::Columns(value.trim().parse::<f32>().ok().filter(|v| v.is_finite())?.round().max(0.0) as u32),
         "advanced" => Command::ShowAdvanced(flag()?),
         "reset" => Command::Reset,
@@ -987,9 +1009,10 @@ pub fn panel_markup() -> String {
             )
         })
         .collect();
-    let group = |range: std::ops::Range<usize>| -> String { TUNES[range].iter().map(|&t| tune_markup(t)).collect() };
-    let tone = group(TONE);
-    let (palette, advanced) = (group(PALETTE), group(ADVANCED));
+    let palette: String = TUNES[PALETTE].iter().map(|&t| tune_markup(t)).collect();
+    let light: String = TUNES[ADVANCED].iter().copied()
+        .filter(|&t| t != Tune::Dial(Dial::Texture))
+        .map(tune_markup).collect();
     let ramps: String = RAMPS.into_iter().map(|(name, text)| {
         let sample = escape(text);
         format!(r#"<button type="button" name="ramp" value="{sample}" aria-pressed="false">{name}<code>{sample}</code></button>"#)
@@ -1015,10 +1038,11 @@ pub fn panel_markup() -> String {
     format!(
         "<div class=\"ca-tune\" role=\"group\" aria-label=\"Adjust\">\
            <div class=\"ca-cols\">\
-             <label class=\"ca-cols-label\" for=\"ca-columns\">Columns</label>\
-             <input type=\"range\" id=\"ca-columns\" name=\"columns\" min=\"{lo}\" max=\"{hi}\" step=\"1\" aria-label=\"Columns\">\
+             <label class=\"ca-cols-label\" for=\"ca-columns\">Detail</label>\
+             <button type=\"button\" name=\"auto-detail\" id=\"ca-auto-detail\" aria-pressed=\"true\" title=\"Fit detail to the image on screen\">Auto</button>\
+             <input type=\"range\" id=\"ca-columns\" name=\"columns\" min=\"{lo}\" max=\"{hi}\" step=\"1\" aria-label=\"Detail\">\
              <input type=\"number\" id=\"ca-columns-number\" name=\"columns\" min=\"{lo}\" max=\"{hi}\" step=\"1\" \
-               inputmode=\"numeric\" aria-label=\"Columns value\" aria-describedby=\"ca-columns-hint\">\
+               inputmode=\"numeric\" aria-label=\"Detail value\" aria-describedby=\"ca-columns-hint\">\
              <p class=\"ca-hint\" id=\"ca-columns-hint\" aria-live=\"polite\"></p>\
            </div>\
            <button type=\"button\" class=\"ca-more\" popovertarget=\"ca-options\">\
@@ -1043,12 +1067,12 @@ pub fn panel_markup() -> String {
              <span id=\"ca-style-state\"></span>\
              <button type=\"button\" class=\"ca-link\" id=\"ca-reset\" name=\"reset\" aria-disabled=\"true\">Reset</button></div>\
            <div id=\"ca-looks\"></div>\
+           <h3>Shape</h3>\
            <fieldset class=\"ca-group\" data-when=\"choosing\"><legend>Medium</legend>\
              <div class=\"ca-seg ca-wrap\">{media}</div></fieldset>\
-           <fieldset class=\"ca-group\" data-when=\"choosing\"><legend>Palette</legend>\
-             <div class=\"ca-seg ca-wrap\">{colours}</div></fieldset>\
-           <div id=\"ca-gradient\" hidden><div class=\"ca-samples\" role=\"group\" aria-label=\"Gradient swatches\">{gradients}</div><div id=\"ca-gradient-strip\" aria-hidden=\"true\"></div>{stops}</div>\
-           <details class=\"ca-advanced\" id=\"ca-placement\"><summary>Characters, edges &amp; dithering</summary>\
+           <fieldset class=\"ca-group\" data-when=\"choosing\"><legend>Mark</legend>\
+             <div class=\"ca-seg\">{marks}</div></fieldset>\
+           <details class=\"ca-advanced\" id=\"ca-placement\"><summary>Characters</summary>\
              <div><fieldset class=\"ca-group\"><legend>Character sets</legend>\
                <div class=\"ca-samples\">{ramps}</div></fieldset>\
                <div class=\"ca-group\"><div class=\"ca-ramp-label\"><label for=\"ca-ramp\">Custom characters</label>\
@@ -1062,16 +1086,21 @@ pub fn panel_markup() -> String {
                  <div class=\"ca-contours\" aria-hidden=\"true\"><span>Off<code>  ####  \n #....# \n#......#\n#......#</code></span>\
                  <span>On<code>  ----  \n /....\\ \n/......\\\n|......|</code></span></div>\
                  <p class=\"ca-help\" id=\"ca-direction-help\"></p></div>\
-               {edge}\
-               <fieldset class=\"ca-group\"><legend>Dithering</legend><div class=\"ca-seg ca-wrap\">{dithers}</div>\
-                 <p class=\"ca-help\" id=\"ca-dither-help\">Use the texture of the selected medium.</p></fieldset>\
              </div></details>\
-           {tone}\
+           {knob}{edge}\
+           <h3>Colour</h3>\
+           <fieldset class=\"ca-group\" data-when=\"choosing\"><legend>Palette</legend>\
+             <div class=\"ca-seg ca-wrap\">{colours}</div></fieldset>\
+           <div id=\"ca-gradient\" hidden><div class=\"ca-samples\" role=\"group\" aria-label=\"Gradient swatches\">{gradients}</div><div id=\"ca-gradient-strip\" aria-hidden=\"true\"></div>{stops}</div>\
            {palette}\
-           <details class=\"ca-advanced\" id=\"ca-advanced\"><summary>Advanced<span id=\"ca-advanced-changed\"></span></summary>\
-           <fieldset class=\"ca-group\" data-when=\"choosing\"><legend>Mark</legend>\
-             <div class=\"ca-seg\">{marks}</div></fieldset>\
-             <div>{advanced}</div></details>\
+           <h3>Light</h3>\
+           {brightness}{contrast}\
+           <details class=\"ca-advanced\" id=\"ca-advanced\"><summary>Levels, gamma &amp; inversion<span id=\"ca-advanced-changed\"></span></summary>\
+             <div>{light}</div></details>\
+           <h3>Texture</h3>\
+           {grain}{texture}\
+           <fieldset class=\"ca-group\"><legend>Dithering</legend><div class=\"ca-seg ca-wrap\">{dithers}</div>\
+             <p class=\"ca-help\" id=\"ca-dither-help\">Use the texture of the selected medium.</p></fieldset>\
          </div>\
          <fieldset class=\"ca-dock\"><legend class=\"ca-sr\">Style</legend>{styles}</fieldset>\
          <div class=\"ca-toast\" id=\"ca-toast\" hidden><span class=\"ca-toast-mark\" aria-hidden=\"true\"></span>\
@@ -1082,7 +1111,12 @@ pub fn panel_markup() -> String {
         media = radio_options("medium", Look::ALL.map(Look::medium)),
         marks = radio_options("mark", MarkChoice::ALL.map(MarkChoice::name)),
         colours = radio_options("colour", web_colours().map(ColorKind::name)),
+        knob = tune_markup(Tune::Dial(Dial::Knob)),
         edge = tune_markup(EDGE),
+        brightness = tune_markup(Tune::Dial(Dial::Brightness)),
+        contrast = tune_markup(Tune::Dial(Dial::Contrast)),
+        grain = tune_markup(Tune::Dial(Dial::Grain)),
+        texture = tune_markup(Tune::Dial(Dial::Texture)),
     )
 }
 
@@ -1173,6 +1207,35 @@ mod tests {
         assert!(app.settings == custom);
         post(&mut app, &ctx, "medium", "4");
         assert!(app.settings.custom_ramp.is_none() && !app.settings.directional);
+    }
+
+    #[test]
+    fn auto_detail_follows_the_fit_until_manual_input_history_or_a_recipe() {
+        let (mut app, ctx) = loaded();
+        app.auto_detail = true;
+        app.fit_detail(360.0);
+        let narrow = app.settings.cols;
+        assert!((60..=80).contains(&narrow));
+        app.fit_detail(1200.0);
+        let wide = app.settings.cols;
+        assert!(wide > narrow && wide <= 200);
+        assert_eq!(app.edits.available(), [false, false]);
+
+        post(&mut app, &ctx, "columns", "337");
+        app.fit_detail(360.0);
+        assert_eq!(app.settings.cols, 337);
+        post(&mut app, &ctx, "undo", "");
+        app.fit_detail(360.0);
+        assert_eq!(app.settings.cols, wide);
+        post(&mut app, &ctx, "auto-detail", "");
+        app.fit_detail(360.0);
+        assert_eq!(app.settings.cols, narrow);
+
+        app.recipes[app.style.index()] = Some(app.style.settings(245));
+        post(&mut app, &ctx, "apply-recipe", "");
+        app.fit_detail(1200.0);
+        assert_eq!(app.settings.cols, 245);
+        assert!(!View::of(&app).auto_detail);
     }
 
     #[test]

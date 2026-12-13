@@ -3,7 +3,10 @@
 mod ascii;
 mod edits;
 mod inspection;
+#[cfg(not(target_arch = "wasm32"))]
 mod transit;
+#[cfg(any(target_arch = "wasm32", test))]
+mod alpenglow;
 #[cfg(target_arch = "wasm32")]
 mod studio;
 mod design_system;
@@ -163,6 +166,7 @@ struct App {
     edits: edits::Edits,
     inspection: inspection::Inspection,
     demo: bool,
+    auto_detail: bool,
     settings: Settings,
     /// The chosen style. Tuning keeps it chosen and marks it custom.
     style: Style,
@@ -208,6 +212,13 @@ impl App {
         install_fonts(&cc.egui_ctx);
         apply_theme(&cc.egui_ctx);
         let mut app = Self::blank(reduced_motion(&cc.egui_ctx));
+        #[cfg(target_arch = "wasm32")]
+        {
+            app.style = Style::Terminal;
+            app.settings = app.style.settings(app.settings.cols);
+            app.set_source(alpenglow::still(), "Alpenglow.png".into(), &cc.egui_ctx);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
         app.set_source(transit::still(), "Transit.png".into(), &cc.egui_ctx);
         app.demo = true;
         #[cfg(target_arch = "wasm32")]
@@ -228,6 +239,7 @@ impl App {
             edits: edits::Edits::default(),
             inspection: inspection::Inspection::default(),
             demo: false,
+            auto_detail: cfg!(target_arch = "wasm32"),
             settings: Style::lead(),
             style: Style::LEAD,
             advanced_open: false,
@@ -252,6 +264,21 @@ impl App {
             samples: None,
             notice: None,
             last_export: None,
+        }
+    }
+
+    #[cfg(any(target_arch = "wasm32", test))]
+    fn fit_detail(&mut self, width: f32) {
+        if !self.auto_detail || width <= 0.0 {
+            return;
+        }
+        // Keep a legible silhouette on phones and larger letterforms on wide screens.
+        let glyph_width = (4.0 + width / 360.0).clamp(5.0, 7.5);
+        let cols = ((width / glyph_width).round() as u32)
+            .clamp(*ascii::COLUMNS.start(), *ascii::COLUMNS.end());
+        if self.settings.cols != cols {
+            self.settings.cols = cols;
+            self.dirty = true;
         }
     }
 
@@ -358,6 +385,7 @@ impl App {
                 }
                 #[cfg(target_arch = "wasm32")]
                 Job::Studio(style, settings, layout, source) => {
+                    self.auto_detail = false;
                     if let Some((name, img)) = source {
                         self.set_source(img, name, ctx);
                         self.select(style, settings);
@@ -796,6 +824,7 @@ impl eframe::App for App {
             self.reduced_motion = reduced_motion(ctx);
             self.motion_checked_at = now;
         }
+        #[cfg(not(target_arch = "wasm32"))]
         if self.dirty {
             self.rebuild();
         }
@@ -888,6 +917,13 @@ impl eframe::App for App {
 
                 let img = self.source.as_ref().unwrap();
                 let fit = fit_rect(avail, img.width() as f32, img.height() as f32);
+                #[cfg(target_arch = "wasm32")]
+                {
+                    self.fit_detail(fit.width());
+                    if self.dirty {
+                        self.rebuild();
+                    }
+                }
                 self.inspect(ui, fit, avail);
             });
         #[cfg(target_arch = "wasm32")]

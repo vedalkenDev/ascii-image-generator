@@ -96,6 +96,7 @@ pub fn install(tx: Sender<Job>, ctx: egui::Context) {
     // One set of listeners hears the header's actions and the panel's.
     let root = doc.get_element_by_id("ca-app").unwrap_or(panel);
 
+    let repaint = ctx.clone();
     let send = Rc::new(move |name: &str, value: &str| {
         if let Some(command) = parse(name, value) {
             let _ = tx.send(Job::Command(command));
@@ -108,6 +109,13 @@ pub fn install(tx: Sender<Job>, ctx: egui::Context) {
         for event in ["keydown", "keyup", "copy", "cut", "paste"] {
             listen(&field, event, |e| e.stop_propagation());
         }
+    }
+    // A resize while typing defers the fitted value until the field loses focus.
+    if let Some(field) = doc.get_element_by_id("ca-columns-number") {
+        listen(&field, "blur", move |_| {
+            EDITED.with(|e| e.borrow_mut().push("columns".into()));
+            repaint.request_repaint();
+        });
     }
     // Ranges post as they move; typed numbers wait for `change`, so a
     // half-typed value is not clamped while the person is still typing.
@@ -326,14 +334,14 @@ fn write(doc: &Document, old: Option<&View>, view: &View, edited: &[String]) {
     if let Some(el) = by_id("ca-edited") {
         set_flag(&el, "data-custom", view.custom);
     }
-    let options = format!("{} options", view.style.name());
+    let options = format!("Adjust · {}", view.style.name());
     if let Some(el) = by_id("ca-options-label") {
         set_text(&el, if view.custom { "Adjust •" } else { "Adjust" });
     }
     if let Some(el) = by_id("ca-options-title") { set_text(&el, &options); }
     if let Some(el) = by_id("ca-style-note") {
         let note = if view.custom {
-            format!("{} · {}. Reset keeps your columns.", view.settings.look.medium(), view.settings.color_kind.name())
+            format!("{} · {}. Reset keeps your detail.", view.settings.look.medium(), view.settings.color_kind.name())
         } else {
             format!("{}.", view.style.note())
         };
@@ -364,6 +372,9 @@ fn write(doc: &Document, old: Option<&View>, view: &View, edited: &[String]) {
         set_flag(&el, "hidden", view.mark.is_none());
     }
 
+    if let Some(section) = by_id("ca-placement") {
+        set_flag(&section, "hidden", view.settings.mark != crate::Mark::Chars);
+    }
     if let Some(field) = by_id("ca-directional").and_then(|e| e.dyn_into::<HtmlInputElement>().ok()) {
         field.set_checked(view.settings.directional);
         if let Some(help) = by_id("ca-direction-help") {
@@ -409,6 +420,12 @@ fn write(doc: &Document, old: Option<&View>, view: &View, edited: &[String]) {
     let cols = view.settings.cols.to_string();
     let mut defaults = view.style.settings(crate::Settings::default().cols);
     view.settings.look.set_medium(&mut defaults);
+    if let Some(button) = by_id("ca-auto-detail") {
+        set_attr(&button, "aria-pressed", if view.auto_detail { "true" } else { "false" });
+        if view.auto_detail {
+            if let Some(hint) = by_id("ca-columns-hint") { set_text(&hint, ""); }
+        }
+    }
     let cols_changed = old.is_none_or(|o| o.settings.cols != view.settings.cols);
     for field in all("input[name=\"columns\"]").into_iter().filter_map(|e| e.dyn_into::<HtmlInputElement>().ok()) {
         if field.type_() == "range" {

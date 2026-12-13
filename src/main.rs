@@ -633,6 +633,7 @@ impl App {
                 }
             }
         });
+        #[cfg(not(target_arch = "wasm32"))]
         if press_button(ui, "Suggest a style", reduced).clicked() {
             commands.push(Command::Suggest);
         }

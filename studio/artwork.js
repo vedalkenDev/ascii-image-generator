@@ -91,7 +91,7 @@ canvas.style.webkitTouchCallout = "none";
 for (const type of ["touchstart", "touchmove", "touchend", "touchcancel"]) {
   canvas.addEventListener(type, event => {
     event.stopImmediatePropagation();
-    event.preventDefault();
+    if (event.cancelable) event.preventDefault();
   }, {capture:true, passive:false});
 }
 
@@ -123,8 +123,12 @@ canvas.addEventListener("pointermove", event => {
   const scale = before.distance && after.distance ? after.distance / before.distance : 1;
   const rect = canvas.getBoundingClientRect();
   const field = document.getElementById("ca-inspect");
-  field.value = [before.x - rect.left, before.y - rect.top,
-    after.x - before.x, after.y - before.y, scale].join(",");
+  // Pointer coordinates are CSS pixels. The backing store can be lower
+  // resolution than the display, while egui measures positions in points.
+  const sx = canvas.width / (rect.width * devicePixelRatio);
+  const sy = canvas.height / (rect.height * devicePixelRatio);
+  field.value = [(before.x - rect.left) * sx, (before.y - rect.top) * sy,
+    (after.x - before.x) * sx, (after.y - before.y) * sy, scale].join(",");
   field.dispatchEvent(new Event("change", {bubbles:true}));
 }, true);
 for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {

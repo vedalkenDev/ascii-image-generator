@@ -44,20 +44,20 @@ A paid Apple Developer ID and notarization would remove that dialog. This repo d
 
 ## Working in the web editor
 
-Try the controls on Alpenglow, the opening mountain landscape, or drop in your own image. **Suggest** uses the image's light, colour and edges to choose a starting point locally. Undo takes you back.
+Try the controls on Alpenglow, the opening mountain landscape, or drop in your own image. The editor analyses brightness, colour, contrast and edges locally to choose a starting look for each import. Undo returns to the previous look on the new picture.
 
 - **Detail** starts on **Auto**, fitting the character count to the displayed image. Move the slider or enter 16–700 columns to lock the value. Select **Auto** to follow the screen size again. The style strip previews each treatment on your current image. Each remembers its edits while sharing the current column count. For extremely tall images the editor reduces the working grid to fit memory and export limits. The status shows the actual grid.
-- **Adjust** groups controls under **Shape**, **Colour**, **Light** and **Texture**. For example, try Terminal with Dots. **Reset** restores the style and keeps the column count.
+- **Adjust** shows controls that apply to the selected treatment, grouped under **Shape**, **Colour**, **Light** and **Texture**. For example, try Terminal with Dots. **Reset** restores the style and keeps the column count.
 - In **Adjust → Shape**, choose **Chars** under **Mark** and open **Characters**. Pick a character set to preview it immediately. Edit **Custom characters** from light to dense using 2 to 95 printable ASCII characters. Spaces count. **Reset characters** restores the standard set.
 - Raise **Edge emphasis** to separate tones along boundaries. Turn on **Follow contours** to trace strong edges. Include `-`, `|`, `/`, and `\` in a custom set for all four directions. Flat areas and missing directions use the tone of the cell.
 - For dithering, choose **Grid** (Ordered Bayer), **Fine grain** (Floyd–Steinberg), or **Bold grain** (Atkinson). **Off** removes dithering. **Medium default** restores the medium's original pattern.
 - Under **Palette**, choose **Gradient**. Pick a swatch, then adjust shadows, midtones, and highlights individually. **Undo** reverses a swatch change in one step.
-- Press and hold the artwork with the mouse, hold **Original**, or hold the **O** key to see the source. Release to return to your edit. Scroll over the artwork to zoom around the pointer. Hold **Alt** or **Option** while scrolling to change detail. Drag to pan while zoomed, or hold Space and drag. Double-click to zoom in or fit. Double-click a slider or press Alt+Home while focused to reset that value.
+- On touchscreens, pinch to zoom and drag with two fingers to pan. Press and hold the artwork, hold **Original**, or hold the **O** key to see the source. Release to return to your edit. Scroll over the artwork to zoom around the pointer. Hold **Alt** or **Option** while scrolling to change detail. Drag to pan while zoomed, or hold Space and drag. Double-click to zoom in or fit. Double-click a slider or press Alt+Home while focused to reset that value.
 - Press **H** or choose **? → Hide controls** to focus on the artwork. Press **Esc** or **H**, or select **×**, to show the controls again.
 - **Undo** and **Redo** track up to 64 edits. One slider drag counts as one edit. Use Ctrl or Command with Z, adding Shift to redo.
 - Under **Adjust**, enter a name and choose **Save look**. The browser stores the column count, characters, palette, and dithering with the look. Choose a saved look and select **Apply** to reuse it. Older per-style quick saves appear in the same list.
 
-Opening an image keeps the active settings and clears the previous image's history and inactive style edits.
+Once you choose or edit a look, the next image keeps it. A manual Detail value locks the column count independently. Opening an image clears the previous picture’s history and inactive style edits.
 
 ## Finish
 

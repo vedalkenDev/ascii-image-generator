@@ -124,9 +124,7 @@ async function check(browser, dist, shots) {
   await page.waitForFunction(() => Number(document.querySelector("#ca-columns-number").value) < 250);
   await click("#ca-undo");
   await value("#ca-columns", fittedDetail);
-  await click("#ca-suggest");
-  await state("custom");
-  await click("#ca-undo");
+  assert.equal(await page.locator("#ca-suggest").count(), 0);
   await state("Colour");
   const [chooser] = await Promise.all([page.waitForEvent("filechooser"), click("#ca-open")]);
   assert(chooser.isMultiple());

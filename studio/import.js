@@ -4,6 +4,7 @@
 // Several pictures at once, or a whole collection, go to the Inbox instead.
 import { entries, isBatch } from "./intake.js";
 import { Explained, MAX_BYTES, firstPicture } from "./resolve.js";
+import { pickerLink } from "./picker.js";
 import { plan, readTransfer } from "./sources.js";
 
 const IMPORT_MS = 60_000, DECODE_MS = 60_000;
@@ -161,6 +162,31 @@ window.addEventListener("message", event => {
 close.addEventListener("click", cancelImport);
 
 // --- a picture chosen with the bookmark from picker.js ---
+
+const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+const picker = document.getElementById("ca-picker");
+const pickerNote = document.querySelector("#ca-open-menu [role=status]");
+picker.href = pickerLink(location.origin + location.pathname);
+picker.addEventListener("click", event => {
+  event.preventDefault();
+  pickerNote.textContent = `Show your bookmarks bar (${mac ? "⌘⇧B" : "Ctrl+Shift+B"}), then drag the link there.`;
+});
+// On its way to the bookmarks bar the link is not a picture for the editor.
+picker.addEventListener("dragstart", () => {
+  const dropped = new AbortController();
+  for (const type of ["dragenter", "dragover"]) {
+    window.addEventListener(type, event => event.stopImmediatePropagation(), {capture:true, signal:dropped.signal});
+  }
+  window.addEventListener("dragend", () => dropped.abort(), {capture:true, once:true});
+});
+document.getElementById("ca-picker-copy").addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText(picker.href);
+    pickerNote.textContent = "Copied. Add a bookmark named Pick for ASCII and paste the code as its address.";
+  } catch {
+    pickerNote.textContent = "The browser did not allow copying. Right-click Pick for ASCII and copy the link.";
+  }
+});
 
 let picked = false;
 

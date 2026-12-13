@@ -4,131 +4,24 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const fs = require("node:fs");
 
-// The floating collector fills the Library and leaves the artwork alone.
-async function collector(page, {generation, pin, errors}) {
-  const context = page.context();
-  const open = async () => {
-    await page.click("#ca-capture");
-    await page.click("#ca-collect");
-  };
-  // Headless browsers have no always-on-top window, so a popup stands in and
-  // records how it was asked for. The reload picks the stand-in up.
-  const boot = async float => {
-    await context.addInitScript(float => {
-      const requestWindow = async size => {
-        window.floated = size;
-        return window.open("", "_blank", `popup,width=${size.width},height=${size.height}`);
-      };
-      Object.defineProperty(window, "documentPictureInPicture", {configurable:true, value:float ? {requestWindow} : undefined});
-    }, float);
-    await page.reload();
-    await page.waitForSelector("#ca-studio[data-source]:enabled");
-  };
-  const launch = async () => {
-    const [popup] = await Promise.all([page.waitForEvent("popup"), open()]);
-    await popup.waitForSelector("#collector");
-    // Playwright never answers a routed request made by a blank popup, so the
-    // stylesheet the collector asked for is put in by hand.
-    assert.equal(await popup.evaluate(() => {
-      const link = document.querySelector("link[rel=stylesheet]"), href = link.href;
-      link.remove();
-      return href;
-    }), "https://archive.test/studio/studio.css");
-    await popup.addStyleTag({content:fs.readFileSync(path.join(process.argv[2],"studio/studio.css"),"utf8")});
-    popup.on("pageerror", e => errors.push(e.message));
-    return popup;
-  };
-  const send = (popup, type, data) => popup.evaluate(([type, data]) => {
-    const transfer = new DataTransfer();
-    for (const [format, text] of Object.entries(data)) {
-      if (format === "file") transfer.items.add(new File([Uint8Array.from(atob(text), c => c.charCodeAt(0))], "dropped.png", {type:"image/png"}));
-      else transfer.setData(format, text);
-    }
-    const event = type === "paste"
-      ? new ClipboardEvent("paste", {clipboardData:transfer, bubbles:true, cancelable:true})
-      : new DragEvent(type, {dataTransfer:transfer, bubbles:true, cancelable:true});
-    document.body.dispatchEvent(event);
-    return event.defaultPrevented;
-  }, [type, data]);
-  const says = (popup, words) => popup.locator("#collector [role=status]").getByText(words).waitFor();
-  const library = page.locator("#inbox");
-
-  await boot(false);
-  const first = await generation();
-  let popup = await launch();
-  assert.equal(await popup.evaluate(() => document.compatMode), "CSS1Compat");
-  assert(await popup.getByText(/beside the page/).isVisible());
-  assert.equal(await popup.evaluate(() => getComputedStyle(document.querySelector("#collector")).backgroundColor), "rgb(18, 19, 17)");
-  assert(await popup.evaluate(() => document.querySelector("#collector").scrollWidth <= innerWidth));
-  assert(await send(popup, "dragover", {"text/uri-list":pin}));
-  assert(await send(popup, "drop", {"text/uri-list":pin}));
-  await says(popup, "1 picture in the Library.");
-  const arrival = page.locator("#ca-arrival");
-  await arrival.getByText("1 picture added to Library").waitFor();
-  assert(await arrival.locator("img").evaluate(async img => { await img.decode(); return img.naturalWidth > 0; }));
-  await send(popup, "paste", {"text/plain":pin});
-  await says(popup, "Already in the Library.");
-  await send(popup, "paste", {"text/plain":"a sentence without a picture"});
-  await says(popup, "That held no picture or link.");
-  await send(popup, "drop", {"text/uri-list":"https://denied.test/blocked.jpg"});
-  await says(popup, /1 could not be read/);
-  assert(await arrival.getByText("1 picture added to Library").isVisible());
-  const another = await page.evaluate(() => document.createElement("canvas").toDataURL().split(",")[1]);
-  await send(popup, "drop", {file:another});
-  await arrival.getByText("2 pictures added to Library").waitFor();
-  assert(!await library.isVisible());
-  assert.equal(await generation(), first);
-
-  const pages = context.pages().length;
-  await open();
-  assert.equal(context.pages().length, pages, "Expected the open collector to be used again");
-  await popup.click("#collector button");
-  await library.waitFor();
-  assert(!await arrival.isVisible());
-  await says(popup, /The Library is open/);
-  await page.click("#inbox-close");
-
-  // A dropped file is still read when the collector closes straight after.
-  await send(popup, "drop", {file:fs.readFileSync(path.join(process.argv[2],"archive-card.png")).toString("base64")});
-  await popup.close();
-  await page.waitForFunction(() => document.querySelector("#ca-inbox b").textContent === "4" && !document.querySelector("#ca-inbox[data-busy]"));
-  await arrival.getByRole("button", {name:"Dismiss notification"}).click();
-  assert(!await arrival.isVisible());
-  assert(!await library.isVisible());
-  await page.click("#ca-inbox");
-  await page.waitForFunction(() => document.querySelectorAll("#inbox-sheet [data-state=ready]").length === 3);
-  await page.click("#inbox-close");
-  assert.equal(await generation(), first);
-  popup = await launch();
-  await says(popup, "4 pictures in the Library.");
-  await Promise.all([popup.waitForEvent("close"), page.reload()]);
-  await page.waitForSelector("#ca-open:enabled");
-
-  await page.evaluate(() => { window.open = () => null; });
-  await open();
-  await page.getByText(/blocked the collector/).waitFor();
-  assert(await page.locator("#ca-import [data-capture]").isVisible());
-
-  await boot(true);
-  popup = await launch();
-  assert.deepEqual(await page.evaluate(() => window.floated), {width:340, height:300});
-  await popup.close();
-  console.log("Collector drop, paste, reuse, deliberate Library view, early close, blocked popup and floating window passed.");
-}
-
 // Exercise the generated bookmark against a covered image with a different
 // page preview. Real browser input must select the image without hitting Save.
 // Every pick has to end up in one editor tab.
 async function picker(page, {generation, pin, cosmos, another, origin}) {
   const context = page.context();
-  await page.click("#ca-capture");
+  assert.equal(await page.locator("#ca-collect,#ca-capture").count(),0);
+  await page.focus("#ca-open-more");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
+  await page.locator("#ca-picker:focus").waitFor();
   assert(await page.isVisible("#ca-picker[draggable=true]"));
   assert(!await page.isVisible("#ca-picker-copy"));
   await page.click("#ca-picker");
-  await page.locator("#ca-capture-menu [role=status]").getByText(/bookmarks bar/).waitFor();
-  await page.click("#ca-capture-menu summary");
+  await page.locator("#ca-open-menu [role=status]").getByText(/bookmarks bar/).waitFor();
+  await page.click("#ca-open-menu summary");
   assert(await page.isVisible("#ca-picker-copy"));
   await page.keyboard.press("Escape");
+  await page.locator("#ca-open-more:focus").waitFor();
   const link = await page.locator("#ca-picker").getAttribute("href");
   assert(link.startsWith("javascript:"));
   const source = await context.newPage();
@@ -311,7 +204,6 @@ async function check(browser) {
   const live = process.argv.includes("--live");
   const pin = "https://i.pinimg.com/474x/aa/bb/cc/abcdef.jpg", cosmos = "https://cdn.cosmos.so/valid";
   const another = "https://cdn.cosmos.so/another";
-  // The collector is a window of its own, so this covers the whole context.
   await context.route("**/*", async route => {
     const url = new URL(route.request().url());
     if (url.origin === origin) {
@@ -383,9 +275,9 @@ async function check(browser) {
   const frame = page.locator("#capture video");
   const trackStopped = () => page.waitForFunction(() => tracks.every(t => t.readyState === "ended"));
   const capture = async () => {
-    await page.click("#ca-capture");
-    await page.click("#ca-capture-menu [data-capture]");
-    await page.locator("#ca-capture-menu").waitFor({state:"hidden"});
+    await page.click("#ca-open-more");
+    await page.click("#ca-open-menu [data-capture]");
+    await page.locator("#ca-open-menu").waitFor({state:"hidden"});
     await page.waitForSelector("#capture-all:enabled");
     assert(await frame.isVisible());
     assert(await page.locator("#capture-live").isVisible());
@@ -476,7 +368,6 @@ async function check(browser) {
   assert.equal(await generation(),before);
   await page.click("#ca-import .ca-toast-close");
   await picker(page, {generation, pin, cosmos, another, origin});
-  await collector(page, {generation, pin, errors});
   assert.deepEqual(errors,[]);
   console.log("Decode fallback, supplied Pinterest URL, paste, Cosmos lookup, supersession, blocked drop and denied capture passed.");
 }

@@ -80,10 +80,12 @@ async function check(browser, dist, shots) {
   for (const width of [760, 841, 981, 1121, 1280]) {
     await page.setViewportSize({width, height:800});
     assert(await page.locator(".ca-sample-status").isVisible());
-    assert.match(await page.locator("#ca-status").innerText(), /Sample\s*(?:\/\s*)?Drop or paste/);
+    assert.equal(await page.locator(".ca-sample-status").innerText(), "Sample");
     assert(await page.locator("#ca-status").evaluate(el => el.scrollWidth <= el.clientWidth), "sample status clipped at "+width);
   }
   assert(await page.locator(".ca-title img").evaluate(el => el.naturalWidth > 0));
+  assert.equal(await page.locator("#ca-pin,#ca-compare,.ca-sample-tip,.ca-cols-label small").count(), 0);
+  assert.deepEqual(await page.locator('[name="columns"]').evaluateAll(fields => fields.map(f => [f.min, f.max])), [["16","700"],["16","700"]]);
   await page.keyboard.press("?");
   await page.locator("#ca-keys").waitFor();
   await close();
@@ -110,7 +112,10 @@ async function check(browser, dist, shots) {
   await state("custom");
   await click("#ca-undo");
   await state("Colour");
-  await page.locator("#still-input").setInputFiles(path.resolve("sample.png"));
+  const [chooser] = await Promise.all([page.waitForEvent("filechooser"), click("#ca-open")]);
+  assert(chooser.isMultiple());
+  assert(!await page.isVisible("#ca-open-menu"));
+  await chooser.setFiles(path.resolve("sample.png"));
   await state("sample.png");
   assert.equal(await page.locator("#ca-panel[data-demo]").count(), 0);
   assert(!await page.locator(".ca-sample-status").isVisible());
@@ -130,16 +135,14 @@ async function check(browser, dist, shots) {
   await page.getByText("Saved “Lines”.").waitFor();
   await shot("adjust");
   await close();
-  await click("#ca-pin");
   await click('[data-glyph="terminal"]');
   await state("Terminal");
-  assert.match(await page.locator("#ca-compare").getAttribute("title"), /Colour at 180/);
-  await click("#ca-compare");
+  await page.keyboard.press("Control+z");
   await state("Colour (custom)");
   await value("#ca-grain", "0.37");
-  await page.keyboard.press("Control+z");
-  await state("Terminal");
   await page.keyboard.press("Control+Shift+z");
+  await state("Terminal");
+  await click("#ca-undo");
   await state("Colour (custom)");
   const fitted = await art();
   await click('[name=zoom][value=in]');
@@ -154,6 +157,13 @@ async function check(browser, dist, shots) {
   await page.keyboard.up("o");
   await page.waitForSelector('#ca-original[aria-pressed=false]');
   assert(fitted.equals(await art()), "releasing original should restore the edit");
+  await page.focus("#ca-original");
+  for (const key of ["Space", "Enter"]) {
+    await page.keyboard.down(key);
+    await page.waitForSelector('#ca-original[aria-pressed=true]');
+    await page.keyboard.up(key);
+    await page.waitForSelector('#ca-original[aria-pressed=false]');
+  }
   await page.emulateMedia({reducedMotion:"reduce"});
   await page.reload();
   await ready();
@@ -238,9 +248,24 @@ async function check(browser, dist, shots) {
   await serve(touch);
   await touch.goto("https://archive.test/");
   await touch.waitForSelector('#ca-status[data-state="ready"]', {state:"attached"});
-  await touch.locator("#ca-pin").tap();
-  await touch.locator("#ca-compare:enabled").waitFor();
-  assert(await touch.locator(".ca-tools").evaluate(el=>el.scrollWidth<=el.clientWidth),"pinned toolbar overflow");
+  await touch.locator("#ca-open-more").tap();
+  await touch.locator("#ca-open-menu [data-capture]").waitFor();
+  assert(await touch.isVisible("#ca-picker"));
+  assert(await touch.locator("#ca-open-menu").evaluate(el => {
+    const box = el.getBoundingClientRect();
+    return box.left >= 0 && box.right <= innerWidth && el.scrollWidth <= el.clientWidth;
+  }), "import menu overflow");
+  await touch.locator("#ca-open-more").tap();
+  await touch.locator(".ca-hint-key").tap();
+  await touch.locator("#ca-immersive").tap();
+  await touch.locator("#ca-exit").tap();
+  const original = await touch.locator("#ca-original").boundingBox();
+  const cdp = await touch.context().newCDPSession(touch);
+  await cdp.send("Input.dispatchTouchEvent", {type:"touchStart", touchPoints:[{x:original.x+5,y:original.y+5}]});
+  await touch.waitForSelector('#ca-original[aria-pressed=true]');
+  await cdp.send("Input.dispatchTouchEvent", {type:"touchEnd", touchPoints:[]});
+  await touch.waitForSelector('#ca-original[aria-pressed=false]');
+  assert(await touch.locator(".ca-tools").evaluate(el=>el.scrollWidth<=el.clientWidth),"toolbar overflow");
   assert(await touch.locator(".ca-tune").evaluate(el=>el.clientHeight<64),"Adjust wrapped");
   await touch.locator("#still-input").setInputFiles({
     name:"broken.png", mimeType:"image/png", buffer:Buffer.from("broken")
@@ -256,10 +281,7 @@ async function check(browser, dist, shots) {
   })), "touch overflow");
   await touch.locator("#ca-options .ca-link").first().tap();
   await touch.locator("#ca-options").waitFor({state:"hidden"});
-  // Replacing the image clears the pin and hides A/B. Measure it while visible.
   await touch.setViewportSize({width:390,height:844});
-  await touch.locator("#ca-pin").tap();
-  await touch.locator("#ca-compare:enabled").waitFor();
   assert(await touch.evaluate(() => [".ca-bar",".ca-tools",".ca-tune"].every(s=>{
     const el=document.querySelector(s);
     return el.scrollWidth <= el.clientWidth;
@@ -268,7 +290,7 @@ async function check(browser, dist, shots) {
     controls.every(el => el.getBoundingClientRect().height >= 44)), "short touch targets");
   await touch.close();
   console.log("Startup, reduced motion, drop hints, shortcuts, focused download, selected style and touch drawer passed.");
-  console.log("Editor smoke passed, including saved recipe, A/B, history, original, zoom, PNG and narrow layouts.");
+  console.log("Editor smoke passed, including saved recipe, split import, history, original, zoom, PNG and narrow layouts.");
 }
 
 (async () => {

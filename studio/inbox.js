@@ -3,7 +3,6 @@
 import { exportPictures } from "./batch.js";
 import { summary } from "./collections.js";
 import { canWatch, createWatch, readPaste } from "./clipboard.js";
-import { createCollector } from "./collector.js";
 import { store } from "./inbox-store.js";
 import { cancelImport, deliver, notice, openPick } from "./import.js";
 import { direct, entries, listedEntries } from "./intake.js";
@@ -95,7 +94,6 @@ let offerUndo = false;
 function say(words, {undo = false} = {}) {
   offerUndo = undo;
   message.textContent = words;
-  collector.say(words);
   draw();
 }
 
@@ -260,13 +258,7 @@ function closeRun({active, done}, counts) {
   if (!run || active) return;
   const {repeats, notes:left, silent} = run;
   run = null;
-  if (silent || offerUndo) return;
-  // Nothing was read. The note about the collection has the reason, and the
-  // collector cannot show that note.
-  if (!done) {
-    const job = queue.collections.at(-1);
-    return collector.say(job?.text || job?.error || "");
-  }
+  if (silent || offerUndo || !done) return;
   say([
     counts.failed && counts.ready && `${plural(counts.ready, "picture")} ready.`,
     counts.failed && `${counts.failed} could not be read.`,
@@ -283,7 +275,6 @@ function draw() {
     const progress = queue.progress, counts = queue.counts;
     closeRun(progress, counts);
     drawToolbar(progress, counts);
-    collector.update(progress, counts.total ? `${plural(counts.total, "picture")} in the Library.` : "");
     if (!dialog.open) return;
     $("#inbox-count").textContent = counts.total ? plural(counts.total, "picture") : "";
     $("#inbox-empty").hidden = counts.total > 0 || queue.collections.length > 0;
@@ -386,8 +377,6 @@ function show() {
   }
   draw();
 }
-
-const collector = createCollector({receive:found => receive(found, arrived), view:show});
 
 // import.js hands over anything that is more than one picture, and everything
 // that lands while the Library is open.

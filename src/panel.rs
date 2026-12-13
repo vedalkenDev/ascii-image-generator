@@ -791,8 +791,6 @@ pub fn parse(name: &str, value: &str) -> Option<Command> {
         "suggest" => Command::Suggest,
         "undo" => Command::Undo,
         "redo" => Command::Redo,
-        "pin" => Command::Pin,
-        "compare" => Command::Compare,
         "gesture" => Command::Gesture(flag()?),
         "style" => Command::Style(*Style::ALL.get(index()?)?),
         "medium" => Command::Medium(*Look::ALL.get(index()?)?),
@@ -1017,7 +1015,7 @@ pub fn panel_markup() -> String {
     format!(
         "<div class=\"ca-tune\" role=\"group\" aria-label=\"Adjust\">\
            <div class=\"ca-cols\">\
-             <label class=\"ca-cols-label\" for=\"ca-columns\">Columns<small>{lo} – {hi}</small></label>\
+             <label class=\"ca-cols-label\" for=\"ca-columns\">Columns</label>\
              <input type=\"range\" id=\"ca-columns\" name=\"columns\" min=\"{lo}\" max=\"{hi}\" step=\"1\" aria-label=\"Columns\">\
              <input type=\"number\" id=\"ca-columns-number\" name=\"columns\" min=\"{lo}\" max=\"{hi}\" step=\"1\" \
                inputmode=\"numeric\" aria-label=\"Columns value\" aria-describedby=\"ca-columns-hint\">\
@@ -1030,8 +1028,6 @@ pub fn panel_markup() -> String {
          <button name=\"undo\" id=\"ca-undo\" aria-keyshortcuts=\"Control+z Meta+z\" disabled>Undo</button>\
          <button name=\"redo\" id=\"ca-redo\" disabled>Redo</button>\
          <button name=\"suggest\" id=\"ca-suggest\" title=\"Suggest a style using this image\">Suggest</button>\
-         <button name=\"pin\" id=\"ca-pin\" title=\"Remember this version for comparison\">Pin A</button>\
-         <button name=\"compare\" id=\"ca-compare\" title=\"Swap with pinned version\" disabled>A/B</button>\
          <button id=\"ca-original\" aria-pressed=\"false\" title=\"Hold to see the original (O)\">Original</button>\
          <div class=\"ca-magnify\">\
          <button name=\"zoom\" value=\"out\" aria-label=\"Zoom out\">−</button>\
@@ -1146,7 +1142,7 @@ mod tests {
         post(&mut app, &ctx, "columns", "32");
         let base = app.settings;
         assert!(recipe::encode(app.style, base).starts_with("v1|"));
-        post(&mut app, &ctx, "pin", "");
+        app.run(Command::Pin, &ctx);
         for (key, value) in [("ramp", ramp), ("directional", "true"), ("edge", "0.75"),
             ("colour", "8"), ("shadows", "#002244"), ("midtones", "#4488aa"),
             ("highlights", "#eeeeff"), ("dither", "3")] {
@@ -1168,9 +1164,9 @@ mod tests {
         assert_eq!(app.settings.dither, Dither::Default);
         post(&mut app, &ctx, "redo", "");
         assert!(app.settings == custom);
-        post(&mut app, &ctx, "compare", "");
+        app.run(Command::Compare, &ctx);
         assert!(app.settings == base);
-        post(&mut app, &ctx, "compare", "");
+        app.run(Command::Compare, &ctx);
         assert!(app.settings == custom);
         post(&mut app, &ctx, "style", "7");
         post(&mut app, &ctx, "style", "0");
@@ -1258,11 +1254,13 @@ mod tests {
         post(&mut app, &ctx, "redo", "");
         let tuned = app.settings;
         assert_eq!(tuned.tone_brightness, 0.2);
-        for (key,value) in [("pin",""), ("style","2"), ("columns","85"), ("compare","")] {
-            post(&mut app, &ctx, key, value);
-        }
+        assert!(parse("pin", "").is_none() && parse("compare", "").is_none());
+        app.run(Command::Pin, &ctx);
+        post(&mut app, &ctx, "style", "2");
+        post(&mut app, &ctx, "columns", "85");
+        app.run(Command::Compare, &ctx);
         assert!(app.settings == tuned);
-        post(&mut app, &ctx, "compare", "");
+        app.run(Command::Compare, &ctx);
         assert!(app.settings == Style::Terminal.settings(85));
         post(&mut app, &ctx, "style", "0");
         assert!(app.settings == Settings {cols:85, ..tuned});

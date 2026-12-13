@@ -305,18 +305,9 @@ fn write(doc: &Document, old: Option<&View>, view: &View, edited: &[String]) {
     }
 
     for (id, enabled) in [("ca-undo", view.history[0]), ("ca-redo", view.history[1]),
-        ("ca-pin", view.has_still), ("ca-compare", view.reference.is_some()), ("ca-suggest", view.has_still)] {
+        ("ca-suggest", view.has_still)] {
         if let Some(button) = by_id(id) { set_flag(&button, "disabled", !enabled); }
     }
-    if let Some(compare) = by_id("ca-compare") {
-        let hint = match view.reference {
-            Some((style, cols)) => format!("Swap with {} at {cols} columns", style.name()),
-            None => "Pin a version first to compare edits".into(),
-        };
-        set_attr(&compare, "title", &hint);
-        set_attr(&compare, "aria-description", &hint);
-    }
-    if let Some(pin) = by_id("ca-pin") { set_text(&pin, if view.reference.is_some() { "Re-pin" } else { "Pin A" }); }
     if let Some(button) = by_id("ca-original") {
         set_attr(&button, "aria-pressed", if view.original { "true" } else { "false" });
     }

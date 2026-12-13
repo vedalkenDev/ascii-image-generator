@@ -21,14 +21,17 @@ async function run(browser) {
   assert(await p.locator(".ca-title img").evaluate(img=>img.naturalWidth>0));
   await shot("start");
   await click(".ca-hint-key");
-  await click("#ca-send");
-  await p.locator("#sx").waitFor();
-  await click('label:has([name=sx-browser][value=firefox])');
-  await p.waitForFunction(()=>document.querySelector("#sx-download").href.endsWith("firefox.zip"));
-  assert.equal(await p.locator("#sx-download").evaluate(async a=>(await fetch(a.href)).ok),true);
-  await p.locator("#sx").waitFor();
+  assert.equal(await p.locator("#ca-send,#sx").count(),0);
+  assert(await p.evaluate(async () => (await fetch("downloads/send-to-ascii-firefox.zip")).ok));
+  await click("#ca-immersive");
+  await p.locator("#ca-keys").waitFor({state:"hidden"});
+  await p.locator("#ca-exit:focus").waitFor();
+  assert(!await p.isVisible(".ca-tools"));
   await p.keyboard.press("Escape");
-  await p.locator("#sx").waitFor({state:"hidden"});
+  await p.locator(".ca-hint-key:focus").waitFor();
+  await p.keyboard.press("h");
+  await click("#ca-exit");
+  await p.locator(".ca-tools").waitFor();
   if(engine==="chromium" && process.env.THROTTLE) {
     const session=await p.context().newCDPSession(p);
     await session.send("Emulation.setCPUThrottlingRate",{rate:4});

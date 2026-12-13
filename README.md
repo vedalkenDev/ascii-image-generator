@@ -52,11 +52,12 @@ Try the controls on the opening planet, or drop in your own image. **Suggest** u
 - Raise **Edge emphasis** to separate tones along boundaries. Turn on **Follow contours** to trace strong edges. Include `-`, `|`, `/`, and `\` in a custom set for all four directions. Flat areas and missing directions use the tone of the cell.
 - For dithering, choose **Grid** (Ordered Bayer), **Fine grain** (Floyd–Steinberg), or **Bold grain** (Atkinson). **Off** removes dithering. **Medium default** restores the medium's original pattern.
 - Under **Palette**, choose **Gradient**. Pick a swatch, then adjust shadows, midtones, and highlights individually. **Undo** reverses a swatch change in one step.
-- **Pin A** remembers a version. Make another edit and use **A/B** to swap between them. Hold **Original** or the O key to see the source. Scroll over the artwork to zoom around the pointer. Drag to pan while zoomed, or hold Space and drag. Double-click to zoom in or fit. Double-click a slider or press Alt+Home while focused to reset that value.
+- Hold **Original** or the **O** key to see the source. Release to return to your edit. Scroll over the artwork to zoom around the pointer. Drag to pan while zoomed, or hold Space and drag. Double-click to zoom in or fit. Double-click a slider or press Alt+Home while focused to reset that value.
+- Press **H** or choose **? → Hide controls** to focus on the artwork. Press **Esc** or **H**, or select **×**, to show the controls again.
 - **Undo** and **Redo** track up to 64 edits. One slider drag counts as one edit. Use Ctrl or Command with Z, adding Shift to redo.
 - Under **Adjust**, enter a name and choose **Save look**. The browser stores the column count, characters, palette, and dithering with the look. Choose a saved look and select **Apply** to reuse it. Older per-style quick saves appear in the same list.
 
-Opening an image keeps the active settings and clears the previous image's history, comparison, and inactive style edits.
+Opening an image keeps the active settings and clears the previous image's history and inactive style edits.
 
 ## Print studio
 
@@ -114,23 +115,22 @@ The web build needs no extension for this.
 - **Drag** a picture from another tab onto the editor.
 - **Paste** a copied picture, a picture's address, a Pinterest pin address (`pinterest.com/pin/...`) or a Cosmos element address (`cosmos.so/e/...`).
 - **Library** collects many pictures at once. See [Collect many pictures](#collect-many-pictures).
-- **Capture → Open floating collector** opens a small window. While browsing, drop pictures or links into it, or click it and paste. **View Library** shows the results in ASCII. Your current artwork stays open. Browsers without always-on-top support open a separate window you can place beside the source.
-- **Capture → Pick for ASCII** lets you select a picture on Pinterest or Cosmos even when buttons or badges cover it. See [Pick a picture with a bookmark](#pick-a-picture-with-a-bookmark).
-- **Capture → Share screen to crop** shows a tab, window or screen you pick as a live preview in the editor. Drag over the part you want, then choose **Use selection**, or choose **Use whole frame**. Either one takes the picture as it looks at that moment and stops sharing.
+- The arrow beside **Open image** (or **Replace**) opens two more options. **Pick for ASCII** lets you select a picture on Pinterest or Cosmos even when buttons or badges cover it. See [Pick a picture with a bookmark](#pick-a-picture-with-a-bookmark).
+- **Share screen to crop** shows a tab, window or screen you pick as a live preview in the editor. Drag over the part you want, then choose **Use selection**, or choose **Use whole frame**. Either one takes the picture as it looks at that moment and stops sharing.
 
 You select on the preview, so the pointer stays off the original page and its hover controls can fade. The preview keeps updating and the dialog shows **Sharing live** until you stop. **Stop sharing** in the dialog keeps the current frame so you can crop it without sharing. **Cancel** or **Esc** stops sharing and discards the capture, and so does the browser's own stop button. Pick a tab or window where you can, because sharing the screen that holds the editor shows the editor too.
 
 If a badge never leaves the picture, copy the public Pinterest pin or Cosmos element address and paste it while the capture dialog is open. The dialog closes, sharing stops and the editor loads the picture from the link.
 
-If Cosmos stops a drag before it reaches the editor, you can still import the picture. Open the element, copy its web address and paste it here, or use **Capture**.
+If Cosmos stops a drag before it reaches the editor, you can still import the picture. Open the element, copy its web address and paste it here, or choose **Share screen to crop**.
 
 The editor tries a larger copy of the picture first, then the picture as supplied, then smaller copies. If one fails to load or open, it tries the next. **Cancel** stops an import, and a new one replaces it. Pictures from other sites can be up to 25 MB. When nothing works, the message offers **Capture**.
 
-Only screen cropping requires screen sharing. Capture is hidden on phones, where a screenshot and **Open image** do the same job. Short `pin.it` links are not looked up. Open the pin and copy its full address.
+Only screen cropping requires screen sharing. If your browser cannot share a screen, take a screenshot and use **Open image**. Short `pin.it` links are not looked up. Open the pin and copy its full address.
 
 ### Pick a picture with a bookmark
 
-Set it up once. Show your bookmarks bar (**⌘⇧B** or **Ctrl+Shift+B**), open **Capture** and drag **Pick for ASCII** onto the bar. If dragging does not work, expand **Bookmark help & copy code**, choose **Copy code**, add a bookmark by hand and paste the code as its address.
+Set it up once. Show your bookmarks bar (**⌘⇧B** or **Ctrl+Shift+B**), click the arrow beside **Open image** and drag **Pick for ASCII** onto the bar. If dragging does not work, expand **Bookmark help & copy code**, choose **Copy code**, add a bookmark by hand and paste the code as its address.
 
 If you already have the single-picture bookmark, replace it once to keep picking. The older bookmark still works for one picture at a time.
 
@@ -196,7 +196,7 @@ Pinterest's image server blocks direct reads, so its pictures usually go through
 
 **Send to ASCII** is a small browser extension. Right-click an image on any page, choose **Send to ASCII**, and it opens in the generator tab (an open one is reused). Where a site replaces the right-click menu or covers its images with an overlay, click the toolbar button, or press **Alt+Shift+A** (**Option+Shift+A** on Mac), then click the image.
 
-It is not in the Chrome Web Store or on addons.mozilla.org yet, so both installs are manual. In the generator, **?** then **Browser extension (optional)** walks through them and has the downloads. The files are in [`downloads/`](downloads/), with [`SHA256SUMS`](downloads/SHA256SUMS):
+It is not in the Chrome Web Store or on addons.mozilla.org yet, so both installs are manual. The files are in [`downloads/`](downloads/), with [`SHA256SUMS`](downloads/SHA256SUMS):
 
 | File | SHA-256 |
 | --- | --- |

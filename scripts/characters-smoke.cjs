@@ -30,7 +30,6 @@ async function check(browser, dist) {
     return page.screenshot({clip:{x:510, y:260, width:260, height:200}});
   };
   const original = await recipe();
-  await click("#ca-pin");
   await click(".ca-more");
   await click("#ca-placement summary");
   const ramp = page.locator("#ca-ramp");
@@ -44,11 +43,8 @@ async function check(browser, dist) {
   await click("#ca-directional");
   await click("#ca-ramp-reset");
   assert.equal(await ramp.inputValue(), "");
-  await page.keyboard.press("Escape");
-  await click("#ca-compare");
+  await click("#ca-reset");
   await applied(original);
-  await click("#ca-pin");
-  await click(".ca-more");
   await ramp.fill("☃");
   await page.waitForSelector('#ca-ramp[aria-invalid="true"]');
   assert.equal(await recipe(), original);
@@ -98,9 +94,11 @@ async function check(browser, dist) {
   await applied("dither=Floyd–Steinberg");
   await click("#ca-redo");
   await applied(custom);
-  await click("#ca-compare");
+  await click(".ca-more");
+  await click("#ca-reset");
   await applied(original);
-  await click("#ca-compare");
+  await page.keyboard.press("Escape");
+  await click("#ca-undo");
   await applied(custom);
   await page.reload();
   await ready();
@@ -128,7 +126,7 @@ async function check(browser, dist) {
   }, svg);
   assert.equal(glyphs, txt.replace(/\s/g, ""));
   assert.deepEqual(errors, []);
-  console.log("Character controls, keyboard, history, A/B, recipe reload, Studio, text and SVG passed.");
+  console.log("Character controls, keyboard, history, reset, recipe reload, Studio, text and SVG passed.");
 }
 
 (async () => {

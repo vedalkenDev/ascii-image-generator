@@ -18,6 +18,17 @@ fn web_colours() -> impl Iterator<Item = ColorKind> {
     COLOURS.into_iter().chain([ColorKind::Gradient])
 }
 
+const RAMPS: [(&str, &str); 4] = [
+    ("Classic", " .:-=+*#%@"),
+    ("Lines", " .-=/|\\+#"),
+    ("Letters", " iltvxwMW"),
+    ("Binary", " 01"),
+];
+const GRADIENTS: [(&str, [[u8; 3]; 3]); 3] = [
+    ("Ember", [[32, 13, 36], [211, 69, 43], [255, 231, 154]]),
+    ("Lagoon", [[7, 25, 56], [12, 153, 156], [227, 255, 213]]),
+    ("Dusk", [[29, 18, 69], [143, 91, 204], [255, 198, 166]]),
+];
 const STOPS: [&str; 3] = ["shadows", "midtones", "highlights"];
 const EDGE: Tune = Tune::Dial(Dial::Edge);
 
@@ -401,6 +412,7 @@ pub enum Command {
     Ramp(Option<GlyphRamp>),
     Directional(bool),
     Dither(Dither),
+    Gradient([[u8; 3]; 3]),
     GradientStop(usize, [u8; 3]),
     Mark(MarkChoice),
     Colour(ColorKind),
@@ -475,6 +487,9 @@ impl App {
                 self.settings.directional = on;
             }
             Command::Dither(method) => self.settings.dither = method,
+            Command::Gradient(stops) if self.settings.color_kind == ColorKind::Gradient => {
+                self.settings.gradient = stops;
+            }
             Command::GradientStop(i, rgb) if self.settings.color_kind == ColorKind::Gradient => {
                 self.settings.gradient[i] = rgb;
             }
@@ -785,6 +800,7 @@ pub fn parse(name: &str, value: &str) -> Option<Command> {
         "colour" => Command::Colour(web_colours().nth(index()?)?),
         "ramp" => Command::Ramp(if value.is_empty() { None } else { Some(GlyphRamp::parse(value)?) }),
         "directional" => Command::Directional(flag()?),
+        "gradient" => Command::Gradient(GRADIENTS.get(index()?)?.1),
         "dither" => Command::Dither(*Dither::ALL.get(index()?)?),
         "columns" => Command::Columns(value.trim().parse::<f32>().ok().filter(|v| v.is_finite())?.round().max(0.0) as u32),
         "advanced" => Command::ShowAdvanced(flag()?),
@@ -976,6 +992,25 @@ pub fn panel_markup() -> String {
     let group = |range: std::ops::Range<usize>| -> String { TUNES[range].iter().map(|&t| tune_markup(t)).collect() };
     let tone = group(TONE);
     let (palette, advanced) = (group(PALETTE), group(ADVANCED));
+    let ramps: String = RAMPS.into_iter().map(|(name, text)| {
+        let sample = escape(text);
+        format!(r#"<button type="button" name="ramp" value="{sample}" aria-pressed="false">{name}<code>{sample}</code></button>"#)
+    }).collect();
+    let gradients: String = GRADIENTS.into_iter().enumerate().map(|(i, (name, stops))| {
+        let colours = stops.map(hex).join(",");
+        format!(r#"<button type="button" name="gradient" value="{i}" aria-pressed="false"><span style="background:linear-gradient(to right,{colours})"></span>{name}</button>"#)
+    }).collect();
+    let dithers: String = Dither::ALL.into_iter().enumerate().map(|(i, method)| {
+        let (name, texture) = match method {
+            Dither::Default => ("Medium default", "default"),
+            Dither::Off => ("Off", "off"),
+            Dither::Bayer => ("Grid", "grid"),
+            Dither::FloydSteinberg => ("Fine grain", "fine"),
+            Dither::Atkinson => ("Bold grain", "bold"),
+        };
+        let algorithm = method.name();
+        format!(r#"<label class="ca-seg-item" title="{algorithm}"><input type="radio" name="dither" value="{i}" aria-describedby="ca-dither-help"><span class="ca-texture {texture}" aria-hidden="true"></span>{name}</label>"#)
+    }).collect();
     let stops: String = STOPS.into_iter().zip(["Shadows", "Midtones", "Highlights"]).map(|(key, label)| {
         format!(r#"<label>{label}<input type="color" name="{key}"></label>"#)
     }).collect();
@@ -1011,30 +1046,32 @@ pub fn panel_markup() -> String {
            <div class=\"ca-edited\" id=\"ca-edited\"><span class=\"ca-dot\" aria-hidden=\"true\"></span>\
              <span id=\"ca-style-state\"></span>\
              <button type=\"button\" class=\"ca-link\" id=\"ca-reset\" name=\"reset\" aria-disabled=\"true\">Reset</button></div>\
+           <div id=\"ca-looks\"></div>\
            <fieldset class=\"ca-group\" data-when=\"choosing\"><legend>Medium</legend>\
              <div class=\"ca-seg ca-wrap\">{media}</div></fieldset>\
            <fieldset class=\"ca-group\" data-when=\"choosing\"><legend>Palette</legend>\
              <div class=\"ca-seg ca-wrap\">{colours}</div></fieldset>\
-           <div id=\"ca-gradient\" hidden><div id=\"ca-gradient-strip\" aria-hidden=\"true\"></div>{stops}</div>\
+           <div id=\"ca-gradient\" hidden><div class=\"ca-samples\" role=\"group\" aria-label=\"Gradient swatches\">{gradients}</div><div id=\"ca-gradient-strip\" aria-hidden=\"true\"></div>{stops}</div>\
            <details class=\"ca-advanced\" id=\"ca-placement\"><summary>Characters, edges &amp; dithering</summary>\
-             <div><div class=\"ca-group\"><label for=\"ca-ramp\">Custom characters</label>\
+             <div><fieldset class=\"ca-group\"><legend>Character sets</legend>\
+               <div class=\"ca-samples\">{ramps}</div></fieldset>\
+               <div class=\"ca-group\"><div class=\"ca-ramp-label\"><label for=\"ca-ramp\">Custom characters</label>\
+               <button class=\"ca-link\" type=\"button\" name=\"ramp\" value=\"\" id=\"ca-ramp-reset\">Reset characters</button></div>\
                <input id=\"ca-ramp\" name=\"ramp\" type=\"text\" autocomplete=\"off\" autocapitalize=\"off\" spellcheck=\"false\" \
                  placeholder=\" .:-=+*#%@\" aria-describedby=\"ca-ramp-help ca-ramp-error\">\
-               <p class=\"ca-help\" id=\"ca-ramp-help\">Enter 2 to 95 printable ASCII characters, light to dense. Spaces count. Uses Letters or Symbols with Chars. Clear for the standard set.</p>\
+               <p class=\"ca-help\" id=\"ca-ramp-help\">Edit the set from light to dense. Use 2 to 95 printable ASCII characters, including spaces.</p>\
                <p id=\"ca-ramp-error\" role=\"status\"></p></div>\
                <div class=\"ca-switch\"><label><input type=\"checkbox\" id=\"ca-directional\" name=\"directional\" aria-describedby=\"ca-direction-help\">\
-                 <span>Directional characters</span></label>\
-                 <p class=\"ca-help\" id=\"ca-direction-help\">Trace strong edges with - | / \\ in Chars. Add these to your custom set to use each direction.</p></div>\
+                 <span>Follow contours</span></label>\
+                 <div class=\"ca-contours\" aria-hidden=\"true\"><span>Off<code>  ####  \n #....# \n#......#\n#......#</code></span>\
+                 <span>On<code>  ----  \n /....\\ \n/......\\\n|......|</code></span></div>\
+                 <p class=\"ca-help\" id=\"ca-direction-help\"></p></div>\
                {edge}\
                <fieldset class=\"ca-group\"><legend>Dithering</legend><div class=\"ca-seg ca-wrap\">{dithers}</div>\
-                 <p class=\"ca-help\">Choose Medium default to keep the original texture or line pattern.</p></fieldset>\
+                 <p class=\"ca-help\" id=\"ca-dither-help\">Use the texture of the selected medium.</p></fieldset>\
              </div></details>\
            {tone}\
            {palette}\
-           <div class=\"ca-copies\">\
-           <button class=\"ca-secondary\" name=\"save-recipe\" id=\"ca-save-recipe\">Save recipe</button>\
-           <button class=\"ca-secondary\" name=\"apply-recipe\" id=\"ca-apply-recipe\" disabled>Apply recipe</button></div>\
-           <p class=\"ca-help\" id=\"ca-recipe-state\" role=\"status\">One quick save per style. Use Named recipes for more.</p>\
            <details class=\"ca-advanced\" id=\"ca-advanced\"><summary>Advanced<span id=\"ca-advanced-changed\"></span></summary>\
            <fieldset class=\"ca-group\" data-when=\"choosing\"><legend>Mark</legend>\
              <div class=\"ca-seg\">{marks}</div></fieldset>\
@@ -1050,7 +1087,6 @@ pub fn panel_markup() -> String {
         marks = radio_options("mark", MarkChoice::ALL.map(MarkChoice::name)),
         colours = radio_options("colour", web_colours().map(ColorKind::name)),
         edge = tune_markup(EDGE),
-        dithers = radio_options("dither", Dither::ALL.map(Dither::name)),
     )
 }
 
@@ -1085,6 +1121,19 @@ mod tests {
     /// Everything the page is given: the header's actions and the panel.
     fn markup() -> String {
         head_markup() + &panel_markup()
+    }
+
+    #[test]
+    fn gradient_swatch_changes_all_stops_in_one_edit() {
+        let (mut app, ctx) = loaded();
+        post(&mut app, &ctx, "colour", "8");
+        post(&mut app, &ctx, "midtones", "#102030");
+        let before = app.settings;
+        post(&mut app, &ctx, "gradient", "0");
+        assert_eq!(app.settings.gradient, [[32, 13, 36], [211, 69, 43], [255, 231, 154]]);
+        post(&mut app, &ctx, "undo", "");
+        assert!(app.settings == before);
+        assert!(parse("gradient", "3").is_none());
     }
 
     #[test]

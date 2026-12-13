@@ -25,11 +25,30 @@ async function check(browser, dist) {
   await page.fill("#ca-columns-number", "96");
   await page.press("#ca-columns-number", "Enter");
   await applied("|96|");
+  const art = async () => {
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    return page.screenshot({clip:{x:510, y:260, width:260, height:200}});
+  };
   const original = await recipe();
   await click("#ca-pin");
   await click(".ca-more");
   await click("#ca-placement summary");
   const ramp = page.locator("#ca-ramp");
+  await page.getByRole("button", {name:/Binary/}).press("Enter");
+  await applied("ramp=203031");
+  assert.equal(await ramp.inputValue(), " 01");
+  await page.getByLabel("Follow contours").check();
+  await applied("directional=true");
+  assert.match(await page.innerText("#ca-direction-help"), /no line characters/);
+  assert.equal(await ramp.inputValue(), " 01");
+  await click("#ca-directional");
+  await click("#ca-ramp-reset");
+  assert.equal(await ramp.inputValue(), "");
+  await page.keyboard.press("Escape");
+  await click("#ca-compare");
+  await applied(original);
+  await click("#ca-pin");
+  await click(".ca-more");
   await ramp.fill("☃");
   await page.waitForSelector('#ca-ramp[aria-invalid="true"]');
   assert.equal(await recipe(), original);
@@ -39,12 +58,24 @@ async function check(browser, dist) {
   await applied("ramp=" + Buffer.from(characters).toString("hex"));
   assert.equal(await ramp.inputValue(), characters);
   assert(await ramp.evaluate(el => document.activeElement === el && el.getAttribute("aria-invalid") === "false"));
+  const tones = await art();
   await click("#ca-directional");
   await applied("directional=true");
+  assert(!tones.equals(await art()), "line glyphs should change the live canvas");
   await page.fill("#ca-edge-number", "0.78");
   await page.press("#ca-edge-number", "Enter");
   await applied("edge=0.78");
   await click('input[name=colour][value="8"]');
+  await applied("|Gradient|");
+  const beforeGradient = await recipe();
+  await click('button[name=gradient][value="0"]');
+  for (const stop of ["shadows=#200d24", "midtones=#d3452b", "highlights=#ffe79a"]) await applied(stop);
+  await page.keyboard.press("Escape");
+  await click("#ca-undo");
+  await applied(beforeGradient);
+  await click("#ca-redo");
+  await applied("midtones=#d3452b");
+  await click(".ca-more");
   for (const [name, hex] of [["shadows","#102030"], ["midtones","#cc5522"], ["highlights","#ffeed1"]]) {
     await page.locator('input[name=' + name + ']').evaluate((el, hex) => {
       el.value = hex;
@@ -55,11 +86,13 @@ async function check(browser, dist) {
   for (const [index, method] of ["Medium default", "Off", "Ordered Bayer", "Floyd–Steinberg", "Atkinson"].entries()) {
     await click('input[name=dither][value="' + index + '"]');
     await applied("dither=" + method);
+    if (index >= 2) assert((await page.innerText("#ca-dither-help")).includes(method));
   }
   const custom = await recipe();
   assert.equal(await page.evaluate(r => window.wasmBindings.studio_canonical(r), custom), custom);
-  await click("#ca-save-recipe");
-  await page.waitForSelector('#ca-save-recipe[aria-disabled=true]');
+  await page.fill("#ca-recipe-name", "Contours");
+  await click("#ca-recipe-save");
+  await page.getByText("Saved “Contours”.").waitFor();
   await page.keyboard.press("Escape");
   await click("#ca-undo");
   await applied("dither=Floyd–Steinberg");
@@ -72,7 +105,7 @@ async function check(browser, dist) {
   await page.reload();
   await ready();
   await click(".ca-more");
-  await click("#ca-apply-recipe");
+  await click("#ca-recipe-apply");
   await applied(custom);
   assert.equal(await ramp.inputValue(), characters);
   assert(await page.locator("#ca-directional").isChecked());

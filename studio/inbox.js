@@ -22,7 +22,7 @@ dialog.id = "inbox";
 dialog.setAttribute("aria-labelledby", "inbox-title");
 dialog.innerHTML = `
   <header><strong id="inbox-title" tabindex="-1" autofocus>Library</strong><span id="inbox-count"></span>
-    <button type="button" id="inbox-select" aria-pressed="false" hidden>Select</button>
+    <button type="button" id="inbox-select" aria-pressed="false" hidden>Export multiple</button>
     <button type="button" id="inbox-close">Back to editor</button></header>
   <div id="inbox-add">
     <button type="button" id="inbox-paste">Paste from clipboard</button>
@@ -483,7 +483,7 @@ function selectMode(on) {
   selection = on ? new Set() : null;
   dialog.toggleAttribute("data-selecting", on);
   select.setAttribute("aria-pressed", String(on));
-  select.textContent = on ? "Done" : "Select";
+  select.textContent = on ? "Exit selection" : "Export multiple";
   $("#inbox-batch").hidden = !on;
   batchMessage.textContent = "";
   $("#inbox-style-field span").textContent = on ? "Export as" : "Preview as";

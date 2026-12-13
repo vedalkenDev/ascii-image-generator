@@ -464,11 +464,15 @@
   #file-proof[open] { animation:print-in 160ms var(--ease-out); }
 }
 
-#ca-recipes :is(form,select + div) { display:flex; gap:8px; }
+#ca-recipes > div { display:grid; gap:6px; grid-template-columns:minmax(0,1fr); }
+#ca-recipes form, #ca-recipes > div > div:not([hidden]) { display:flex; gap:6px; }
+#ca-recipes p:empty { display:none; }
 #ca-recipes :is(input,select) { min-width:0; min-height:36px; padding:4px 8px; border:1px solid var(--line); background:var(--stage); color:var(--cream); }
-#ca-recipes input { flex:1; }
+#ca-recipes input { flex:1; box-sizing:border-box; }
+#ca-recipes input::placeholder { color:var(--sage); opacity:1; }
 #ca-recipes select { width:100%; }
-#ca-recipes form button { flex:none; padding-inline:10px; }
+#ca-recipes button { flex:none; padding-inline:8px; }
+#ca-recipes button[hidden] { display:none; }
 #ca-recipes p { overflow-wrap:anywhere; }
 #ca-recipe-remove:hover { color:var(--error); }
 #inbox-style { max-width:min(240px,48vw); }
@@ -478,7 +482,7 @@
 
 #inbox[data-selecting] :is(#inbox-add,#inbox-clear,#inbox-sheet .inbox-remove) { display:none; }
 #inbox[data-selecting] #inbox-sheet p { padding-right:0; }
-#inbox #inbox-select[aria-pressed=true] { color:var(--cyan); border-color:var(--cyan); }
+#inbox #inbox-select { color:var(--cyan); border-color:var(--cyan); }
 #inbox-batch { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
 #inbox-selected { font-variant-numeric:tabular-nums; }
 #inbox-batch-message { flex:1; color:var(--sage); overflow-wrap:anywhere; }
@@ -488,6 +492,8 @@
 #inbox-sheet .inbox-open[aria-pressed=true]::after { content:"✓"; background:var(--cyan); border-color:var(--cyan); color:var(--stage); font-size:16px; }
 @media (max-width:600px) {
   #inbox:has(#inbox-select:not([hidden])) #inbox-count { display:none; }
+  #inbox header { gap:5px; }
+  #inbox header button { padding-inline:6px; font-size:12px; }
   #inbox-batch { gap:4px 8px; }
   #inbox-batch-message { flex-basis:100%; order:1; }
   #inbox-batch-message:empty { display:none; }

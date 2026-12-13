@@ -125,8 +125,9 @@ async function check(browser, dist, shots) {
   await page.waitForFunction(() => document.querySelector("#ca-style-note").textContent.includes("Lines"));
   await field('#ca-grain-number', '0.37');
   await value("#ca-grain","0.37");
-  await click("#ca-save-recipe");
-  await page.getByText(/recipe saved here/).waitFor();
+  await page.fill("#ca-recipe-name", "Lines");
+  await click("#ca-recipe-save");
+  await page.getByText("Saved “Lines”.").waitFor();
   await shot("adjust");
   await close();
   await click("#ca-pin");
@@ -159,7 +160,7 @@ async function check(browser, dist, shots) {
   await click(".ca-more");
   assert.deepEqual(await page.evaluate(() => document.getAnimations().map(a=>a.animationName)), []);
   assert.deepEqual(await page.evaluate(() => window.startedAnimations), []);
-  await click("#ca-apply-recipe");
+  await click("#ca-recipe-apply");
   await page.waitForSelector('input[name=medium][value="5"]:checked', {state:"attached"});
   await state("180 ×");
   await value("#ca-grain","0.37");

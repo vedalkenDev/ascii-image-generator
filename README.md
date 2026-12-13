@@ -48,15 +48,15 @@ Try the controls on the opening planet, or drop in your own image. **Suggest** u
 
 - **Columns** starts at 500 and accepts 16–700. Switch styles freely. Each remembers its edits while sharing the current column count. For extremely tall images the editor reduces the working grid to fit memory and export limits. The status shows the actual grid.
 - **Adjust** lets you combine a medium and palette, change brightness, contrast and grain, and tune the current medium. For example, try Terminal with Dots. **Reset** restores the style and keeps the column count.
-- In **Adjust**, open **Characters, edges & dithering**. Enter 2 to 95 printable ASCII characters in order of increasing ink, such as ` .:-=+*#%@`. Spaces count. Clear the field for the standard set. A custom set selects **Chars** and switches to **Letters** unless you already use **Letters** or **Symbols**.
-- Raise **Edge emphasis** to separate tones along boundaries. Turn on **Directional characters** to trace strong edges. Include `-`, `|`, `/`, and `\` in a custom set for all four directions. Flat areas and missing directions use the tone of the cell.
-- Choose **Ordered Bayer** for a repeating screen, **Floyd–Steinberg** for smooth gradients, or **Atkinson** for stronger contrast. **Off** removes dithering. **Medium default** restores the medium's original pattern.
-- Under **Palette**, choose **Gradient** to set separate colours for shadows, midtones, and highlights.
+- In **Adjust**, open **Characters, edges & dithering**. Pick a character set to preview it immediately. Edit **Custom characters** from light to dense using 2 to 95 printable ASCII characters. Spaces count. **Reset characters** restores the standard set.
+- Raise **Edge emphasis** to separate tones along boundaries. Turn on **Follow contours** to trace strong edges. Include `-`, `|`, `/`, and `\` in a custom set for all four directions. Flat areas and missing directions use the tone of the cell.
+- For dithering, choose **Grid** (Ordered Bayer), **Fine grain** (Floyd–Steinberg), or **Bold grain** (Atkinson). **Off** removes dithering. **Medium default** restores the medium's original pattern.
+- Under **Palette**, choose **Gradient**. Pick a swatch, then adjust shadows, midtones, and highlights individually. **Undo** reverses a swatch change in one step.
 - **Pin A** remembers a version. Make another edit and use **A/B** to swap between them. Hold **Original** or the O key to see the source. Scroll over the artwork to zoom around the pointer. Drag to pan while zoomed, or hold Space and drag. Double-click to zoom in or fit. Double-click a slider or press Alt+Home while focused to reset that value.
 - **Undo** and **Redo** track up to 64 edits. One slider drag counts as one edit. Use Ctrl or Command with Z, adding Shift to redo.
-- **Save recipe** stores one set of settings per style in this browser, including columns. **Apply recipe** restores it on another image. Opening an image keeps the active settings and clears the previous image's history, comparison and inactive style edits.
+- Under **Adjust**, enter a name and choose **Save look**. The browser stores the column count, characters, palette, and dithering with the look. Choose a saved look and select **Apply** to reuse it. Older per-style quick saves appear in the same list.
 
-Under **Adjust → Named recipes**, enter a name and choose **Save current** to keep several variations of a style. Choose a name and **Apply** to reuse it on the current image. Each recipe includes the column count, character choices, palette and dithering. Named recipes stay in this browser and are separate from the quick save for each style.
+Opening an image keeps the active settings and clears the previous image's history, comparison, and inactive style edits.
 
 ## Print studio
 
@@ -156,9 +156,9 @@ The **Library** reads pictures in the background while you keep working in the e
 
 A single image dropped on the canvas opens in the editor. Drop it onto **Add to Library** or the **Library** button to save it without replacing your work. Everything pasted or dropped inside the Library stays there until you select it. A picture that arrives twice is kept once, whether the address matches or the file does.
 
-Pick a style under **Preview as** to see every picture in the Library with it. Click a picture to open it in the editor with that style. Thumbnails use up to 72 columns for built-in styles and 120 for current or named recipes. **Cancel** stops the reading, **Retry** takes up the failed and cancelled pictures again, and **Undo** brings back the last removal or **Clear all**.
+Pick a style or saved look under **Preview as** to see every picture in the Library with it. Click a picture to open it in the editor with that style. Thumbnails use up to 72 columns for built-in styles and 120 for the current look or saved looks. **Cancel** stops the reading, **Retry** takes up the failed and cancelled pictures again, and **Undo** brings back the last removal or **Clear all**.
 
-For a batch, choose **Select**, then click individual pictures or **Select all**. Under **Export as**, choose the current style, a built-in style or a named recipe. **Export PNGs (.zip)** renders each selected picture at the full recipe column count with a 3200-pixel long-edge target. It leaves your editor image alone. The ZIP limit is 256 MiB. If a file cannot be decoded, deselect it and retry. Cancelling discards the unfinished ZIP.
+For a batch, choose **Export multiple**, then click individual pictures or **Select all**. Under **Export as**, choose the current style, a built-in style or a saved look. **Export PNGs (.zip)** renders each selected picture at the full recipe column count with a 3200-pixel long-edge target. It leaves your editor image alone. The ZIP limit is 256 MiB. If a file cannot be decoded, deselect it and retry. Cancelling discards the unfinished ZIP. **Exit selection** returns to editing individual pictures.
 
 The Library is saved in this browser and is still there after a reload. Links that were waiting continue. Files that had not been read yet need adding again.
 

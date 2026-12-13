@@ -154,6 +154,8 @@ pub fn install(tx: Sender<Job>, ctx: egui::Context) {
     });
 
     let post = send.clone();
+    let ramp = doc.get_element_by_id("ca-ramp").and_then(|e| e.dyn_into::<HtmlInputElement>().ok());
+    let ramp_error = doc.get_element_by_id("ca-ramp-error");
     listen(&root, "click", move |event| {
         let Some(target) = event.target().and_then(|t| t.dyn_into::<Element>().ok()) else { return };
         let Ok(Some(button)) = target.closest("button[name]") else { return };
@@ -163,6 +165,14 @@ pub fn install(tx: Sender<Job>, ctx: egui::Context) {
             return;
         }
         let name = button.get_attribute("name").unwrap_or_default();
+        if name == "ramp" {
+            // A reset or reselect can leave settings unchanged after invalid input.
+            if let Some(field) = &ramp {
+                field.set_value(&button.get_attribute("value").unwrap_or_default());
+                set_attr(field, "aria-invalid", "false");
+                if let Some(error) = &ramp_error { set_text(error, ""); }
+            }
+        }
         if name == "open" {
             // Opened here, inside the click, or the browser blocks the picker.
             crate::click_still_input();
@@ -325,21 +335,6 @@ fn write(doc: &Document, old: Option<&View>, view: &View, edited: &[String]) {
     if let Some(el) = by_id("ca-edited") {
         set_flag(&el, "data-custom", view.custom);
     }
-    let saved = view.recipe == Some(view.settings);
-    if let Some(el) = by_id("ca-save-recipe") {
-        set_text(&el, if saved { "Saved" } else if view.recipe.is_some() { "Update recipe" } else { "Save recipe" });
-        set_attr(&el, "aria-disabled", if saved { "true" } else { "false" });
-    }
-    if let Some(el) = by_id("ca-apply-recipe") {
-        set_flag(&el, "disabled", view.recipe.is_none() || saved);
-    }
-    if let Some(el) = by_id("ca-recipe-state") {
-        let note = match view.recipe {
-            Some(s) => format!("{} recipe saved here · {} columns", view.style.name(), s.cols),
-            None => "One quick save per style. Use Named recipes for more.".into(),
-        };
-        set_text(&el, &note);
-    }
     let options = format!("{} options", view.style.name());
     if let Some(el) = by_id("ca-options-label") {
         set_text(&el, if view.custom { "Adjust •" } else { "Adjust" });
@@ -359,6 +354,15 @@ fn write(doc: &Document, old: Option<&View>, view: &View, edited: &[String]) {
     }
 
     let medium = crate::ascii::Look::ALL.iter().position(|m| *m == view.settings.look);
+    if let Some(help) = by_id("ca-dither-help") {
+        let method = view.settings.dither;
+        let note = match method {
+            Dither::Default => "Use the texture of the selected medium.".into(),
+            Dither::Off => "Keep tones smooth without a pattern.".into(),
+            _ => format!("Algorithm: {}", method.name()),
+        };
+        set_text(&help, &note);
+    }
     let dither = Dither::ALL.iter().position(|&m| m == view.settings.dither);
     for (name, chosen) in [("medium", medium), ("mark", view.mark), ("colour", view.colour), ("dither", dither)] {
         for radio in all(&format!("input[name=\"{name}\"]")).into_iter().filter_map(|e| e.dyn_into::<HtmlInputElement>().ok()) {
@@ -375,14 +379,18 @@ fn write(doc: &Document, old: Option<&View>, view: &View, edited: &[String]) {
             let missing = view.settings.custom_ramp.as_ref()
                 .is_some_and(|r| !r.text().contains(['-', '|', '/', '\\']));
             set_text(&help, if missing {
-                "This set has no line characters. Add - | / or \\ to trace edges."
+                "This set has no line characters. Choose Lines to trace edges."
             } else {
-                "Trace strong edges with - | / \\ in Chars. Custom sets only use the directions you include."
+                "Use Lines for all four directions, or add - | / and \\ to your own set."
             });
         }
     }
     if let Some(field) = by_id("ca-ramp").and_then(|e| e.dyn_into::<HtmlInputElement>().ok()) {
         let value = view.settings.custom_ramp.as_ref().map_or("", GlyphRamp::text);
+        for button in all("button[name=ramp][aria-pressed]") {
+            let selected = button.get_attribute("value").as_deref() == Some(value);
+            set_attr(&button, "aria-pressed", if selected { "true" } else { "false" });
+        }
         let changed = old.is_none_or(|o| o.settings != view.settings || o.style != view.style);
         if changed && active.as_ref() != Some(field.unchecked_ref::<Element>()) {
             if field.value() != value { field.set_value(value); }
@@ -392,6 +400,9 @@ fn write(doc: &Document, old: Option<&View>, view: &View, edited: &[String]) {
     }
     if let Some(el) = by_id("ca-gradient") {
         set_flag(&el, "hidden", view.settings.color_kind != ColorKind::Gradient);
+        for (button, (_, stops)) in all("button[name=gradient]").into_iter().zip(super::GRADIENTS) {
+            set_attr(&button, "aria-pressed", if view.settings.gradient == stops { "true" } else { "false" });
+        }
         let colours = view.settings.gradient.map(super::hex);
         for (name, value) in STOPS.into_iter().zip(&colours) {
             if let Some(field) = el.query_selector(&format!("input[name={name}]")).ok().flatten()

@@ -1,6 +1,8 @@
 // A named recipe is one opaque editor string. Each name owns a separate key
 // so saving in another tab cannot replace the whole collection or a quick save.
 const PREFIX = "cosmic.named-recipe.";
+const QUICK = "cosmic-archive.recipe.";
+const isLook = key => key.startsWith(PREFIX) || key.startsWith(QUICK);
 const editor = document.getElementById("ca-studio");
 
 export function applyRecipe(recipe) {
@@ -9,7 +11,7 @@ export function applyRecipe(recipe) {
 
 export function libraryRecipe(value, thumbnail = false) {
   const api = window.wasmBindings;
-  if (value.startsWith(PREFIX)) return api.studio_canonical(localStorage.getItem(value));
+  if (isLook(value)) return api.studio_canonical(localStorage.getItem(value));
   if (!value || value === "editor") return api.studio_canonical(editor.dataset.recipe);
   const columns = document.getElementById("ca-columns").valueAsNumber;
   return api.studio_recipe(Number(value), thumbnail ? Math.min(columns, 72) : columns);
@@ -17,59 +19,70 @@ export function libraryRecipe(value, thumbnail = false) {
 
 export function connectRecipes(styleField) {
   const group = document.createElement("optgroup");
-  group.label = "Named recipes";
+  group.label = "Saved looks";
   styleField.append(group);
 
-  const details = document.createElement("details");
-  details.id = "ca-recipes";
-  details.className = "ca-advanced";
-  details.innerHTML = `
-    <summary>Named recipes</summary>
+  const fieldset = document.createElement("fieldset");
+  fieldset.id = "ca-recipes";
+  fieldset.className = "ca-group";
+  fieldset.innerHTML = `
+    <legend>Saved looks</legend>
     <div>
       <form>
-        <input id="ca-recipe-name" aria-label="Recipe name" placeholder="Recipe name" maxlength="60" autocomplete="off" required>
-        <button class="ca-secondary" id="ca-recipe-save" type="submit">Save current</button>
+        <input id="ca-recipe-name" aria-label="Look name" placeholder="Look name" maxlength="60" autocomplete="off" required>
+        <button class="ca-secondary" id="ca-recipe-save" type="submit">Save look</button>
       </form>
-      <select id="ca-recipe-list" aria-label="Named recipe" hidden></select>
       <div hidden>
+        <select id="ca-recipe-list" aria-label="Saved look"></select>
         <button class="ca-secondary" id="ca-recipe-apply" type="button">Apply</button>
         <button class="ca-secondary" id="ca-recipe-remove" type="button">Remove</button>
       </div>
       <p role="status" class="ca-help"></p>
     </div>`;
-  const input = details.querySelector("input"), list = details.querySelector("select");
-  const status = details.querySelector("[role=status]");
+  const input = fieldset.querySelector("input"), list = fieldset.querySelector("select");
+  const status = fieldset.querySelector("[role=status]");
 
   function refresh(selected = list.value) {
     const previous = styleField.value;
-    const keys = [];
+    const looks = new Map();
     let damaged = false;
     try {
-      for (const key of Object.keys(localStorage).filter(key => key.startsWith(PREFIX)).sort()) {
-        try { libraryRecipe(key); keys.push(key); } catch { damaged = true; }
+      for (const key of Object.keys(localStorage).filter(isLook).sort()) {
+        try {
+          const recipe = libraryRecipe(key);
+          if (key.startsWith(QUICK)) {
+            const slug = recipe.split("|")[1];
+            if (key !== QUICK + slug) { damaged = true; continue; }
+            const name = panel.querySelector(`[data-glyph="${slug}"] .ca-name`).textContent;
+            looks.set(key, `${name} (quick save)`);
+          } else {
+            looks.set(key, key.slice(PREFIX.length));
+          }
+        } catch { damaged = true; }
       }
     } catch {
-      status.textContent = "Allow local storage to save recipes in this browser.";
+      status.textContent = "Allow local storage to save looks in this browser.";
       return;
     }
-    const options = () => keys.map(key => new Option(key.slice(PREFIX.length), key));
+    const options = () => Array.from(looks, ([key, name]) => new Option(name, key));
     list.replaceChildren(...options());
-    if (keys.includes(selected)) list.value = selected;
-    list.hidden = list.nextElementSibling.hidden = !keys.length;
+    if (looks.has(selected)) list.value = selected;
+    list.parentElement.hidden = !looks.size;
+    list.onchange();
     group.replaceChildren(...options());
-    group.hidden = !keys.length;
-    if (previous.startsWith(PREFIX)) {
-      styleField.value = keys.includes(previous) ? previous : "editor";
+    group.hidden = !looks.size;
+    if (isLook(previous)) {
+      styleField.value = looks.has(previous) ? previous : "editor";
       styleField.dispatchEvent(new Event("change"));
     }
-    status.textContent = damaged ? "Some recipes could not be read." : "Save multiple recipes per style in this browser.";
+    status.textContent = damaged ? "Some looks could not be read." : "";
   }
 
-  details.querySelector("form").onsubmit = event => {
+  fieldset.querySelector("form").onsubmit = event => {
     event.preventDefault();
     const name = input.value.trim().normalize("NFC"), key = PREFIX + name;
     if (!name) {
-      status.textContent = "Enter a recipe name.";
+      status.textContent = "Enter a look name.";
       return input.focus();
     }
     try {
@@ -86,36 +99,39 @@ export function connectRecipes(styleField) {
       status.textContent = "Could not save. Check browser storage and try again.";
     }
   };
-  details.querySelector("#ca-recipe-apply").onclick = () => {
+  fieldset.querySelector("#ca-recipe-apply").onclick = () => {
     try {
       applyRecipe(libraryRecipe(list.value));
       status.textContent = `Applied “${list.selectedOptions[0].text}”.`;
     } catch {
-      status.textContent = "Could not apply this recipe.";
+      status.textContent = "Could not apply this look.";
     }
   };
-  details.querySelector("#ca-recipe-remove").onclick = () => {
+  const remove = fieldset.querySelector("#ca-recipe-remove");
+  list.onchange = () => { remove.hidden = list.value.startsWith(QUICK); };
+  remove.onclick = () => {
+    if (!list.value.startsWith(PREFIX)) return;
     const key = list.value, name = list.selectedOptions[0].text;
-    if (!confirm(`Remove “${name}” from saved recipes?`)) return;
+    if (!confirm(`Remove “${name}” from saved looks?`)) return;
     try {
       localStorage.removeItem(key);
       refresh();
       status.textContent = `Removed “${name}”.`;
-      (list.hidden ? input : list).focus();
+      (list.parentElement.hidden ? input : list).focus();
     } catch {
-      status.textContent = "Could not remove this recipe.";
+      status.textContent = "Could not remove this look.";
     }
   };
 
   const panel = document.getElementById("ca-panel");
   function mount() {
-    const quick = panel.querySelector("#ca-save-recipe");
-    if (!quick || !window.wasmBindings || details.isConnected) return;
+    const slot = panel.querySelector("#ca-looks");
+    if (!slot || !window.wasmBindings || fieldset.isConnected) return;
     observer.disconnect();
-    (panel.querySelector("#ca-recipe-state") ?? quick.parentElement).after(details);
+    slot.append(fieldset);
     refresh();
     window.addEventListener("storage", event => {
-      if (!event.key || event.key.startsWith(PREFIX)) refresh();
+      if (!event.key || isLook(event.key)) refresh();
     });
   }
   const observer = new MutationObserver(mount);

@@ -17,7 +17,7 @@ async function run(browser) {
   const waitRecipe = value => page.waitForFunction(value => document.querySelector("#ca-studio").dataset.recipe === value, value);
   const openRecipes = async () => {
     await page.click(".ca-more");
-    if (!await page.isVisible("#ca-recipe-name")) await page.click("#ca-recipes summary");
+    await page.waitForSelector("#ca-recipe-name");
   };
   const save = async name => {
     await page.fill("#ca-recipe-name", name);
@@ -27,8 +27,13 @@ async function run(browser) {
   await page.goto("https://archive.test");
   await page.waitForSelector("#ca-studio[data-recipe]:enabled");
   const first = await recipe();
+  const quickKey = "cosmic-archive.recipe." + first.split("|")[1];
+  await page.evaluate(([key, value]) => localStorage.setItem(key, value), [quickKey, first]);
+  await page.reload();
+  await page.waitForSelector("#ca-studio[data-recipe]:enabled");
   await openRecipes();
-  await page.click("#ca-save-recipe");
+  assert.equal(await page.getByRole("button", {name:"Save look"}).count(), 1);
+  assert.equal(await page.inputValue("#ca-recipe-list"), quickKey);
   await save("Original");
   await page.keyboard.press("Escape");
   const cols = await page.inputValue("#ca-columns") === "166" ? "170" : "166";
@@ -55,14 +60,18 @@ async function run(browser) {
   await page.keyboard.press("Escape");
   await openRecipes();
   await save("High detail");
-  assert(await page.isEnabled("#ca-apply-recipe"), "named save preserved quick save");
+  await page.selectOption("#ca-recipe-list", quickKey);
+  assert(!await page.isVisible("#ca-recipe-remove"));
+  await page.click("#ca-recipe-apply");
+  await waitRecipe(first);
+  assert.equal(await page.evaluate(key => localStorage.getItem(key), quickKey), first);
   await page.reload();
   await page.waitForSelector("#ca-studio[data-recipe]:enabled");
   const initial = await recipe();
   const name = initial === second ? "Original" : "High detail";
   const target = initial === second ? first : second;
   await openRecipes();
-  assert.equal(await page.locator("#ca-recipe-list option").count(), 2);
+  assert.equal(await page.locator("#ca-recipe-list option").count(), 3);
   await page.selectOption("#ca-recipe-list", {label:name});
   const layout = await page.getAttribute("#ca-studio", "data-layout");
   await page.click("#ca-recipe-apply");
@@ -75,13 +84,13 @@ async function run(browser) {
   await page.selectOption("#ca-recipe-list", {label:"Original"});
   page.once("dialog", dialog => dialog.dismiss());
   await page.click("#ca-recipe-remove");
-  assert.equal(await page.locator("#ca-recipe-list option").count(), 2);
+  assert.equal(await page.locator("#ca-recipe-list option").count(), 3);
   page.once("dialog", dialog => dialog.accept());
   await page.click("#ca-recipe-remove");
   await page.keyboard.press("Escape");
   await page.reload();
   await page.waitForSelector("#ca-studio[data-recipe]:enabled");
-  assert.equal(await page.locator("#ca-recipe-list option").count(), 1);
+  assert.equal(await page.locator("#ca-recipe-list option").count(), 2);
   console.log("Named variations, quick save, reload, apply, undo and confirmed removal passed.");
   const source = await page.getAttribute("#ca-studio", "data-source");
   const current = await recipe();
@@ -114,7 +123,10 @@ async function run(browser) {
   })));
   const cards = page.locator('#inbox-sheet [data-state=ready] .inbox-open');
   await cards.nth(1).waitFor();
-  await page.click("#inbox-select");
+  await page.getByRole("button", {name:"Export multiple"}).click();
+  assert(await page.getByRole("button", {name:"Exit selection"}).isVisible());
+  assert(await page.isDisabled("#inbox-export"));
+  assert.equal(await page.locator('#inbox-style optgroup[label="Saved looks"] option').count(), 2);
   await page.waitForSelector(".inbox-open[aria-pressed=false]");
   assert.equal(await page.inputValue("#inbox-style"), "editor");
   await cards.first().press("Space");
@@ -173,7 +185,7 @@ with zipfile.ZipFile(sys.argv[1]) as archive:
   assert.equal(downloads.length, 3, "no partial ZIP on failure");
   assert.equal(await page.getAttribute("#ca-studio", "data-source"), source);
   assert.equal(await recipe(), current);
-  await page.click("#inbox-select");
+  await page.getByRole("button", {name:"Exit selection"}).click();
   await page.waitForSelector(".inbox-open:not([aria-pressed])");
   await cards.last().click();
   await page.waitForSelector("#inbox", {state:"hidden"});

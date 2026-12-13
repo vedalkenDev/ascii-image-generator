@@ -60,11 +60,11 @@ async function run(browser) {
   await saved();
   await page.click("#studio #save");
   await page.getByText("Edition saved in this browser.").waitFor();
-  await page.click("#studio [aria-label=Library]");
+  await page.click("#ca-inbox");
   await page.getByRole("button",{name:"Duplicate"}).click();
   await page.getByRole("button",{name:"First print copy"}).waitFor();
-  await page.getByRole("button",{name:"Back to Studio"}).click();
-  await page.click("#back");
+  await page.getByRole("button",{name:"Back to editor"}).click();
+  await page.click("#ca-studio");
 
   await library();
   await tab("looks");

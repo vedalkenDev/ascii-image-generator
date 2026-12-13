@@ -54,8 +54,8 @@ fn document() -> Option<Document> {
     web_sys::window()?.document()
 }
 
-fn listen(target: &Element, event: &str, handler: impl FnMut(Event) + 'static) {
-    let closure = Closure::<dyn FnMut(Event)>::new(handler);
+fn listen(target: &Element, event: &str, handler: impl Fn(Event) + 'static) {
+    let closure = Closure::<dyn Fn(Event)>::new(handler);
     let _ = target.add_event_listener_with_callback(event, closure.as_ref().unchecked_ref());
     closure.forget();
 }

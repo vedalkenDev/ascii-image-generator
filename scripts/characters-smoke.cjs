@@ -43,7 +43,6 @@ async function check(browser, dist) {
   await click("#ca-directional");
   await click("#ca-ramp-reset");
   assert.equal(await ramp.inputValue(), "");
-  await click("#ca-reset");
   await applied(original);
   await ramp.fill("☃");
   await page.waitForSelector('#ca-ramp[aria-invalid="true"]');

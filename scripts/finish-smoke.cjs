@@ -39,6 +39,9 @@ async function run(browser) {
   const start=Date.now();
   await p.locator("#still-input").setInputFiles(path.resolve("sample.png"));
   await p.waitForSelector('#ca-studio[data-name="sample.png"]');
+  await p.fill("#ca-columns-number","500");
+  await p.press("#ca-columns-number","Enter");
+  await p.waitForFunction(()=>document.querySelector("#ca-columns").value==="500");
   await click('[data-glyph="stipple"]');
   await p.waitForFunction(()=>document.querySelector("#ca-state").textContent.includes("Stipple"));
   await click(".ca-caret");
@@ -101,9 +104,10 @@ async function run(browser) {
   }
   await p.keyboard.press("Escape");
   const range=p.locator("#ca-columns");
+  const beforeDetail=Number(await range.inputValue());
   await range.focus();
   await p.keyboard.press("ArrowLeft");
-  await p.waitForFunction(()=>document.querySelector("#ca-columns-number").value==="499");
+  await p.waitForFunction(n=>Number(document.querySelector("#ca-columns-number").value)===n-1,beforeDetail);
   await p.keyboard.press("Alt+Home");
   await p.waitForFunction(()=>document.querySelector("#ca-columns-number").value==="500");
   await range.dblclick({position:{x:18,y:10}});

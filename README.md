@@ -44,11 +44,11 @@ A paid Apple Developer ID and notarization would remove that dialog. This repo d
 
 ## Working in the web editor
 
-Try the controls on the opening planet, or drop in your own image. **Suggest** uses the image's light, colour and edges to choose a starting point locally. Undo takes you back.
+Try the controls on Alpenglow, the opening mountain landscape, or drop in your own image. **Suggest** uses the image's light, colour and edges to choose a starting point locally. Undo takes you back.
 
-- **Columns** starts at 500 and accepts 16–700. Switch styles freely. Each remembers its edits while sharing the current column count. For extremely tall images the editor reduces the working grid to fit memory and export limits. The status shows the actual grid.
-- **Adjust** lets you combine a medium and palette, change brightness, contrast and grain, and tune the current medium. For example, try Terminal with Dots. **Reset** restores the style and keeps the column count.
-- In **Adjust**, open **Characters, edges & dithering**. Pick a character set to preview it immediately. Edit **Custom characters** from light to dense using 2 to 95 printable ASCII characters. Spaces count. **Reset characters** restores the standard set.
+- **Detail** starts on **Auto**, fitting the character count to the displayed image. Move the slider or enter 16–700 columns to lock the value. Select **Auto** to follow the screen size again. Switch styles freely. Each remembers its edits while sharing the current column count. For extremely tall images the editor reduces the working grid to fit memory and export limits. The status shows the actual grid.
+- **Adjust** groups controls under **Shape**, **Colour**, **Light** and **Texture**. For example, try Terminal with Dots. **Reset** restores the style and keeps the column count.
+- In **Adjust → Shape**, choose **Chars** under **Mark** and open **Characters**. Pick a character set to preview it immediately. Edit **Custom characters** from light to dense using 2 to 95 printable ASCII characters. Spaces count. **Reset characters** restores the standard set.
 - Raise **Edge emphasis** to separate tones along boundaries. Turn on **Follow contours** to trace strong edges. Include `-`, `|`, `/`, and `\` in a custom set for all four directions. Flat areas and missing directions use the tone of the cell.
 - For dithering, choose **Grid** (Ordered Bayer), **Fine grain** (Floyd–Steinberg), or **Bold grain** (Atkinson). **Off** removes dithering. **Medium default** restores the medium's original pattern.
 - Under **Palette**, choose **Gradient**. Pick a swatch, then adjust shadows, midtones, and highlights individually. **Undo** reverses a swatch change in one step.

@@ -45,7 +45,7 @@ async function draw() {
     if (current !== revision || style.recipe !== recipe) return;
     tile.width = bitmap.width;
     tile.height = bitmap.height;
-    ctx.drawImage(bitmap, 0, 0, w, h);
+    ctx.drawImage(bitmap, 0, 0);
     const img = new Image();
     img.className = "ca-glyph";
     img.alt = "";
@@ -94,5 +94,11 @@ function refresh() {
 
 new MutationObserver(refresh).observe(editor, {attributeFilter:["data-source","data-recipe","disabled"]});
 window.addEventListener("TrunkApplicationStarted", refresh, {once:true});
-document.addEventListener("close", () => schedule(100), true);
+document.addEventListener("close", () => {
+  // Studio and Library can stop the shared worker mid-preview.
+  for (const style of styles) {
+    if (style.glyph.isConnected) style.drawn = null;
+  }
+  schedule(100);
+}, true);
 refresh();

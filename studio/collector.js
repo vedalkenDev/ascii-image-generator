@@ -23,7 +23,7 @@ menu.innerHTML = `
     <strong id="ca-picker-title">Pick from Pinterest or Cosmos</strong>
     <small>Drag this link to your bookmarks bar once.</small>
     <a id="ca-picker" draggable="true">Pick for ASCII</a>
-    <small>On either site, click the bookmark, then the picture. ASCII opens it in a new tab.</small>
+    <small>On either site, click the bookmark, then the picture. The first opens in ASCII. Later ones wait in your Library.</small>
     <button type="button" id="ca-picker-copy">Copy code instead</button>
     <small role="status"></small>
   </section>

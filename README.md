@@ -129,7 +129,10 @@ Set it up once. Show your bookmarks bar (**⌘⇧B** or **Ctrl+Shift+B**), open 
 Then, on Pinterest or Cosmos:
 
 1. Click the **Pick for ASCII** bookmark. The picture under the pointer gets an outline.
-2. Click the picture. It opens in the editor in a new tab.
+2. Click the picture. The first one opens in the editor.
+3. Keep picking. Later pictures go to the **Library** and leave your artwork alone.
+
+Every picture goes to one editor tab. An editor you already have open is used, and the tab the bookmark opens closes by itself. If none is open, that tab becomes the editor. With several open, the one open longest takes the pictures, and the next takes over when you close it. After you reload the editor, the next picture opens in it again. While the Library or another dialog is open, or a picture is still loading, even the first one goes to the Library. If an open editor does not answer within about three seconds, the new tab takes over.
 
 Until you pick, clicks do not reach the page, so covering buttons and links do nothing. **Esc** cancels. The bookmark runs only when you click it and passes only the picture's address to the editor. It opens the editor address you dragged it from, so set it up again if that address changes.
 

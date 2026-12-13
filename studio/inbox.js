@@ -4,8 +4,9 @@ import { summary } from "./collections.js";
 import { canWatch, createWatch, readPaste } from "./clipboard.js";
 import { createCollector } from "./collector.js";
 import { store } from "./inbox-store.js";
-import { cancelImport, deliver } from "./import.js";
+import { cancelImport, deliver, notice, openPick, takePick } from "./import.js";
 import { direct, entries, listedEntries } from "./intake.js";
+import { joinPicks } from "./pick-session.js";
 import { prepare } from "./pictures.js";
 import { createPreviews } from "./previews.js";
 import { LIMITS, Queue } from "./queue.js";
@@ -326,6 +327,15 @@ window.addEventListener("ca-inbox", ({detail}) => {
   show();
   if (detail.entries.length || detail.collections.length || detail.skipped) receive(detail);
   else say("That held no picture or link.");
+});
+
+// Pictures chosen with the bookmark. The first opens in the editor, the rest
+// wait here without getting in the way.
+joinPicks(takePick(), {
+  accept(url) {
+    if (!openPick(url)) receive(entries({files:[], pictures:[[url]], links:[]}));
+  },
+  left: () => notice("Your picture went to the ASCII tab that was already open. You can close this one."),
 });
 
 toolbar.addEventListener("click", show);

@@ -164,14 +164,25 @@ close.addEventListener("click", cancelImport);
 
 // Any page can open the editor with a fragment, so only the two image hosts the
 // bookmark reads from count. The fragment goes first: a reload should not
-// import the picture again.
-function takePick() {
+// import the picture again. Returns the picture's address, or "".
+export function takePick() {
   const raw = location.hash.match(/^#ascii-pick=(.*)$/)?.[1];
-  if (raw === undefined) return;
+  if (raw === undefined) return "";
   history.replaceState(history.state, "", location.pathname + location.search);
   let url = "";
   try { url = sitePicture(decodeURIComponent(raw)); } catch {} // Broken escapes.
-  if (url) run(plan({file:null, pictures:[[url]], links:[]}));
-  else notice("That link does not hold a Pinterest or Cosmos picture.");
+  if (!url) notice("That link does not hold a Pinterest or Cosmos picture.");
+  return url;
 }
-takePick();
+
+let picked = false;
+
+// Opens the first pick since the page loaded. Returns false for every later
+// one, and while something else has the editor: those belong in the Library.
+export function openPick(url) {
+  const first = !picked;
+  picked = true;
+  if (!first || active || document.querySelector("dialog[open]")) return false;
+  run(plan({file:null, pictures:[[url]], links:[]}));
+  return true;
+}

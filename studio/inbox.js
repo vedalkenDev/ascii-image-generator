@@ -9,6 +9,7 @@ import { direct, entries, listedEntries } from "./intake.js";
 import { connectPicks } from "./pick-session.js";
 import { prepare } from "./pictures.js";
 import { createPreviews } from "./previews.js";
+import { applyRecipe, connectRecipes, libraryRecipe } from "./recipes.js";
 import { LIMITS, Queue } from "./queue.js";
 import { Explained, SITE, firstPicture, readCollection } from "./resolve.js";
 
@@ -88,22 +89,17 @@ function say(words, {undo = false} = {}) {
   draw();
 }
 
-// The chosen style at the editor's own number of columns, or "" for photos.
-function styleOf() {
-  const api = window.wasmBindings, {recipe = ""} = document.getElementById("ca-studio").dataset;
-  if (!api || styleField.value === "") return "";
-  if (styleField.value === "editor" && recipe) return recipe;
-  return api.studio_recipe(Number(styleField.value) || 0, Number(recipe.split("|")[2]) || 120);
-}
-
-// A tile is too small for the editor's columns: the characters would blur
-// into stripes. The sheet shows the same style with fewer of them.
-const TILE_COLUMNS = 72;
+connectRecipes(styleField);
 
 function showPreviews() {
-  const fields = styleOf().split("|");
-  if (fields.length > 2) fields[2] = Math.min(Number(fields[2]) || TILE_COLUMNS, TILE_COLUMNS);
-  previews.show(fields.join("|"));
+  // The renderer already caps small proofs for opaque editor and saved recipes.
+  const style = styleField.value;
+  try {
+    previews.show(style && window.wasmBindings ? libraryRecipe(style, true) : "");
+  } catch {
+    previews.show("");
+    say("That style is unavailable. Choose another to preview.");
+  }
 }
 
 // --- cards ---
@@ -457,12 +453,10 @@ async function edit(id) {
   for (const other of cards.values()) other.removeAttribute("data-opening");
   card.setAttribute("data-opening", "");
   try {
+    const recipe = styleField.value && styleField.value !== "editor" ? libraryRecipe(styleField.value) : "";
     await deliver(item.blob, item.name, {signal:own.signal});
-    const recipe = styleOf();
-    if (recipe && styleField.value !== "editor") {
-      window.wasmBindings.studio_apply(recipe, document.getElementById("ca-studio").dataset.layout ?? "", "", new Uint8Array(), 0, 0);
-    }
     if (opening === own) {
+      if (recipe) applyRecipe(recipe);
       sheet.querySelector("[aria-current]")?.removeAttribute("aria-current");
       const selected = card.querySelector(".inbox-open");
       selected.dataset.file = item.name;

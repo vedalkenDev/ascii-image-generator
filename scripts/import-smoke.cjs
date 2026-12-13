@@ -107,31 +107,108 @@ async function collector(page, {generation, pin, errors}) {
 
 // Exercise the generated bookmark against a covered image with a different
 // page preview. Real browser input must select the image without hitting Save.
-async function picker(page, pin) {
+// Every pick has to end up in one editor tab.
+async function picker(page, {generation, pin, cosmos, origin}) {
+  const context = page.context();
   const link = await page.locator("#ca-picker").getAttribute("href");
   assert(link.startsWith("javascript:"));
-  const source = await page.context().newPage();
+  const source = await context.newPage();
   await source.route("https://www.pinterest.com/pin/123/", route => route.fulfill({
     contentType:"text/html", body:`
       <meta property="og:image" content="https://i.pinimg.com/wrong.jpg">
       <img style="pointer-events:none;width:300px;height:200px" src="${pin}">
+      <img style="position:absolute;top:300px;left:8px;width:300px;height:200px" src="${cosmos}">
       <button style="position:absolute;top:20px;left:20px" onclick="window.saved=true">Save</button>`
   }));
   await source.goto("https://www.pinterest.com/pin/123/");
   const activate = () => source.evaluate(decodeURIComponent(link.slice("javascript:".length)));
+  const PIN = [35,30], COSMOS = [100,400];
+  const pick = async at => {
+    await activate();
+    const [tab] = await Promise.all([context.waitForEvent("page",{timeout:5000}), source.mouse.click(...at)]);
+    return tab;
+  };
+  // The tab the bookmark opens hands its picture over and closes.
+  const forwarded = async at => {
+    const open = context.pages().length, tab = await pick(at);
+    if (!tab.isClosed()) await tab.waitForEvent("close",{timeout:10000});
+    assert.equal(context.pages().length, open);
+  };
+  const shows = (editor, name) => editor.waitForFunction(name => document.querySelector("#ca-studio")?.dataset.name === name, name);
+  const collected = (editor, count) => editor.waitForFunction(count =>
+    document.querySelector("#ca-inbox b").textContent === String(count) && !document.querySelector("#ca-inbox[data-busy]"), count);
+  const library = page.locator("#inbox");
+  const visit = async () => {
+    await page.goto(origin);
+    await page.waitForSelector("#ca-studio[data-source]:enabled");
+  };
+
   await activate();
   await source.keyboard.press("Escape");
   await source.click("button");
   assert(await source.evaluate(() => window.saved));
   await source.evaluate(() => window.saved = false);
-  await activate();
-  const [editor] = await Promise.all([page.context().waitForEvent("page",{timeout:5000}), source.mouse.click(35,30)]);
+
+  await forwarded(PIN);
   assert(!await source.evaluate(() => window.saved));
-  await editor.waitForFunction(() => document.querySelector("#ca-studio")?.dataset.name === "abcdef.jpg");
-  assert.equal(new URL(editor.url()).hash, "");
-  await editor.close();
+  await shows(page, "abcdef.jpg");
+  const opened = await generation();
+  await forwarded(COSMOS);
+  await collected(page, 1);
+  assert(!await library.isVisible());
+  assert.equal(await generation(), opened);
+  await page.click("#ca-inbox");
+  await page.click("#inbox-clear");
+  await page.waitForSelector("#inbox-empty:visible");
+
+  // After a reload the first pick may open again, but not over a dialog.
+  await visit();
+  const untouched = await generation();
+  await page.click("#ca-inbox");
+  await forwarded(PIN);
+  await page.waitForSelector("#inbox-sheet [data-state=ready]");
+  assert(await library.isVisible());
+  assert.equal(await generation(), untouched);
+  await page.click("#inbox-clear");
+  await page.waitForSelector("#inbox-empty:visible");
+  console.log("Picker ignored the Save overlay, released controls on Escape, reused the open editor and kept later pictures in the Library.");
+
+  // With no editor open, the new tab is the editor and stays one.
+  await page.goto("about:blank");
+  const cold = await pick(PIN);
+  await shows(cold, "abcdef.jpg");
+  assert.equal(new URL(cold.url()).hash, "");
+  await visit();
+  const standby = await generation();
+  await forwarded(COSMOS);
+  await collected(cold, 1);
+  assert.equal(await generation(), standby);
+  await cold.close();
+  await forwarded(PIN); // The next tab in line takes over.
+  await shows(page, "abcdef.jpg");
+  console.log("Picker cold start, one receiver among two editors and succession passed.");
+
+  // An editor too busy to answer loses its place, drops the picks it missed
+  // and queues again.
+  await visit();
+  const missed = await generation();
+  const hung = page.evaluate(() => { for (const until = Date.now() + 8000; Date.now() < until;); });
+  const fallback = await pick(PIN);
+  await shows(fallback, "abcdef.jpg");
+  await hung;
+  await forwarded(COSMOS);
+  await collected(fallback, 1);
+  assert.equal(await generation(), missed);
+  await fallback.click("#ca-inbox");
+  await fallback.click("#inbox-clear");
+  await fallback.waitForSelector("#inbox-empty:visible");
+  await fallback.close();
+  await forwarded(PIN);
+  await shows(page, "abcdef.jpg");
   await source.close();
-  console.log("Picker ignored the Save overlay, opened the selected image and released controls on Escape.");
+  await visit();
+  assert.equal(await page.locator("#ca-inbox b").isVisible(), false);
+  console.log("Picker fell back to its own tab once when the editor hung, and the editor took picks again afterwards.");
 }
 
 async function check(browser) {
@@ -153,7 +230,7 @@ async function check(browser) {
   page.on("pageerror", e => errors.push(e.message));
   const origin = "https://archive.test";
   const live = process.argv.includes("--live");
-  const pin = "https://i.pinimg.com/474x/aa/bb/cc/abcdef.jpg";
+  const pin = "https://i.pinimg.com/474x/aa/bb/cc/abcdef.jpg", cosmos = "https://cdn.cosmos.so/valid";
   // The collector is a window of its own, so this covers the whole context.
   await context.route("**/*", async route => {
     const url = new URL(route.request().url());
@@ -167,7 +244,7 @@ async function check(browser) {
     if (url.hostname === "r.jina.ai" && url.pathname.endsWith("/e/12345")) {
       return route.fulfill({headers, contentType:"text/html", body:'<meta content="https://cdn.cosmos.so/valid" property="og:image">'});
     }
-    if (url.href === "https://cdn.cosmos.so/valid" || url.href === pin) {
+    if (url.href === cosmos || url.href === pin) {
       return route.fulfill({headers, contentType:"image/png", body:fs.readFileSync("sample.png")});
     }
     if (url.hostname === "i.pinimg.com" && url.pathname.includes("originals")) {
@@ -317,7 +394,7 @@ async function check(browser) {
   await page.getByText(/Capture cancelled/).waitFor();
   assert.equal(await generation(),before);
   await page.click("#ca-import .ca-toast-close");
-  await picker(page, pin);
+  await picker(page, {generation, pin, cosmos, origin});
   await collector(page, {generation, pin, errors});
   assert.deepEqual(errors,[]);
   console.log("Decode fallback, supplied Pinterest URL, paste, Cosmos lookup, supersession, blocked drop and denied capture passed.");

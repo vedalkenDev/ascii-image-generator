@@ -58,14 +58,16 @@ export function connectRecipes(styleField) {
     list.hidden = list.nextElementSibling.hidden = !keys.length;
     group.replaceChildren(...options());
     group.hidden = !keys.length;
-    if (keys.includes(previous)) styleField.value = previous;
-    if (previous.startsWith(PREFIX)) styleField.dispatchEvent(new Event("change"));
+    if (previous.startsWith(PREFIX)) {
+      styleField.value = keys.includes(previous) ? previous : "editor";
+      styleField.dispatchEvent(new Event("change"));
+    }
     status.textContent = damaged ? "Some recipes could not be read." : "Save multiple recipes per style in this browser.";
   }
 
   details.querySelector("form").onsubmit = event => {
     event.preventDefault();
-    const name = input.value.trim(), key = PREFIX + name;
+    const name = input.value.trim().normalize("NFC"), key = PREFIX + name;
     if (!name) {
       status.textContent = "Enter a recipe name.";
       return input.focus();

@@ -3,7 +3,8 @@
 import { Explained, MAX_BYTES } from "./resolve.js";
 
 // The editor works at 2048 pixels, so larger copies would only fill the disk.
-const MAX_SIDE = 2048, KEEP_BYTES = 4 * 1024 * 1024, THUMB_SIDE = 512;
+export const MAX_SIDE = 2048;
+const KEEP_BYTES = 4 * 1024 * 1024, THUMB_SIDE = 512;
 const EDITOR_READS = new Set(["image/png", "image/jpeg", "image/webp", "image/gif", "image/bmp", "image/tiff", "image/svg+xml"]);
 
 // By content: servers often name the wrong type, or none.
@@ -52,6 +53,13 @@ function scaled(image, width, height, side) {
 
 const encoded = (canvas, type, quality) => new Promise((resolve, reject) =>
   canvas.toBlob(blob => blob ? resolve(blob) : reject(new Explained("That picture could not be saved.")), type, quality));
+
+// Only SVG needs a document to decode. Rasterize it once, at working size.
+export async function forWorker(blob) {
+  if (blob.type !== "image/svg+xml") return blob;
+  const image = await decodeVector(blob);
+  return encoded(scaled(image, image.naturalWidth || THUMB_SIDE, image.naturalHeight || THUMB_SIDE, MAX_SIDE), "image/png");
+}
 
 async function read(blob, signal) {
   if (blob.size > MAX_BYTES) throw new Explained("That picture is over 25 MB.");

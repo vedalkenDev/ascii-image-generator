@@ -1,4 +1,11 @@
 export const treatments = ["Editor","Photocopy","Riso","Dot matrix","Thermal","Teletext"];
+export function renderModules() {
+  return {
+    js:document.querySelector('link[rel=modulepreload][href*="ascii-image-generator"]').href,
+    wasm:document.querySelector('link[type="application/wasm"]').href,
+  };
+}
+
 // Keep one render in flight. A new slider position supersedes queued full-size work.
 let worker, cachedSource, active;
 const queue = [];
@@ -19,10 +26,7 @@ function pump() {
       };
       worker.onerror = () => dispose();
     }
-    const modules = {
-      js:document.querySelector('link[rel=modulepreload][href*="ascii-image-generator"]').href,
-      wasm:document.querySelector('link[type="application/wasm"]').href
-    };
+    const modules = renderModules();
     const source = task.source;
     worker.postMessage({...task,modules,source:cachedSource===source ? null : source});
     if (source) cachedSource = source;

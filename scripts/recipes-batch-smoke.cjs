@@ -2,6 +2,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const {execFileSync} = require("node:child_process");
 const {chromium} = require("playwright-core");
 
 async function run(browser) {
@@ -65,6 +66,102 @@ async function run(browser) {
   await page.waitForSelector("#ca-studio[data-recipe]:enabled");
   assert.equal(await page.locator("#ca-recipe-list option").count(), 1);
   console.log("Named variations, quick save, reload, apply, undo and confirmed removal passed.");
+  const source = await page.getAttribute("#ca-studio", "data-source");
+  const current = await recipe();
+  const pictures = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 940;
+    canvas.height = 560;
+    const ctx = canvas.getContext("2d");
+    return ["orangered", "cyan"].map(color => {
+      ctx.fillStyle = color;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = "black";
+      for (let i = 0; i < canvas.width; i += 7) ctx.fillRect(i, 40, 2, i / 2);
+      return canvas.toDataURL();
+    });
+  });
+  const expected = (photo, recipe) => page.evaluate(async ({photo, recipe}) => {
+    const image = await createImageBitmap(await (await fetch(photo)).blob());
+    const {width, height} = image;
+    const ctx = new OffscreenCanvas(width, height).getContext("2d", {willReadFrequently:true});
+    ctx.drawImage(image, 0, 0);
+    const pixels = ctx.getImageData(0, 0, width, height).data;
+    const png = window.wasmBindings.studio_render(new Uint8Array(pixels.buffer), width, height, recipe, 3200);
+    return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", png)), byte => byte.toString(16).padStart(2, "0")).join("");
+  }, {photo, recipe});
+
+  await page.click("#ca-inbox");
+  await page.setInputFiles("#inbox-files", pictures.map((picture,i) => ({
+    name:i ? "art.PNG" : "art.png", mimeType:"image/png", buffer:Buffer.from(picture.split(",")[1], "base64"),
+  })));
+  const cards = page.locator('#inbox-sheet [data-state=ready] .inbox-open');
+  await cards.nth(1).waitFor();
+  await page.click("#inbox-select");
+  await page.waitForSelector(".inbox-open[aria-pressed=false]");
+  assert.equal(await page.inputValue("#inbox-style"), "editor");
+  await cards.first().press("Space");
+  await page.waitForSelector(".inbox-open[aria-pressed=true]");
+  await cards.first().press("Delete");
+  assert.equal(await cards.count(), 2);
+  const downloads = [];
+  page.on("download", download => downloads.push(download));
+  await page.evaluate(() => {
+    document.querySelector("#inbox-export").click();
+    document.querySelector("#inbox-export-cancel").click();
+  });
+  const statusIncludes = words => page.waitForFunction(words => document.querySelector("#inbox-batch-message").textContent.includes(words), words);
+  await statusIncludes("cancelled");
+  const downloadZip = async () => {
+    const event = page.waitForEvent("download");
+    await page.click("#inbox-export");
+    const file = await event;
+    assert.match(file.suggestedFilename(), /\.zip$/);
+    const output = execFileSync("python3", ["-c", `
+import hashlib, json, sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as archive:
+    names = archive.namelist()
+    assert len(set(name.lower() for name in names)) == len(names)
+    assert all(name.endswith(".png") and "/" not in name for name in names)
+    print(json.dumps([hashlib.sha256(archive.read(name)).hexdigest() for name in names]))
+`, await file.path()]);
+    return JSON.parse(output);
+  };
+  assert.deepEqual(await downloadZip(), [await expected(pictures[0], current)]);
+  await page.click("#inbox-select-all");
+  await page.waitForFunction(() => document.querySelectorAll(".inbox-open[aria-pressed=true]").length === 2);
+  await page.selectOption("#inbox-style", "3");
+  const amber = await page.evaluate(() => window.wasmBindings.studio_recipe(3, document.querySelector("#ca-columns").valueAsNumber));
+  assert.deepEqual(await downloadZip(), await Promise.all(pictures.map(photo => expected(photo, amber))));
+  await page.selectOption("#inbox-style", {label:"High detail"});
+  await page.waitForSelector("#inbox-sheet [data-drawn] canvas");
+  for (const [width, height] of [[320, 660], [390, 844], [844, 390], [1280, 800]]) {
+    await page.setViewportSize({width, height});
+    assert(await page.evaluate(() => {
+      const dialog = document.querySelector("#inbox");
+      return dialog.scrollWidth <= dialog.clientWidth + 1 && dialog.querySelector("section").clientHeight >= 100;
+    }), "Library overflow at " + width);
+  }
+  assert.deepEqual(await downloadZip(), await Promise.all(pictures.map(photo => expected(photo, second))));
+  assert.equal(downloads.length, 3, "cancelled export produced no download");
+  // The Library keeps TIFF for the editor even if this browser cannot decode it.
+  await page.setInputFiles("#inbox-files", {name:"bad.tif", mimeType:"image/tiff", buffer:Buffer.from([73,73,42,0])});
+  await cards.nth(2).waitFor();
+  await page.click("#inbox-select-all");
+  await page.waitForFunction(() => document.querySelectorAll(".inbox-open[aria-pressed=true]").length === 3);
+  await page.click("#inbox-export");
+  await statusIncludes("Export failed");
+  await statusIncludes("bad.tif");
+  assert(await page.isEnabled("#inbox-export"));
+  assert.equal(downloads.length, 3, "no partial ZIP on failure");
+  assert.equal(await page.getAttribute("#ca-studio", "data-source"), source);
+  assert.equal(await recipe(), current);
+  await page.click("#inbox-select");
+  await page.waitForSelector(".inbox-open:not([aria-pressed])");
+  await cards.last().click();
+  await page.waitForSelector("#inbox", {state:"hidden"});
+  await waitRecipe(second);
+  console.log("Selection, cancellation, failed decode, full-image PNGs, mobile layout and editing with a named recipe passed.");
   assert.deepEqual(errors, []);
 }
 

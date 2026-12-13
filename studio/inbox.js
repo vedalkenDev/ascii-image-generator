@@ -1,5 +1,6 @@
 // The Library: many pictures at once, read in the background and kept in this
 // browser. This file draws it. queue.js owns what is in it.
+import { exportPictures } from "./batch.js";
 import { summary } from "./collections.js";
 import { canWatch, createWatch, readPaste } from "./clipboard.js";
 import { createCollector } from "./collector.js";
@@ -20,7 +21,9 @@ const dialog = document.createElement("dialog");
 dialog.id = "inbox";
 dialog.setAttribute("aria-labelledby", "inbox-title");
 dialog.innerHTML = `
-  <header><strong id="inbox-title" tabindex="-1" autofocus>Library</strong><span id="inbox-count"></span><button type="button" id="inbox-close">Back to editor</button></header>
+  <header><strong id="inbox-title" tabindex="-1" autofocus>Library</strong><span id="inbox-count"></span>
+    <button type="button" id="inbox-select" aria-pressed="false" hidden>Select</button>
+    <button type="button" id="inbox-close">Back to editor</button></header>
   <div id="inbox-add">
     <button type="button" id="inbox-paste">Paste from clipboard</button>
     <button type="button" id="inbox-browse">Choose files</button>
@@ -35,6 +38,13 @@ dialog.innerHTML = `
     <button type="button" id="inbox-retry" hidden></button>
     <progress aria-label="Pictures read" hidden></progress>
   </div>
+  <div id="inbox-batch" hidden>
+    <button type="button" id="inbox-select-all">Select all</button>
+    <span id="inbox-selected" role="status"></span>
+    <span id="inbox-batch-message" role="status"></span>
+    <button type="button" id="inbox-export" disabled>Export PNGs (.zip)</button>
+    <button type="button" id="inbox-export-cancel" hidden>Cancel export</button>
+  </div>
   <section>
     <div id="inbox-notes" aria-live="polite"></div>
     <ul id="inbox-sheet" role="list" aria-label="Pictures"></ul>
@@ -44,7 +54,7 @@ dialog.innerHTML = `
     </label>
   </section>
   <footer>
-    <label id="inbox-style-field" hidden>Preview as <select id="inbox-style" autocomplete="off"><option value="">Photo</option><option value="editor">Current style</option>${STYLES.map((name, i) => `<option value="${i}">${name}</option>`).join("")}</select></label>
+    <label id="inbox-style-field" hidden><span>Preview as</span> <select id="inbox-style" autocomplete="off"><option value="">Photo</option><option value="editor">Current style</option>${STYLES.map((name, i) => `<option value="${i}">${name}</option>`).join("")}</select></label>
     <label id="inbox-watch-field" title="Looks at the clipboard when you return to this tab. Adds copied pictures and picture links, and ignores everything else. Off again after a reload." hidden><input type="checkbox" id="inbox-watch" autocomplete="off"> Read clipboard when I return</label>
     <button type="button" id="inbox-clear" hidden>Clear all</button>
   </footer>`;
@@ -92,6 +102,7 @@ function say(words, {undo = false} = {}) {
 connectRecipes(styleField);
 
 function showPreviews() {
+  if (!dialog.open) return;
   // The renderer already caps small proofs for opaque editor and saved recipes.
   const style = styleField.value;
   try {
@@ -126,7 +137,8 @@ const WORDS = {queued:"Waiting", loading:"Reading…", ready:"", cancelled:"Stop
 function drawCard(card, item) {
   const name = title(item);
   const state = card.dataset.state;
-  const key = `${item.state} ${item.error} ${name}`;
+  const selectable = selection && item.state === "ready";
+  const key = `${item.state} ${item.error} ${name} ${selection?.has(item.id)} ${!!batch}`;
   if (card.dataset.key === key) return;
   card.dataset.key = key;
   card.dataset.state = item.state;
@@ -140,8 +152,11 @@ function drawCard(card, item) {
   const dimensions = item.width && item.height ? `${item.width} × ${item.height}` : "";
   details.title = origin;
   details.textContent = [name.startsWith(origin + " · ") ? "" : origin, dimensions].filter(Boolean).join(" · ");
-  open.disabled = item.state !== "ready";
-  open.setAttribute("aria-label", item.state === "ready" ? `Edit ${name}` : `${name}. ${item.error || WORDS[item.state]}`);
+  open.disabled = item.state !== "ready" || !!batch;
+  if (selectable) open.setAttribute("aria-pressed", String(selection.has(item.id)));
+  else open.removeAttribute("aria-pressed");
+  const action = selectable ? "Select" : "Edit";
+  open.setAttribute("aria-label", item.state === "ready" ? `${action} ${name}` : `${name}. ${item.error || WORDS[item.state]}`);
   open.querySelector("span").textContent = item.state === "ready" ? (item.thumb ? "" : "No preview") : item.error || WORDS[item.state];
   remove.setAttribute("aria-label", `Remove ${name}`);
   again.setAttribute("aria-label", `Retry ${name}`);
@@ -278,6 +293,7 @@ function draw() {
     $("#inbox-run").hidden = !progress.active && !message.textContent && !offerUndo && !counts.failed && !counts.cancelled;
     drawNotes();
     drawRun(progress);
+    drawBatch(counts.ready);
     drawSheet(queue.items);
   }, 30);
 }
@@ -398,6 +414,7 @@ dialog.addEventListener("close", () => {
   paste.disabled = false;
   opening?.abort();
   opening = null;
+  if (selection) selectMode(false);
   previews.stop();
 });
 
@@ -443,6 +460,99 @@ picker.addEventListener("change", () => {
 
 let opening = null;
 
+// A null selection means clicking a card opens it in the editor.
+let selection = null, batch = null, previewBeforeSelection, lastDownload;
+const select = $("#inbox-select"), all = $("#inbox-select-all"), exportButton = $("#inbox-export");
+const cancelExport = $("#inbox-export-cancel"), batchMessage = $("#inbox-batch-message");
+
+function drawBatch(ready) {
+  select.hidden = !ready && !selection;
+  select.disabled = !!batch || !!opening;
+  if (!selection) return;
+  $("#inbox-selected").textContent = `${selection.size} selected`;
+  all.textContent = selection.size === ready ? "Deselect all" : "Select all";
+  all.disabled = !!batch;
+  exportButton.hidden = !!batch;
+  exportButton.disabled = !selection.size || !window.wasmBindings;
+  cancelExport.hidden = !batch;
+}
+
+function selectMode(on) {
+  batch?.abort();
+  batch = null;
+  selection = on ? new Set() : null;
+  dialog.toggleAttribute("data-selecting", on);
+  select.setAttribute("aria-pressed", String(on));
+  select.textContent = on ? "Done" : "Select";
+  $("#inbox-batch").hidden = !on;
+  batchMessage.textContent = "";
+  $("#inbox-style-field span").textContent = on ? "Export as" : "Preview as";
+  styleField.disabled = false;
+  styleField.options[0].hidden = on;
+  if (on) {
+    previewBeforeSelection = styleField.value;
+    if (!styleField.value) styleField.value = "editor";
+  } else if (!previewBeforeSelection && styleField.value === "editor") {
+    styleField.value = "";
+  }
+  showPreviews();
+  draw();
+}
+
+select.addEventListener("click", () => selectMode(!selection));
+all.addEventListener("click", () => {
+  const ready = queue.items.filter(item => item.state === "ready");
+  selection = new Set(selection.size === ready.length ? [] : ready.map(item => item.id));
+  batchMessage.textContent = "";
+  draw();
+});
+
+exportButton.addEventListener("click", async () => {
+  if (batch || !selection?.size) return;
+  const items = queue.items.filter(item => selection.has(item.id) && item.state === "ready");
+  const own = batch = new AbortController();
+  styleField.disabled = true;
+  drawBatch(queue.counts.ready);
+  cancelExport.focus();
+  draw();
+  try {
+    const recipe = libraryRecipe(styleField.value);
+    const zip = await exportPictures(items, recipe, own.signal, (index, total) => {
+      batchMessage.textContent = `Rendering ${index} of ${total}…`;
+    });
+    own.signal.throwIfAborted();
+    const link = document.createElement("a");
+    if (lastDownload) URL.revokeObjectURL(lastDownload);
+    link.href = lastDownload = URL.createObjectURL(zip);
+    link.download = "cosmic-archive.zip";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+    batchMessage.textContent = `Download requested · ${plural(items.length, "PNG")}`;
+  } catch (error) {
+    if (batch === own) batchMessage.textContent = own.signal.aborted
+      ? "Export cancelled." : `Export failed. ${error.message || error}`;
+  } finally {
+    if (batch === own) {
+      const returnFocus = document.activeElement === cancelExport;
+      batch = null;
+      styleField.disabled = false;
+      drawBatch(queue.counts.ready);
+      if (returnFocus) exportButton.focus();
+      draw();
+    }
+  }
+});
+cancelExport.addEventListener("click", () => batch?.abort());
+dialog.addEventListener("cancel", event => {
+  if (!selection) return;
+  event.preventDefault();
+  if (batch) batch.abort();
+  else {
+    selectMode(false);
+    select.focus();
+  }
+});
+
 // Opens one picture in the editor, in the previewed style if there is one.
 async function edit(id) {
   const item = queue.get(id), card = cards.get(id);
@@ -450,6 +560,7 @@ async function edit(id) {
   cancelImport();
   opening?.abort();
   const own = opening = new AbortController();
+  select.disabled = true;
   for (const other of cards.values()) other.removeAttribute("data-opening");
   card.setAttribute("data-opening", "");
   try {
@@ -468,6 +579,7 @@ async function edit(id) {
   } finally {
     card.removeAttribute("data-opening");
     if (opening === own) opening = null;
+    draw();
   }
 }
 
@@ -488,7 +600,12 @@ function focusCard(card) {
 sheet.addEventListener("click", event => {
   const button = event.target.closest("button"), id = button?.closest("li")?.dataset.id;
   if (!id) return;
-  if (button.matches(".inbox-open")) edit(id);
+  if (button.matches(".inbox-open") && selection) {
+    if (batch || queue.get(id)?.state !== "ready") return;
+    if (!selection.delete(id)) selection.add(id);
+    batchMessage.textContent = "";
+    draw();
+  } else if (button.matches(".inbox-open")) edit(id);
   else if (button.matches(".inbox-again")) { queue.retry(id); focusCard(cards.get(id)); }
   else remove(id);
 });
@@ -498,15 +615,17 @@ sheet.addEventListener("keydown", event => {
   if (!card || event.altKey || event.ctrlKey || event.metaKey) return;
   if (event.key === "Delete" || event.key === "Backspace") {
     event.preventDefault();
-    return remove(card.dataset.id);
+    if (!selection) remove(card.dataset.id);
+    return;
   }
   const all = [...sheet.children];
   const across = all.filter(other => other.offsetTop === all[0].offsetTop).length;
   const step = {ArrowLeft:-1, ArrowRight:1, ArrowUp:-across, ArrowDown:across}[event.key];
-  const next = step && all[all.indexOf(card) + step];
   if (!step) return;
   event.preventDefault();
-  if (next) focusCard(next);
+  let at = all.indexOf(card) + step;
+  while (selection && all[at] && all[at].dataset.state !== "ready") at += step;
+  if (all[at]) focusCard(all[at]);
 });
 
 notes.addEventListener("click", event => {
@@ -542,9 +661,12 @@ $("#inbox-clear").addEventListener("click", () => {
   $("#inbox-close").focus();
 });
 
-styleField.addEventListener("change", showPreviews);
+styleField.addEventListener("change", () => {
+  if (!batch) batchMessage.textContent = "";
+  showPreviews();
+});
 // The styles come from the app, which can arrive after the Library was opened.
-window.addEventListener("TrunkApplicationStarted", () => { if (dialog.open) showPreviews(); });
+window.addEventListener("TrunkApplicationStarted", () => { showPreviews(); draw(); });
 
 // --- the clipboard option ---
 

@@ -475,3 +475,22 @@
 @media (pointer:coarse) {
   #ca-recipes :is(input,select) { min-height:44px; font-size:16px; }
 }
+
+#inbox[data-selecting] :is(#inbox-add,#inbox-clear,#inbox-sheet .inbox-remove) { display:none; }
+#inbox[data-selecting] #inbox-sheet p { padding-right:0; }
+#inbox #inbox-select[aria-pressed=true] { color:var(--cyan); border-color:var(--cyan); }
+#inbox-batch { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+#inbox-selected { font-variant-numeric:tabular-nums; }
+#inbox-batch-message { flex:1; color:var(--sage); overflow-wrap:anywhere; }
+#inbox #inbox-export:enabled { background:var(--amber); color:var(--stage); font-weight:600; }
+#inbox #inbox-sheet .inbox-open[aria-pressed=true] { border-color:var(--cyan); }
+#inbox-sheet .inbox-open[aria-pressed]::after { content:""; position:absolute; top:8px; left:8px; display:grid; place-items:center; width:20px; height:20px; border:1px solid var(--cream); background:var(--stage); }
+#inbox-sheet .inbox-open[aria-pressed=true]::after { content:"✓"; background:var(--cyan); border-color:var(--cyan); color:var(--stage); font-size:16px; }
+@media (max-width:600px) {
+  #inbox:has(#inbox-select:not([hidden])) #inbox-count { display:none; }
+  #inbox-batch { gap:4px 8px; }
+  #inbox-batch-message { flex-basis:100%; order:1; }
+  #inbox-batch-message:empty { display:none; }
+  #inbox-batch button { padding-inline:8px; }
+  #inbox-selected { margin-right:auto; }
+}

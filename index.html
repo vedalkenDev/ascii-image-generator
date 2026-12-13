@@ -1348,41 +1348,22 @@
         #ca-inbox span { display:inline; }
         #ca-inbox { min-width:54px; }
       }
-      /* Each specimen is drawn on a 16px grid, independent of the upload. */
       .ca-dock { scroll-padding-inline: 10px; }
-      .ca-style { gap: 9px; min-height: 36px; box-sizing: border-box; }
+      .ca-style { gap: 7px; min-height: 42px; padding: 4px 9px; box-sizing: border-box; }
       .ca-style .ca-glyph {
-        font-size: 0;
-        width: 16px;
-        height: 16px;
-        background-clip: border-box;
-        background-size: 100% 100%;
+        display: block;
+        width: 44px;
+        height: 32px;
+        object-fit: cover;
+        border-radius: 3px;
+        background: var(--stage);
+        text-align: center;
+        line-height: 32px;
         transition: translate 150ms var(--ease-out);
       }
-      [data-glyph="colour"] .ca-glyph {
-        background: conic-gradient(var(--amber) 25%, var(--cream) 0 50%, var(--sage) 0 75%, var(--cyan) 0);
-      }
-      [data-glyph="spectrum"] .ca-glyph {
-        background: linear-gradient(90deg, var(--error) 25%, var(--amber) 0 50%, var(--sage) 0 75%, var(--cyan) 0);
-        mask: repeating-linear-gradient(90deg, black 0 3px, transparent 3px 4px);
-      }
-      :is([data-glyph="terminal"], [data-glyph="amber-crt"]) .ca-glyph {
-        font-size: 13px;
-        line-height: 16px;
-        font-weight: 600;
-        text-align: center;
-      }
-      [data-glyph="newsprint"] .ca-glyph {
-        background: conic-gradient(var(--cream) 25%, transparent 0 50%, var(--cream) 0 75%, transparent 0) 0 0 / 6px 6px;
-      }
-      [data-glyph="hatch"] .ca-glyph {
-        background: repeating-linear-gradient(-55deg, var(--sage) 0 2px, transparent 2px 5px);
-      }
-      [data-glyph="scan"] .ca-glyph {
-        background: repeating-linear-gradient(var(--cyan) 0 2px, transparent 2px 4px);
-      }
-      [data-glyph="stipple"] .ca-glyph {
-        background: radial-gradient(var(--cream) 1.2px, transparent 1.5px) 0 0 / 5px 5px;
+      @media (max-width: 759px) {
+        .ca-style { padding-inline: 7px; }
+        .ca-style .ca-glyph { width: 36px; }
       }
       .ca-style:has(input:checked) .ca-key { color: var(--amber); }
       @media (hover:hover) {
@@ -1518,7 +1499,7 @@
         .ca-tools :is(#ca-suggest,#ca-original), .ca-magnify { border-left: 1px solid var(--line); }
         .ca-tune { gap: 12px; }
         .ca-more, #ca-columns-number { height: 36px; }
-        .ca-dock { border-block: 1px solid var(--line); background: var(--charcoal); }
+        .ca-dock { width: max-content; border-block: 1px solid var(--line); background: var(--charcoal); }
       }
       @media (min-width: 960px) {
         .ca-tools button { font-size: 12px; }

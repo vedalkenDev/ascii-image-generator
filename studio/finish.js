@@ -1,3 +1,6 @@
+import "./style-strip.js";
+import "./artwork.js";
+
 // An explicit preview encodes once. The download link points at the same bytes.
 const proof = document.getElementById("file-proof");
 const surface = proof.querySelector("section");

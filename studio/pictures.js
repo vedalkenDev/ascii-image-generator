@@ -61,6 +61,24 @@ export async function forWorker(blob) {
   return encoded(scaled(image, image.naturalWidth || THUMB_SIDE, image.naturalHeight || THUMB_SIDE, MAX_SIDE), "image/png");
 }
 
+export async function picturePixels(blob) {
+  const image = await createImageBitmap(blob).catch(() => {
+    throw Error("This browser cannot decode the picture. Deselect it and retry.");
+  });
+  const scale = Math.min(1, MAX_SIDE / Math.max(image.width, image.height));
+  const w = Math.max(1, Math.round(image.width * scale)), h = Math.max(1, Math.round(image.height * scale));
+  const canvas = new OffscreenCanvas(w, h);
+  const context = canvas.getContext("2d", {willReadFrequently:true});
+  try {
+    context.drawImage(image, 0, 0, w, h);
+  } finally {
+    image.close();
+  }
+  const {data} = context.getImageData(0, 0, w, h);
+  canvas.width = 0;
+  return {data:new Uint8Array(data.buffer), w, h};
+}
+
 async function read(blob, signal) {
   if (blob.size > MAX_BYTES) throw new Explained("That picture is over 25 MB.");
   const bytes = new Uint8Array(await blob.arrayBuffer());

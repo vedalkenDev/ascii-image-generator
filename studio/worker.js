@@ -1,3 +1,4 @@
+import {picturePixels} from "./pictures.js";
 import {printPixels} from "./render.js";
 
 let engine, cached, pixels;
@@ -8,8 +9,8 @@ async function run({modules, source, recipe, layout, side, gif}) {
   }
   if (gif) return engine.studio_gif(gif.width, gif.height, gif.frames);
   if (source) {
-    cached = source;
-    pixels = source.data || new Uint8Array(await source.pixels.arrayBuffer());
+    cached = source.blob ? await picturePixels(source.blob) : source;
+    pixels = cached.data || new Uint8Array(await cached.pixels.arrayBuffer());
   }
   return printPixels(pixels,cached.w,cached.h,recipe,layout,side,engine);
 }

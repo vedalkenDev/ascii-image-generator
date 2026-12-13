@@ -343,7 +343,12 @@
 #inbox-sheet[data-styled] li[data-drawn] canvas { display:block; }
 #inbox-sheet[data-styled] li[data-drawn] img { display:none; }
 #inbox-sheet .inbox-open span { position:absolute; inset:0; display:grid; place-content:center; padding:12px; color:var(--sage); font-size:11px; line-height:1.4; overflow-wrap:anywhere; }
-#inbox-sheet .inbox-open span:empty { display:none; }
+#inbox-sheet .inbox-open span:empty, #inbox-sheet .inbox-open em,
+#inbox-sheet :is([data-drawn],[data-preview-error]) .inbox-open span { display:none; }
+#inbox-sheet [data-preview-error] .inbox-open em:last-of-type,
+#inbox[data-selecting] #inbox-sheet[data-styled] li:not([data-drawn],[data-preview-error]) .inbox-open[aria-pressed=true] em:first-of-type {
+  display:block; position:absolute; inset:auto 0 0; background:var(--stage); color:var(--cream); padding:6px; font-size:12px; line-height:1.3; font-style:normal;
+}
 #inbox-sheet [data-state=failed] .inbox-open { border-color:color-mix(in srgb, var(--error) 45%, transparent); }
 #inbox-sheet [data-state=failed] .inbox-open span { color:var(--cream); }
 #inbox-sheet li:has(.inbox-again:not([hidden])) .inbox-open span { padding-bottom:48px; }

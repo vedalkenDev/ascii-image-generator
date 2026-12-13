@@ -1,4 +1,4 @@
-import { preview } from "./preview-queue.js";
+import { preview } from "./previews.js";
 
 // A named recipe is one opaque editor string. Each name owns a separate key
 // so saving in another tab cannot replace the whole collection or a quick save.

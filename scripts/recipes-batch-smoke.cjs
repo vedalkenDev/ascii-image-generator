@@ -61,22 +61,25 @@ async function run(browser) {
   await openRecipes();
   await save("High detail");
   const high = page.getByRole("button", {name:"Apply High detail"});
-  await high.scrollIntoViewIfNeeded();
-  await high.locator("img").waitFor();
-  assert(await high.evaluate(async (button, recipe) => {
-    const image = button.querySelector("img");
-    await image.decode();
-    const {width, height} = document.querySelector("#ca-studio").dataset;
-    const api = window.wasmBindings;
-    const png = api.studio_render(api.studio_pixels(), +width, +height, recipe, 640);
-    const expected = await createImageBitmap(new Blob([png], {type:"image/png"}));
-    const canvas = document.createElement("canvas");
-    canvas.width = expected.width;
-    canvas.height = expected.height;
-    canvas.getContext("2d").drawImage(expected, 0, 0);
-    expected.close();
-    return image.src === canvas.toDataURL();
-  }, second), "saved thumbnail matches the current picture at full columns");
+  async function checkSavedThumbnail() {
+    await high.scrollIntoViewIfNeeded();
+    await high.locator("img").waitFor();
+    assert(await high.evaluate(async (button, recipe) => {
+      const image = button.querySelector("img");
+      await image.decode();
+      const {width, height} = document.querySelector("#ca-studio").dataset;
+      const api = window.wasmBindings;
+      const png = api.studio_render(api.studio_pixels(), +width, +height, recipe, 640);
+      const expected = await createImageBitmap(new Blob([png], {type:"image/png"}));
+      const canvas = document.createElement("canvas");
+      canvas.width = expected.width;
+      canvas.height = expected.height;
+      canvas.getContext("2d").drawImage(expected, 0, 0);
+      expected.close();
+      return image.src === canvas.toDataURL();
+    }, second), "saved thumbnail matches the current picture at full columns");
+  }
+  await checkSavedThumbnail();
   const quick = page.locator(".ca-look").filter({hasText:"(quick save)"});
   assert.equal(await quick.locator("..").locator(".ca-look-remove").count(), 0);
   await quick.click();
@@ -123,15 +126,38 @@ async function run(browser) {
       return canvas.toDataURL();
     });
   });
-  const expected = (photo, recipe) => page.evaluate(async ({photo, recipe}) => {
+  const expected = (photo, recipe, side = 3200) => page.evaluate(async ({photo, recipe, side}) => {
     const image = await createImageBitmap(await (await fetch(photo)).blob());
     const {width, height} = image;
     const ctx = new OffscreenCanvas(width, height).getContext("2d", {willReadFrequently:true});
     ctx.drawImage(image, 0, 0);
     const pixels = ctx.getImageData(0, 0, width, height).data;
-    const png = window.wasmBindings.studio_render(new Uint8Array(pixels.buffer), width, height, recipe, 3200);
+    const png = window.wasmBindings.studio_render(new Uint8Array(pixels.buffer), width, height, recipe, side);
+    if (side === 640) {
+      const bitmap = await createImageBitmap(new Blob([png], {type:"image/png"}));
+      const canvas = document.createElement("canvas");
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      canvas.getContext("2d").drawImage(bitmap, 0, 0);
+      bitmap.close();
+      return canvas.toDataURL();
+    }
     return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", png)), byte => byte.toString(16).padStart(2, "0")).join("");
-  }, {photo, recipe});
+  }, {photo, recipe, side});
+
+  async function checkPreviews(recipe, count) {
+    const selected = page.locator(".inbox-open[aria-pressed=true] canvas");
+    assert.equal(await selected.count(), count);
+    for (let i = 0; i < count; i++) {
+      const canvas = selected.nth(i);
+      await canvas.waitFor();
+      const match = await canvas.evaluate((element, image) => element.toDataURL() === image,
+        await expected(pictures[i], recipe, 640));
+      assert(match, `preview ${i + 1} matches the original at ${recipe.split("|")[2]} columns`);
+    }
+    assert.equal(await page.locator(".inbox-open[aria-pressed=false] canvas:visible").count(), 0);
+    assert.equal(await page.locator(".inbox-open[aria-pressed=false] img:visible").count(), 2 - count);
+  }
 
   await page.click("#ca-inbox");
   await page.setInputFiles("#inbox-files", pictures.map((picture,i) => ({
@@ -145,8 +171,10 @@ async function run(browser) {
   assert.equal(await page.locator('#inbox-style optgroup[label="Saved looks"] option').count(), 2);
   await page.waitForSelector(".inbox-open[aria-pressed=false]");
   assert.equal(await page.inputValue("#inbox-style"), "editor");
+  await checkPreviews(current, 0);
   await cards.first().press("Space");
   await page.waitForSelector(".inbox-open[aria-pressed=true]");
+  await checkPreviews(current, 1);
   await cards.first().press("Delete");
   assert.equal(await cards.count(), 2);
   const downloads = [];
@@ -177,9 +205,16 @@ with zipfile.ZipFile(sys.argv[1]) as archive:
   await page.waitForFunction(() => document.querySelectorAll(".inbox-open[aria-pressed=true]").length === 2);
   await page.selectOption("#inbox-style", "3");
   const amber = await page.evaluate(() => window.wasmBindings.studio_recipe(3, document.querySelector("#ca-columns").valueAsNumber));
+  await checkPreviews(amber, 2);
   assert.deepEqual(await downloadZip(), await Promise.all(pictures.map(photo => expected(photo, amber))));
   await page.selectOption("#inbox-style", {label:"High detail"});
-  await page.waitForSelector("#inbox-sheet [data-drawn] canvas");
+  await checkPreviews(second, 2);
+  await cards.nth(1).click();
+  await page.waitForSelector(".inbox-open[aria-pressed=false]");
+  await checkPreviews(second, 1);
+  await cards.nth(1).click();
+  await page.waitForFunction(() => document.querySelectorAll(".inbox-open[aria-pressed=true]").length === 2);
+  await checkPreviews(second, 2);
   for (const [width, height] of [[320, 660], [390, 844], [844, 390], [1280, 800]]) {
     await page.setViewportSize({width, height});
     assert(await page.evaluate(() => {
@@ -194,6 +229,7 @@ with zipfile.ZipFile(sys.argv[1]) as archive:
   await cards.nth(2).waitFor();
   await page.click("#inbox-select-all");
   await page.waitForFunction(() => document.querySelectorAll(".inbox-open[aria-pressed=true]").length === 3);
+  await page.waitForSelector("#inbox-sheet [data-preview-error] em:last-of-type");
   await page.click("#inbox-export");
   await statusIncludes("Export failed");
   await statusIncludes("bad.tif");
@@ -206,6 +242,9 @@ with zipfile.ZipFile(sys.argv[1]) as archive:
   await cards.last().click();
   await page.waitForSelector("#inbox", {state:"hidden"});
   await waitRecipe(second);
+  await page.waitForFunction(source => document.querySelector("#ca-studio").dataset.source !== source, source);
+  await openRecipes();
+  await checkSavedThumbnail();
   console.log("Selection, cancellation, failed decode, full-image PNGs, mobile layout and editing with a named recipe passed.");
   assert.deepEqual(errors, []);
 }

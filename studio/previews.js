@@ -1,73 +1,117 @@
-// Draws the sheet's pictures in a style, with the renderer Studio uses.
-// Only cards in view are drawn, one at a time, from their small copies.
-import { render, dispose } from "./render.js";
+import { forWorker } from "./pictures.js";
+import { renderModules } from "./render.js";
 
-const SIDE = 320;
-
-// `sheet` holds the cards. `picture(card)` is the small copy to draw from, or
-// null. A drawn card gets its canvas and `data-drawn`.
-export function createPreviews(sheet, picture) {
-  const visible = new Set();
-  let recipe = "", busy = false;
-
-  const seen = new IntersectionObserver(changes => {
-    for (const {target, isIntersecting} of changes) visible[isIntersecting ? "add" : "delete"](target);
-    draw();
-  }, {root:sheet.parentElement, rootMargin:"120px"});
-
-  async function paint(card, wanted) {
-    const bitmap = await createImageBitmap(picture(card));
-    const flat = document.createElement("canvas");
-    flat.width = bitmap.width;
-    flat.height = bitmap.height;
-    const context = flat.getContext("2d", {willReadFrequently:true});
-    context.drawImage(bitmap, 0, 0);
-    bitmap.close();
-    const {data} = context.getImageData(0, 0, flat.width, flat.height);
-    const source = {w:flat.width, h:flat.height, data:new Uint8Array(data.buffer)};
-    const result = await render(source, wanted, {effect:"Editor"}, SIDE);
-    if (recipe === wanted && card.isConnected) {
-      const canvas = card.querySelector("canvas");
-      canvas.width = result.width;
-      canvas.height = result.height;
-      canvas.getContext("2d").drawImage(result, 0, 0);
-      card.dataset.drawn = wanted;
+// One visible job at a time. Terminating this worker leaves Finish alone.
+const jobs = new Map(), visible = new Set();
+let active, worker, cachedSource;
+const observer = new IntersectionObserver(changes => {
+  for (const {target, isIntersecting} of changes) {
+    if (isIntersecting && jobs.has(target)) visible.add(target);
+    else {
+      visible.delete(target);
+      releaseCanvas(target);
     }
-    result.close();
   }
+  schedule();
+});
 
-  async function draw() {
-    if (busy) return;
-    busy = true;
-    // A card that fails keeps its photo, and is not tried again in this pass.
-    const failed = new Set();
-    try {
-      for (;;) {
-        const card = recipe && [...sheet.children].find(one => visible.has(one) && one.dataset.drawn !== recipe && !failed.has(one) && picture(one));
-        if (!card) break;
-        try { await paint(card, recipe); } catch { failed.add(card); }
-        await new Promise(requestAnimationFrame);
+// A Library can hold 200 originals. Keep canvas pixels only for visible cards.
+function releaseCanvas(card) {
+  const canvas = card.querySelector("canvas");
+  if (canvas && card.dataset.drawn) {
+    canvas.width = 0;
+    delete card.dataset.drawn;
+  }
+}
+
+// Render above 512 to avoid the engine's 120-column thumbnail cap.
+export function preview(card, source, recipe, side = 640) {
+  const previous = jobs.get(card);
+  if (previous && previous.source === source && previous.recipe === recipe && previous.side === side) return;
+  if (!previous && !source) return;
+  if (!source) releaseCanvas(card);
+  delete card.dataset.drawn;
+  delete card.dataset.previewError;
+  if (source) {
+    jobs.set(card, {card, source, recipe, side});
+    observer.observe(card);
+  } else {
+    observer.unobserve(card);
+    jobs.delete(card);
+    visible.delete(card);
+  }
+  schedule();
+}
+
+let frame;
+function schedule() {
+  frame ||= requestAnimationFrame(draw);
+}
+
+function stop() {
+  worker?.terminate();
+  worker = active = cachedSource = null;
+}
+
+function draw() {
+  frame = null;
+  if (active) {
+    if (visible.has(active.card) && jobs.get(active.card) === active) return;
+    stop();
+  }
+  for (const card of visible) {
+    if (card.dataset.drawn || card.dataset.previewError) continue;
+    start(jobs.get(card));
+    return;
+  }
+  if (!visible.size) stop();
+}
+
+async function start(job) {
+  active = job;
+  const {card, source, recipe} = job;
+  function fail() {
+    if (active !== job) return;
+    if (jobs.get(card) === job) card.dataset.previewError = "true";
+    stop();
+    schedule();
+  }
+  try {
+    let pixels;
+    if (cachedSource !== source) {
+      if (source instanceof Blob) {
+        pixels = {blob:await forWorker(source)};
+        if (active !== job || jobs.get(card) !== job) return;
+      } else {
+        const {width, height} = document.getElementById("ca-studio").dataset;
+        pixels = {w:+width, h:+height, data:window.wasmBindings.studio_pixels()};
       }
-    } finally {
-      busy = false;
     }
+    worker ??= new Worker(new URL("worker.js", import.meta.url), {type:"module"});
+    worker.onerror = worker.onmessageerror = fail;
+    worker.onmessage = ({data:{result}}) => {
+      if (!result) return fail();
+      try {
+        if (active !== job || jobs.get(card) !== job) return;
+        // The editor measures the first canvas on the page for its insets.
+        const canvas = card.querySelector("canvas") || document.createElement("canvas");
+        canvas.width = result.width;
+        canvas.height = result.height;
+        canvas.getContext("2d").drawImage(result, 0, 0);
+        if (!canvas.isConnected) card.querySelector("img").src = canvas.toDataURL();
+        card.dataset.drawn = recipe;
+        active = null;
+      } catch {
+        fail();
+      } finally {
+        result.close();
+        schedule();
+      }
+    };
+    worker.postMessage({modules:renderModules(), source:pixels, recipe, layout:{effect:"Editor"}, side:job.side},
+      pixels?.data ? [pixels.data.buffer] : []);
+    cachedSource = source;
+  } catch {
+    fail();
   }
-
-  return {
-    watch:card => seen.observe(card),
-    unwatch(card) { seen.unobserve(card); visible.delete(card); },
-    // "" shows the photos again.
-    show(wanted) {
-      recipe = wanted;
-      sheet.toggleAttribute("data-styled", Boolean(wanted));
-      for (const card of sheet.children) if (card.dataset.drawn !== wanted) delete card.dataset.drawn;
-      draw();
-    },
-    draw,
-    // Studio shares the renderer, so it is left alone while Studio is open.
-    stop() {
-      recipe = "";
-      if (document.getElementById("studio").hidden) dispose();
-    },
-  };
 }

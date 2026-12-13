@@ -8,7 +8,7 @@ import { cancelImport, deliver, notice, openPick } from "./import.js";
 import { direct, entries, listedEntries } from "./intake.js";
 import { connectPicks } from "./pick-session.js";
 import { prepare } from "./pictures.js";
-import { createPreviews } from "./previews.js";
+import { preview } from "./previews.js";
 import { connectRecovery, currentPicture, forgetPictures, openPicture, projects } from "./studio.js";
 import { connectRecipes, libraryRecipe } from "./recipes.js";
 import { LIMITS, Queue } from "./queue.js";
@@ -61,7 +61,7 @@ dialog.innerHTML = `
     </label>
   </section>
   <footer>
-    <label id="inbox-style-field" hidden><span>Preview as</span> <select id="inbox-style" autocomplete="off"><option value="">Photo</option><option value="editor">Current style</option>${STYLES.map((name, i) => `<option value="${i}">${name}</option>`).join("")}</select></label>
+    <label id="inbox-style-field" hidden><span>Preview as</span> <select id="inbox-style" autocomplete="off"><option value="">Photo</option><option value="editor">Current look</option>${STYLES.map((name, i) => `<option value="${i}">${name}</option>`).join("")}</select></label>
     <label id="inbox-watch-field" title="Looks at the clipboard when you return to this tab. Adds copied pictures and picture links, and ignores everything else. Off again after a reload." hidden><input type="checkbox" id="inbox-watch" autocomplete="off"> Read clipboard when I return</label>
     <button type="button" id="inbox-clear" hidden>Clear all</button>
   </footer>
@@ -112,16 +112,31 @@ function say(words, {undo = false} = {}) {
 const placeLooks = connectRecipes(styleField);
 connectRecovery($("#library-recovery input"));
 
+let previewRecipe = "";
+
 function showPreviews() {
-  if (!dialog.open || dialog.dataset.view !== "pictures") return;
-  // The renderer already caps small proofs for opaque editor and saved recipes.
   const style = styleField.value;
-  try {
-    previews.show(style && window.wasmBindings ? libraryRecipe(style, true) : "");
-  } catch {
-    previews.show("");
-    say("That style is unavailable. Choose another to preview.");
+  previewRecipe = "";
+  if (dialog.open && dialog.dataset.view === "pictures" && style && window.wasmBindings) {
+    try {
+      previewRecipe = libraryRecipe(style, !selection);
+    } catch {
+      say("That style is unavailable. Choose another to preview.");
+    }
   }
+  $("#inbox-style-field span").textContent = selection && previewRecipe
+    ? `Preview · ${previewRecipe.split("|")[2]} cols` : "Preview as";
+  sheet.toggleAttribute("data-styled", !!previewRecipe);
+  for (const [id, card] of cards) previewCard(card, queue.get(id));
+  draw();
+}
+
+function previewCard(card, item) {
+  if (!previewRecipe || item?.state !== "ready" || (selection && !selection.has(item.id))) {
+    return preview(card, null);
+  }
+  if (selection) preview(card, item.blob, previewRecipe);
+  else preview(card, item.thumb, previewRecipe, 320);
 }
 
 // --- cards ---
@@ -135,7 +150,7 @@ function makeCard(item) {
   const card = document.createElement("li");
   card.dataset.id = item.id;
   card.innerHTML = `
-    <button type="button" class="inbox-open"><img alt="" decoding="async" hidden><canvas aria-hidden="true"></canvas><span></span></button>
+    <button type="button" class="inbox-open"><img alt="" decoding="async" hidden><canvas aria-hidden="true"></canvas><span></span><em role="status">Rendering…</em><em role="status">Preview unavailable</em></button>
     <p><strong></strong><small></small></p>
     <button type="button" class="inbox-again" hidden>Retry</button>
     <button type="button" class="inbox-remove">${CROSS}</button>`;
@@ -184,12 +199,10 @@ function drawCard(card, item) {
 function dropCard(id, card) {
   const image = card.querySelector("img");
   if (image.src) URL.revokeObjectURL(image.src);
-  previews.unwatch(card);
+  preview(card, null);
   card.remove();
   cards.delete(id);
 }
-
-const previews = createPreviews(sheet, card => queue.get(card.dataset.id)?.thumb ?? null);
 
 function drawSheet(items) {
   const kept = new Set(items.map(item => item.id));
@@ -197,10 +210,9 @@ function drawSheet(items) {
   items.forEach((item, at) => {
     const card = cards.get(item.id) ?? makeCard(item);
     if (sheet.children[at] !== card) sheet.insertBefore(card, sheet.children[at] ?? null);
-    if (!card.dataset.key) previews.watch(card);
     drawCard(card, item);
+    previewCard(card, item);
   });
-  previews.draw();
 }
 
 // --- everything around the cards ---
@@ -393,8 +405,7 @@ function view(name) {
   $("#library-looks").hidden = name !== "looks";
   placeLooks(name === "looks" ? $("#library-looks") : null);
   if (name === "projects") projects();
-  if (name === "pictures") showPreviews();
-  else previews.stop();
+  showPreviews();
 }
 
 for (const button of dialog.querySelectorAll("nav button")) {
@@ -441,7 +452,7 @@ dialog.addEventListener("close", () => {
   opening?.abort();
   opening = null;
   if (selection) selectMode(false);
-  previews.stop();
+  else showPreviews();
 });
 
 const paste = $("#inbox-paste");
@@ -499,7 +510,7 @@ function drawBatch(ready) {
   all.textContent = selection.size === ready ? "Deselect all" : "Select all";
   all.disabled = !!batch;
   exportButton.hidden = !!batch;
-  exportButton.disabled = !selection.size || !window.wasmBindings;
+  exportButton.disabled = !selection.size || !previewRecipe;
   cancelExport.hidden = !batch;
 }
 
@@ -513,7 +524,6 @@ function selectMode(on) {
   select.textContent = on ? "Exit selection" : "Export multiple";
   $("#inbox-batch").hidden = !on;
   batchMessage.textContent = "";
-  $("#inbox-style-field span").textContent = on ? "Export as" : "Preview as";
   styleField.disabled = false;
   styleField.options[0].hidden = on;
   if (on) {
@@ -523,7 +533,6 @@ function selectMode(on) {
     styleField.value = "";
   }
   showPreviews();
-  draw();
 }
 
 select.addEventListener("click", () => selectMode(!selection));
@@ -535,7 +544,7 @@ all.addEventListener("click", () => {
 });
 
 exportButton.addEventListener("click", async () => {
-  if (batch || !selection?.size) return;
+  if (batch || !selection?.size || !previewRecipe) return;
   const items = queue.items.filter(item => selection.has(item.id) && item.state === "ready");
   const own = batch = new AbortController();
   styleField.disabled = true;
@@ -543,8 +552,7 @@ exportButton.addEventListener("click", async () => {
   cancelExport.focus();
   draw();
   try {
-    const recipe = libraryRecipe(styleField.value);
-    const zip = await exportPictures(items, recipe, own.signal, (index, total) => {
+    const zip = await exportPictures(items, previewRecipe, own.signal, (index, total) => {
       batchMessage.textContent = `Rendering ${index} of ${total}…`;
     });
     own.signal.throwIfAborted();
@@ -693,7 +701,10 @@ styleField.addEventListener("change", () => {
   showPreviews();
 });
 // The styles come from the app, which can arrive after the Library was opened.
-window.addEventListener("TrunkApplicationStarted", () => { showPreviews(); draw(); });
+new MutationObserver(() => {
+  if (dialog.open && dialog.dataset.view === "pictures" && styleField.value) showPreviews();
+}).observe(document.getElementById("ca-studio"), {attributeFilter:["data-recipe"]});
+window.addEventListener("TrunkApplicationStarted", showPreviews);
 
 // --- the clipboard option ---
 

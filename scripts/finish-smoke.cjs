@@ -20,6 +20,7 @@ async function run(browser) {
   await p.evaluate(()=>document.fonts.ready);
   assert(await p.locator(".ca-title img").evaluate(img=>img.naturalWidth>0));
   await shot("start");
+  await click(".ca-hint-key");
   await click("#ca-send");
   await p.locator("#sx").waitFor();
   await click('label:has([name=sx-browser][value=firefox])');

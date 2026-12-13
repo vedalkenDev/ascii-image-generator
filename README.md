@@ -83,7 +83,7 @@ Open a still from the sidebar, or pass a path:
 cargo run --release -- sample.png
 ```
 
-Drop PNG, JPEG, WebP, GIF, BMP, TIFF, or SVG onto the window. On the web build you can also drag a photo in from another tab (Pinterest, a news site, a gallery). The archive reads the image file when the browser supplies one; otherwise it fetches the image URL. If that site blocks the fetch, save the photo and use **Open image**.
+Drop PNG, JPEG, WebP, GIF, BMP, TIFF, or SVG onto the window. The web build can also take pictures from other sites, described in [Bring in pictures from other sites](#bring-in-pictures-from-other-sites).
 
 There is no ImageMagick. The exe, the dmg, and the wasm build do not call `magick` and do not need it on `PATH`.
 
@@ -101,11 +101,88 @@ Size targets the long edge at **1600**, **3200** (default) or **4800** pixels. T
 
 PNG, WebP and SVG can leave the background transparent. Areas covered by solid cells remain opaque. JPEG uses a solid background. Text uses the grid dimensions and ignores size and background settings.
 
-## Send images from other sites
+## Bring in pictures from other sites
+
+The web build needs no extension for this.
+
+- **Drag** a picture from another tab onto the editor.
+- **Paste** a copied picture, a picture's address, a Pinterest pin address (`pinterest.com/pin/...`) or a Cosmos element address (`cosmos.so/e/...`).
+- **Library** collects many pictures at once. See [Collect many pictures](#collect-many-pictures).
+- **Capture → Open floating collector** opens a small window. While browsing, drop pictures or links into it, or click it and paste. **View Library** shows the results in ASCII. Your current artwork stays open. Browsers without always-on-top support open a separate window you can place beside the source.
+- **Capture → Pick for ASCII** lets you select a picture on Pinterest or Cosmos even when buttons or badges cover it. See [Pick a picture with a bookmark](#pick-a-picture-with-a-bookmark).
+- **Capture → Share screen to crop** shows a tab, window or screen you pick as a live preview in the editor. Drag over the part you want, then choose **Use selection**, or choose **Use whole frame**. Either one takes the picture as it looks at that moment and stops sharing.
+
+You select on the preview, so the pointer stays off the original page and its hover controls can fade. The preview keeps updating and the dialog shows **Sharing live** until you stop. **Stop sharing** in the dialog keeps the current frame so you can crop it without sharing. **Cancel** or **Esc** stops sharing and discards the capture, and so does the browser's own stop button. Pick a tab or window where you can, because sharing the screen that holds the editor shows the editor too.
+
+If a badge never leaves the picture, copy the public Pinterest pin or Cosmos element address and paste it while the capture dialog is open. The dialog closes, sharing stops and the editor loads the picture from the link.
+
+If Cosmos stops a drag before it reaches the editor, you can still import the picture. Open the element, copy its web address and paste it here, or use **Capture**.
+
+The editor tries a larger copy of the picture first, then the picture as supplied, then smaller copies. If one fails to load or open, it tries the next. **Cancel** stops an import, and a new one replaces it. Pictures from other sites can be up to 25 MB. When nothing works, the message offers **Capture**.
+
+Only screen cropping requires screen sharing. Capture is hidden on phones, where a screenshot and **Open image** do the same job. Short `pin.it` links are not looked up. Open the pin and copy its full address.
+
+### Pick a picture with a bookmark
+
+Set it up once. Show your bookmarks bar (**⌘⇧B** or **Ctrl+Shift+B**), open **Capture** and drag **Pick for ASCII** onto the bar. If dragging does not work, choose **Copy code instead**, add a bookmark by hand and paste the code as its address.
+
+Then, on Pinterest or Cosmos:
+
+1. Click the **Pick for ASCII** bookmark. The picture under the pointer gets an outline.
+2. Click the picture. It opens in the editor in a new tab.
+
+Until you pick, clicks do not reach the page, so covering buttons and links do nothing. **Esc** cancels. The bookmark runs only when you click it and passes only the picture's address to the editor. It opens the editor address you dragged it from, so set it up again if that address changes.
+
+### Collect many pictures
+
+The **Library** reads pictures in the background while you keep working in the editor. Fill it in any of these ways, with the Library open or closed:
+
+- Drop or paste several pictures, or copied page content that holds several.
+- Copy one or more links, then press **⌘V** or **Ctrl+V** anywhere in the Library. **Paste from clipboard** reads once and may ask for browser permission.
+- Drop or paste the address of a public Pinterest board (`pinterest.com/name/board`) or Cosmos cluster (`cosmos.so/name/cluster`).
+- Select several files with **Open image** in the editor or **Choose files** in the Library.
+
+A single image dropped on the canvas opens in the editor. Drop it onto **Add to Library** or the **Library** button to save it without replacing your work. Everything pasted or dropped inside the Library stays there until you select it. A picture that arrives twice is kept once, whether the address matches or the file does.
+
+Pick a style under **Preview as** to see every picture in the Library with it. Click a picture to open it in the editor with that style. Previews use at most 72 columns, so the editor shows finer detail. **Cancel** stops the reading, **Retry** takes up the failed and cancelled pictures again, and **Undo** brings back the last removal or **Clear all**.
+
+The Library is saved in this browser and is still there after a reload. Links that were waiting continue. Files that had not been read yet need adding again.
+
+**Read clipboard when I return** is off by default. Turn it on to copy pictures on other sites and have them added when you come back to this tab. The editor then looks at the clipboard each time the tab gets focus. It adds a copied picture, or text made up only of picture, pin, element, board or cluster links, and ignores anything else. The choice is not saved, so it is off again after a reload. Only Chromium browsers offer it.
+
+#### Limits
+
+| What | Limit |
+| --- | --- |
+| Library | 200 pictures and 400 MB, 25 MB for each picture |
+| Reading | 3 pictures at a time, 150 seconds for each |
+| Stored copy | Pictures over 2048 pixels or 4 MB are saved at up to 2048 pixels |
+| Pinterest board | About 50 pins. The public widget has no further pages |
+| Cosmos cluster | The first page, up to 32 elements. Cosmos refuses requests for further pages from other sites |
+| Cosmos pages | About 18 a minute through the shared reader. Longer lists wait their turn |
+
+After reading a board or cluster, the Library says how many pictures it found and how many the site counts, such as "49 of 50". To add the rest, open the board and paste the links of the pins you want. Private boards and locked clusters cannot be read.
+
+### What leaves your browser
+
+Requests carry no cookies and no referrer. Local files and captures are never uploaded. Importing from another site can contact:
+
+| Service | Receives | When |
+| --- | --- | --- |
+| The picture's own site | The picture's address | Always tried first |
+| `widgets.pinterest.com` | The pin's number | You paste or drop a pin address |
+| `widgets.pinterest.com` | The board's owner and name | You add a board address |
+| `r.jina.ai` | `cosmos.so/e/` and the element's number | You paste or drop a Cosmos element address |
+| `r.jina.ai` | `cosmos.so/` and the cluster's owner and name | You add a cluster address |
+| `wsrv.nl` (image proxy) | The picture's address | The site blocks the direct read, or the format needs converting |
+
+Pinterest's image server blocks direct reads, so its pictures usually go through the proxy. The proxy is skipped for local addresses, addresses with a port or sign-in, and addresses with a token or signature. It is also skipped for links that **Read clipboard when I return** finds on sites other than Pinterest and Cosmos. The address of any other page goes only to that page's own site.
+
+## Browser extension (optional)
 
 **Send to ASCII** is a small browser extension. Right-click an image on any page, choose **Send to ASCII**, and it opens in the generator tab (an open one is reused). Where a site replaces the right-click menu or covers its images with an overlay, click the toolbar button, or press **Alt+Shift+A** (**Option+Shift+A** on Mac), then click the image.
 
-It is not in the Chrome Web Store or on addons.mozilla.org yet, so both installs are manual. The **Install ASCII** button in the generator walks through them and has the downloads. The files are in [`downloads/`](downloads/), with [`SHA256SUMS`](downloads/SHA256SUMS):
+It is not in the Chrome Web Store or on addons.mozilla.org yet, so both installs are manual. In the generator, **?** then **Browser extension (optional)** walks through them and has the downloads. The files are in [`downloads/`](downloads/), with [`SHA256SUMS`](downloads/SHA256SUMS):
 
 | File | SHA-256 |
 | --- | --- |

@@ -662,7 +662,7 @@ impl View {
             (Readiness::Ready, parts.join(" · "))
         };
         let open_label = match app.busy {
-            Some(label @ ("Opening…" | "Decoding…" | "Fetching…")) => label,
+            Some(label @ ("Opening…" | "Decoding…")) => label,
             _ if app.demo => "Open image",
             _ if app.source.is_none() => "Choose image",
             _ => "Replace",

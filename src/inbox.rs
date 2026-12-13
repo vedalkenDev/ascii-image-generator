@@ -1,17 +1,20 @@
-//! The page end of the "Send to ASCII" browser extension.
+//! Where stills arrive from outside the app: the page's own web import and
+//! capture (`studio/import.js`), and the "Send to ASCII" browser extension,
+//! whose bridge runs in this page as a content script.
 //!
-//! The extension's bridge runs in this page as a content script and hands
-//! over a still with `window.postMessage`. Only messages this window posted
-//! to itself, on its own origin, in the exact shape below are accepted; the
-//! bytes then take the same decode path as an opened file. Every accepted
-//! transfer is answered with an ack so the extension can clear its pending
-//! copy, and a repeated id gets the first answer again instead of a reload.
+//! Both hand over a still with `window.postMessage`. Only messages this
+//! window posted to itself, on its own origin, in the exact shape below are
+//! accepted; the bytes then take the same decode path as an opened file.
+//! Every accepted transfer is answered with an ack so the sender can clear
+//! its pending copy or try another source, and a repeated id gets the first
+//! answer again instead of a reload. A sender that reports failures itself
+//! sets `quiet`, so a candidate it can replace never shows as an error.
 //!
-//! In:  `{channel:"send-to-ascii", v:1, kind:"still", id, name, bytes}`
+//! In:  `{channel:"send-to-ascii", v:1, kind:"still", id, name, bytes, quiet?}`
 //! Out: `{channel:"cosmic-archive", v:1, kind:"ready"}` once listening,
 //!      `{channel:"cosmic-archive", v:1, kind:"ack", id, ok, error?}`.
 
-/// Largest still the page takes from the extension.
+/// Largest still the page takes in one transfer.
 pub const MAX_BYTES: usize = 25 * 1024 * 1024;
 /// Longest name kept for the status line.
 const MAX_NAME: usize = 80;
@@ -27,8 +30,8 @@ pub enum Refusal {
 impl Refusal {
     pub fn message(&self) -> String {
         match self {
-            Refusal::BadId => "The extension sent a malformed transfer.".into(),
-            Refusal::Empty => "The extension sent an empty image.".into(),
+            Refusal::BadId => "That image transfer was malformed.".into(),
+            Refusal::Empty => "That image file is empty.".into(),
             Refusal::TooLarge(n) => format!(
                 "That image is {} MB. The generator takes up to {} MB.",
                 n.div_ceil(1024 * 1024),
@@ -38,7 +41,7 @@ impl Refusal {
     }
 }
 
-/// Transfer ids are short opaque tokens the extension makes.
+/// Transfer ids are short opaque tokens the sender makes.
 pub fn valid_id(id: &str) -> bool {
     (1..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
@@ -130,16 +133,16 @@ mod web {
         post(window, &fields);
     }
 
-    /// Starts taking stills from the extension and tells it the page is ready.
+    /// Starts taking stills and tells the senders the page is ready.
     pub fn listen(tx: Sender<Job>, ctx: egui::Context) {
         let Some(window) = web_sys::window() else {
             return;
         };
         let me = window.clone();
         let on_message = Closure::<dyn FnMut(MessageEvent)>::new(move |event: MessageEvent| {
-            // Only this window, on this origin: the extension's content
-            // script shares the page's window, a framed or opener page never
-            // does.
+            // Only this window, on this origin: the page's scripts and the
+            // extension's content script share it, a framed or opener page
+            // never does.
             let from_self = event
                 .source()
                 .and_then(|s| s.dyn_into::<web_sys::Window>().ok())
@@ -164,6 +167,11 @@ mod web {
                 ack(&me, &id, &prev);
                 return;
             }
+            let report = |e: &str| {
+                if field(&data, "quiet").as_bool() != Some(true) {
+                    let _ = tx.send(Job::Failed(e.to_owned()));
+                }
+            };
             let bytes = field(&data, "bytes");
             let len = bytes
                 .dyn_ref::<ArrayBuffer>()
@@ -173,7 +181,7 @@ mod web {
                 Err(refusal) => {
                     let e = refusal.message();
                     if refusal != super::Refusal::BadId {
-                        let _ = tx.send(Job::Failed(e.clone()));
+                        report(&e);
                     }
                     Err(e)
                 }
@@ -187,7 +195,7 @@ mod web {
                             Ok(())
                         }
                         Err(e) => {
-                            let _ = tx.send(Job::Failed(e.clone()));
+                            report(&e);
                             Err(e)
                         }
                     }

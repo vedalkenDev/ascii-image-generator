@@ -15,9 +15,9 @@ use web_sys::{Document, Element, Event, HtmlElement, HtmlInputElement};
 
 use super::{
     dial_step, escape, format_note, format_short, head_markup, panel_markup, parse, Feedback, Readiness, Tune, View,
-    TUNES,
+    EDGE, STOPS, TUNES,
 };
-use crate::ascii::COLUMNS;
+use crate::ascii::{ColorKind, Dither, GlyphRamp, COLUMNS};
 use crate::{App, Job};
 
 struct Proof {
@@ -103,13 +103,30 @@ pub fn install(tx: Sender<Job>, ctx: egui::Context) {
         ctx.request_repaint();
     });
 
+    // Keep text selection, clipboard shortcuts and typing in the browser.
+    if let Some(field) = doc.get_element_by_id("ca-ramp") {
+        for event in ["keydown", "keyup", "copy", "cut", "paste"] {
+            listen(&field, event, |e| e.stop_propagation());
+        }
+    }
     // Ranges post as they move; typed numbers wait for `change`, so a
     // half-typed value is not clamped while the person is still typing.
     let post = send.clone();
     let hint = doc.get_element_by_id("ca-columns-hint");
+    let error = doc.get_element_by_id("ca-ramp-error");
     listen(&root, "input", move |event| {
         let Some(input) = event.target().and_then(|t| t.dyn_into::<HtmlInputElement>().ok()) else { return };
-        if input.type_() == "range" {
+        if input.name() == "ramp" {
+            let value = input.value();
+            let invalid = !value.is_empty() && GlyphRamp::parse(&value).is_none();
+            set_attr(&input, "aria-invalid", if invalid { "true" } else { "false" });
+            if let Some(error) = &error {
+                set_text(error, if invalid {
+                    "Use 2 to 95 printable ASCII characters with at least two different symbols. The last valid set stays in use."
+                } else { "" });
+            }
+            if !invalid { post("ramp", &value); }
+        } else if matches!(input.type_().as_str(), "range" | "color") {
             if let (Some(hint), "columns") = (&hint, input.name().as_str()) {
                 set_text(hint, "");
             }
@@ -342,13 +359,49 @@ fn write(doc: &Document, old: Option<&View>, view: &View, edited: &[String]) {
     }
 
     let medium = crate::ascii::Look::ALL.iter().position(|m| *m == view.settings.look);
-    for (name, chosen) in [("medium", medium), ("mark", view.mark), ("colour", view.colour)] {
+    let dither = Dither::ALL.iter().position(|&m| m == view.settings.dither);
+    for (name, chosen) in [("medium", medium), ("mark", view.mark), ("colour", view.colour), ("dither", dither)] {
         for radio in all(&format!("input[name=\"{name}\"]")).into_iter().filter_map(|e| e.dyn_into::<HtmlInputElement>().ok()) {
             radio.set_checked(chosen.is_some_and(|c| radio.value() == c.to_string()));
         }
     }
     for el in all("[data-when=\"choosing\"]") {
         set_flag(&el, "hidden", view.mark.is_none());
+    }
+
+    if let Some(field) = by_id("ca-directional").and_then(|e| e.dyn_into::<HtmlInputElement>().ok()) {
+        field.set_checked(view.settings.directional);
+        if let Some(help) = by_id("ca-direction-help") {
+            let missing = view.settings.custom_ramp.as_ref()
+                .is_some_and(|r| !r.text().contains(['-', '|', '/', '\\']));
+            set_text(&help, if missing {
+                "This set has no line characters. Add - | / or \\ to trace edges."
+            } else {
+                "Trace strong edges with - | / \\ in Chars. Custom sets only use the directions you include."
+            });
+        }
+    }
+    if let Some(field) = by_id("ca-ramp").and_then(|e| e.dyn_into::<HtmlInputElement>().ok()) {
+        let value = view.settings.custom_ramp.as_ref().map_or("", GlyphRamp::text);
+        let changed = old.is_none_or(|o| o.settings != view.settings || o.style != view.style);
+        if changed && active.as_ref() != Some(field.unchecked_ref::<Element>()) {
+            if field.value() != value { field.set_value(value); }
+            set_attr(&field, "aria-invalid", "false");
+            if let Some(error) = by_id("ca-ramp-error") { set_text(&error, ""); }
+        }
+    }
+    if let Some(el) = by_id("ca-gradient") {
+        set_flag(&el, "hidden", view.settings.color_kind != ColorKind::Gradient);
+        let colours = view.settings.gradient.map(super::hex);
+        for (name, value) in STOPS.into_iter().zip(&colours) {
+            if let Some(field) = el.query_selector(&format!("input[name={name}]")).ok().flatten()
+                .and_then(|e| e.dyn_into::<HtmlInputElement>().ok()) {
+                if field.value() != *value { field.set_value(value); }
+            }
+        }
+        if let Some(strip) = by_id("ca-gradient-strip") {
+            set_attr(&strip, "style", &format!("background:linear-gradient(to right,{})", colours.join(",")));
+        }
     }
 
     let cols = view.settings.cols.to_string();
@@ -369,7 +422,7 @@ fn write(doc: &Document, old: Option<&View>, view: &View, edited: &[String]) {
 
     let look = view.settings.look;
     let look_changed = old.is_none_or(|o| o.settings.look != look);
-    for item in TUNES {
+    for item in TUNES.into_iter().chain([EDGE]) {
         let key = item.key();
         if let Some(block) = doc.query_selector(&format!("[data-tune=\"{key}\"]")).ok().flatten() {
             set_flag(&block, "hidden", !view.adjust.offers(item));

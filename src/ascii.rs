@@ -56,6 +56,50 @@ impl Charset {
     }
 }
 
+/// Printable ASCII in user-specified order. Zero padding is outside the alphabet.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct GlyphRamp([u8; 95]);
+
+impl GlyphRamp {
+    pub fn parse(text: &str) -> Option<Self> {
+        let mut bytes = [0; 95];
+        if !(2..=bytes.len()).contains(&text.len())
+            || !text.bytes().all(|c| (b' '..=b'~').contains(&c))
+            || text.bytes().all(|c| c == text.as_bytes()[0]) {
+            return None;
+        }
+        bytes[..text.len()].copy_from_slice(text.as_bytes());
+        Some(Self(bytes))
+    }
+
+    pub fn text(&self) -> &str {
+        std::str::from_utf8(&self.0).unwrap().trim_end_matches('\0')
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Dither {
+    Default,
+    Off,
+    Bayer,
+    FloydSteinberg,
+    Atkinson,
+}
+
+impl Dither {
+    pub const ALL: [Self; 5] = [Self::Default, Self::Off, Self::Bayer, Self::FloydSteinberg, Self::Atkinson];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Default => "Medium default",
+            Self::Off => "Off",
+            Self::Bayer => "Ordered Bayer",
+            Self::FloydSteinberg => "Floyd–Steinberg",
+            Self::Atkinson => "Atkinson",
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ColorKind {
     Source,
@@ -66,6 +110,7 @@ pub enum ColorKind {
     Coral,
     Sage,
     Duo,
+    Gradient,
 }
 
 impl ColorKind {
@@ -79,6 +124,7 @@ impl ColorKind {
             Self::Coral => "Coral",
             Self::Sage => "Sage",
             Self::Duo => "Duo",
+            Self::Gradient => "Gradient",
         }
     }
 }
@@ -169,6 +215,8 @@ impl Look {
 
     pub fn apply(self, s: &mut Settings) {
         s.look = self;
+        s.custom_ramp = None;
+        s.directional = false;
         s.charset = match self {
             Self::Visor | Self::Blocks | Self::Dither | Self::Hatch | Self::Scan | Self::Stipple => {
                 Charset::Blocks
@@ -199,6 +247,11 @@ impl Look {
 pub struct Settings {
     pub cols: u32,
     pub charset: Charset,
+    pub custom_ramp: Option<GlyphRamp>,
+    pub edge: f32,
+    pub directional: bool,
+    pub dither: Dither,
+    pub gradient: [[u8; 3]; 3],
     pub mark: Mark,
     pub shade_cells: bool,
     pub visor_texture: f32,
@@ -230,6 +283,11 @@ impl Default for Settings {
         Self {
             cols: 500,
             charset: Charset::Blocks,
+            custom_ramp: None,
+            edge: 0.0,
+            directional: false,
+            dither: Dither::Default,
+            gradient: [CHARCOAL_RGB, TEAL_RGB, CREAM_RGB],
             mark: Mark::Cells,
             shade_cells: false,
             visor_texture: 0.65,
@@ -378,46 +436,100 @@ pub fn sample_image(img: &RgbaImage, s: &Settings) -> Samples {
     Samples::new(cols, rows, rgb)
 }
 
+fn neighbours(tones: &[Tone], i: usize, cols: usize) -> [f32; 4] {
+    let center = tones[i].1;
+    let x = i % cols;
+    let left = if x == 0 { center } else { tones[i - 1].1 };
+    let right = if x + 1 == cols { center } else { tones[i + 1].1 };
+    let up = if i < cols { center } else { tones[i - cols].1 };
+    let down = tones.get(i + cols).map_or(center, |t| t.1);
+    [left, right, up, down]
+}
+
+// Sharpen across the stronger local gradient. A flat region or a straight
+// tone ramp has zero residual, so increasing the strength leaves it alone.
+fn edge_detail(center: f32, [left, right, up, down]: [f32; 4]) -> f32 {
+    let gx = (right - left).abs();
+    let gy = (down - up).abs();
+    let across = if gx + gy > 0.0 {
+        ((left + right) * gx + (up + down) * gy) / (2.0 * (gx + gy))
+    } else {
+        (left + right + up + down) * 0.25
+    };
+    center - across
+}
+
+// The tangent is perpendicular to the luminance gradient. Bin it at
+// half-angles of 22.5 degrees, independent of which side is brighter.
+fn tangent([left, right, up, down]: [f32; 4]) -> Option<char> {
+    let (gx, gy) = (right - left, down - up);
+    if gx * gx + gy * gy < 0.2 * 0.2 {
+        return None;
+    }
+    let axis = std::f32::consts::SQRT_2 - 1.0;
+    Some(if gy.abs() <= axis * gx.abs() { '|' }
+        else if gx.abs() <= axis * gy.abs() { '-' }
+        else if gx * gy > 0.0 { '/' } else { '\\' })
+}
+
 pub fn convert_samples(samples: &Samples, s: &Settings) -> (u32, u32, Vec<Cell>) {
-    let ramp = s.charset.ramp();
-    // A blank cell paints only the ground, so in shaded cells it would turn
-    // every shadow under a fifth of the range to flat black. Shading already
-    // darkens the lowest glyph, so it takes the blank's place.
-    let glyph_ramp = match ramp {
+    let custom = s.custom_ramp.as_ref().map(|r| r.text().chars().collect::<Vec<_>>());
+    let ramp = custom.as_deref().unwrap_or_else(|| s.charset.ramp());
+    let dots = s.look == Look::Stipple;
+    let explicit = s.dither != Dither::Default;
+    // A shaded cell already darkens its lowest glyph. Dropping the blank
+    // keeps shadow detail. Binary media instead use empty/full occupancy.
+    let glyph_ramp: &[char] = match ramp {
+        _ if dots => &[' ', STIPPLE_DOT],
+        _ if explicit && matches!(s.look, Look::Dither | Look::Hatch) => &[' ', '█'],
         [' ', rest @ ..] if s.mark == Mark::Cells && s.shade_cells && !rest.is_empty() => rest,
         _ => ramp,
     };
     let prepared = samples.tones(s);
-    // Error diffusion needs every tone before it can place the first dot.
-    let dots = (s.look == Look::Stipple).then(|| {
-        let tones: Vec<f32> = prepared.iter().map(|t| t.1).collect();
-        stipple(samples.cols as usize, &tones, s.stipple_shadow)
-    });
+    let cols = samples.cols as usize;
+    let source_steps = s.mark == Mark::Cells && s.shade_cells && s.color_kind == ColorKind::Source && s.color && !s.invert;
+    let tone = |i: usize| {
+        let (rgb, yv) = prepared[i];
+        // Saturated colours would nearly disappear under luma-only shading.
+        let t = if source_steps && !dots { rgb.into_iter().fold(0.0, f32::max) } else { yv };
+        if s.edge == 0.0 { t } else {
+            (t + s.edge * edge_detail(yv, neighbours(&prepared, i, cols))).clamp(0.0, 1.0)
+        }
+    };
+    let steps = (glyph_ramp.len() - 1) as f32;
+    let mut levels = None;
+    if dots || matches!(s.dither, Dither::FloydSteinberg | Dither::Atkinson) {
+        let mut values: Vec<f32> = (0..prepared.len()).map(tone).collect();
+        if dots {
+            stipple_levels(&mut values, s.stipple_shadow);
+        }
+        let method = if explicit { s.dither } else { Dither::Atkinson };
+        if matches!(method, Dither::FloydSteinberg | Dither::Atkinson) {
+            diffuse(&mut values, cols, steps, method, s.look == Look::Scan);
+        }
+        levels = Some(values);
+    }
     let mut out = Vec::with_capacity(samples.rgb.len());
     for (i, &(rgb, yv)) in prepared.iter().enumerate() {
         let x = i as u32 % samples.cols;
         let y = i as u32 / samples.cols;
-        // Shaded source-colour cells step by the colour's own brightness, not
-        // luma: pure red sits at a fifth of luma, so its cell would shrink and
-        // darken to maroon and pure blue would vanish. Greys are unchanged.
-        let step = if s.mark == Mark::Cells && s.shade_cells && s.color_kind == ColorKind::Source && s.color && !s.invert {
-            rgb.into_iter().fold(0.0, f32::max)
+        let step = levels.as_ref().map_or_else(|| tone(i), |v| v[i]);
+        let ch = if s.look == Look::Scan && y % 2 == 1 {
+            ' '
+        } else if explicit || dots {
+            let offset = if s.dither == Dither::Bayer { 7.5 / 16.0 - bayer4(x, y) } else { 0.0 };
+            glyph_ramp[(step * steps + offset).round().clamp(0.0, steps) as usize]
         } else {
-            yv
+            let step = if s.mark == Mark::Cells && s.shade_cells && s.look != Look::Visor {
+                step + (bayer4(x, y) - 7.5 / 16.0) / glyph_ramp.len() as f32
+            } else { step };
+            glyph(s, glyph_ramp, x, y, step)
         };
-        // Shading has only a few steps, so a smooth sky or soft background
-        // crossing one shows a hard contour. An ordered dither one step wide
-        // turns that edge into fine grain.
-        let step = if s.mark == Mark::Cells && s.shade_cells && s.look != Look::Visor {
-            step + (bayer4(x, y) - 7.5 / 16.0) / glyph_ramp.len() as f32
-        } else {
-            step
-        };
-        let ch = match &dots {
-            Some(dots) if dots[i] => STIPPLE_DOT,
-            Some(_) => ' ',
-            None => glyph(s, glyph_ramp, x, y, step),
-        };
+        let ch = if s.directional {
+            tangent(neighbours(&prepared, i, cols))
+                .filter(|c| custom.is_none() || ramp.contains(c))
+                .unwrap_or(ch)
+        } else { ch };
         out.push(Cell { ch, color: shaded_color(s, rgb, yv, ch) });
     }
     (samples.cols, samples.rows, out)
@@ -438,7 +550,7 @@ fn sample_tone(sampled: [f32; 3], s: &Settings, levels: Option<(f32, f32)>, inde
 
 fn shaded_color(s: &Settings, rgb: [f32; 3], yv: f32, ch: char) -> [u8; 3] {
     // Stipple leaves tone to dot density and paints every dot in full ink.
-    let mut color = cell_color(s, rgb, if s.look == Look::Stipple { 1.0 } else { yv });
+    let mut color = cell_color(s, rgb, if s.look == Look::Stipple && s.color_kind != ColorKind::Gradient { 1.0 } else { yv });
     if s.mark == Mark::Cells && s.shade_cells && ch != ' ' {
         let ramp = s.charset.ramp();
         let coverage = ramp.iter().position(|&value| value == ch)
@@ -461,6 +573,7 @@ pub fn recolour(samples: &Samples, previous: &Settings, next: &Settings, cells: 
     comparable.spectrum_mix = previous.spectrum_mix;
     comparable.duo_ink = previous.duo_ink;
     comparable.duo_paper = previous.duo_paper;
+    comparable.gradient = previous.gradient;
     let source_steps = |s: &Settings| s.mark == Mark::Cells && s.shade_cells
         && s.color_kind == ColorKind::Source && s.color && !s.invert;
     if comparable != *previous
@@ -612,43 +725,48 @@ fn glyph(s: &Settings, ramp: &[char], x: u32, y: u32, yv: f32) -> char {
     }
 }
 
-/// Atkinson error diffusion over a row-major tone grid, scanned serpentine so
-/// error does not drift into one-sided worms. Atkinson passes on only 6/8 of
-/// each error, which keeps highlights and shadows clean instead of salting
-/// them. Tones at or below `shadow` are forced empty and swallow the error
-/// that reaches them, so deep shadows stay black. Tone above the floor is
-/// rescaled to 0..1 and lifted by `STIPPLE_LIFT`. Deterministic: no noise.
-fn stipple(cols: usize, tones: &[f32], shadow: f32) -> Vec<bool> {
-    const SPREAD: [(isize, usize); 6] = [(1, 0), (2, 0), (-1, 1), (0, 1), (1, 1), (0, 2)];
-    let cols = cols.max(1);
-    let rows = tones.len() / cols;
+fn stipple_levels(values: &mut [f32], shadow: f32) {
     let shadow = shadow.clamp(0.0, 0.95);
-    let mut level: Vec<f32> = tones
-        .iter()
-        .map(|&t| ((t - shadow) / (1.0 - shadow)).max(0.0).powf(STIPPLE_LIFT))
-        .collect();
-    let mut dots = vec![false; tones.len()];
-    for y in 0..rows {
-        let step: isize = if y % 2 == 0 { 1 } else { -1 };
+    for t in values {
+        // A negative sentinel keeps deep shadows empty even when adjacent
+        // cells send positive error into them.
+        *t = if *t <= shadow { f32::NEG_INFINITY }
+            else { ((*t - shadow) / (1.0 - shadow)).powf(STIPPLE_LIFT) };
+    }
+}
+
+/// Serpentine traversal mirrors the kernel on alternating rows. Atkinson
+/// distributes six eighths of the residual, Floyd–Steinberg all of it.
+fn diffuse(values: &mut [f32], cols: usize, steps: f32, method: Dither, scan: bool) {
+    let kernel: &[(isize, usize, f32)] = match method {
+        Dither::FloydSteinberg => &[(1, 0, 7./16.), (-1, 1, 3./16.), (0, 1, 5./16.), (1, 1, 1./16.)],
+        Dither::Atkinson => &[(1, 0, 0.125), (2, 0, 0.125), (-1, 1, 0.125),
+            (0, 1, 0.125), (1, 1, 0.125), (0, 2, 0.125)],
+        _ => return,
+    };
+    let stride = if scan { 2 } else { 1 };
+    for (row, y) in (0..values.len() / cols).step_by(stride).enumerate() {
+        let dir = if row % 2 == 0 { 1 } else { -1 };
         for i in 0..cols {
-            let x = if step > 0 { i } else { cols - 1 - i };
+            let x = if dir > 0 { i } else { cols - 1 - i };
             let at = y * cols + x;
-            if tones[at] <= shadow {
+            let tone = values[at];
+            if tone == f32::NEG_INFINITY {
+                values[at] = 0.0;
                 continue;
             }
-            let dot = level[at] >= 0.5;
-            dots[at] = dot;
-            let error = (level[at] - if dot { 1.0 } else { 0.0 }) / 8.0;
-            for (dx, dy) in SPREAD {
-                let nx = x as isize + dx * step;
-                let ny = y + dy;
-                if (0..cols as isize).contains(&nx) && ny < rows {
-                    level[ny * cols + nx as usize] += error;
+            let quantized = (tone * steps).round().clamp(0.0, steps) / steps;
+            values[at] = quantized;
+            for &(dx, dy, weight) in kernel {
+                let nx = x as isize + dx * dir;
+                if (0..cols as isize).contains(&nx) {
+                    if let Some(next) = values.get_mut((y + dy * stride) * cols + nx as usize) {
+                        *next += (tone - quantized) * weight;
+                    }
                 }
             }
         }
     }
-    dots
 }
 
 fn bayer4(x: u32, y: u32) -> f32 {
@@ -751,6 +869,11 @@ fn cell_color(s: &Settings, rgb: [f32; 3], yv: f32) -> [u8; 3] {
                 lerp_u8(SAGE_RGB, CREAM_RGB, (y - 0.5) * 2.0)
             }
         }
+        ColorKind::Gradient => {
+            let [dark, mid, light] = s.gradient;
+            if yv < 0.5 { lerp_u8(dark, mid, yv * 2.0) }
+            else { lerp_u8(mid, light, yv * 2.0 - 1.0) }
+        }
         ColorKind::Duo => lerp_u8(s.duo_ink, s.duo_paper, yv.clamp(0.0, 1.0)),
         ColorKind::Source if s.color => to_u8(rgb),
         ColorKind::Source => {
@@ -824,6 +947,73 @@ mod tests {
     use super::*;
 
     #[test]
+    fn character_directions_follow_edge_tangents_and_respect_the_ramp() {
+        let mut s = crate::style::Style::Terminal.settings(16);
+        s.auto_levels = false;
+        s.directional = true;
+        for (dx, dy, want) in [(1, 0, '|'), (0, 1, '-'), (1, 1, '/'), (1, -1, '\\')] {
+            for sign in [-1, 1] {
+                let rgb = (0..25).map(|i| {
+                    let distance = (i % 5 - 2) * dx + (i / 5 - 2) * dy;
+                    [if distance * sign >= 0 { 0.8 } else { 0.2 }; 3]
+                }).collect();
+                let grid = Samples::new(5, 5, rgb);
+                s.custom_ramp = GlyphRamp::parse(r" -|/\#");
+                assert_eq!(convert_samples(&grid, &s).2[12].ch, want);
+                s.custom_ramp = GlyphRamp::parse(".#");
+                let cells = convert_samples(&grid, &s).2;
+                assert_eq!(cells[12].ch, '#');
+                assert!(cells.iter().all(|c| ".#".contains(c.ch)));
+            }
+        }
+        s.custom_ramp = GlyphRamp::parse(r" -|/\#");
+        let flat = Samples::new(5, 5, vec![[0.99; 3]; 25]);
+        assert!(convert_samples(&flat, &s).2.iter().all(|c| c.ch == '#'));
+    }
+
+    #[test]
+    fn character_edge_emphasis_separates_similar_tones_only_near_a_boundary() {
+        let mut s = crate::style::Style::Terminal.settings(16);
+        s.auto_levels = false;
+        s.custom_ramp = GlyphRamp::parse(".#");
+        let grid = Samples::new(5, 1, [0.1, 0.43, 0.55, 0.55, 0.55].map(|v| [v; 3]).to_vec());
+        let text = |s: &Settings| convert_samples(&grid, s).2.iter().map(|c| c.ch).collect::<String>();
+        assert_eq!(text(&s), "..###");
+        s.edge = 1.0;
+        assert_eq!(text(&s), ".####");
+    }
+
+    #[test]
+    fn character_dithers_have_distinct_repeatable_patterns() {
+        let mut s = crate::style::Style::Terminal.settings(16);
+        s.auto_levels = false;
+        s.custom_ramp = GlyphRamp::parse(" $");
+        let flat = Samples::new(16, 16, vec![[0.4; 3]; 256]);
+        let mut patterns = Vec::new();
+        for method in [Dither::Off, Dither::Bayer, Dither::FloydSteinberg, Dither::Atkinson] {
+            s.dither = method;
+            let cells = convert_samples(&flat, &s).2;
+            assert_same_cells(&cells, &convert_samples(&flat, &s).2);
+            let pattern: String = cells.iter().map(|c| c.ch).collect();
+            assert!(pattern.chars().all(|c| " $".contains(c)));
+            assert_eq!(pattern.contains('$'), method != Dither::Off);
+            assert!(!patterns.contains(&pattern), "{method:?}");
+            patterns.push(pattern);
+        }
+    }
+
+    #[test]
+    fn character_gradient_maps_shadows_midtones_and_highlights() {
+        let mut s = crate::style::Style::Terminal.settings(16);
+        s.auto_levels = false;
+        s.color_kind = ColorKind::Gradient;
+        s.gradient = [[0, 0, 20], [100, 80, 20], [200, 160, 80]];
+        let grid = Samples::new(5, 1, [0., 0.25, 0.5, 0.75, 1.].map(|v| [v; 3]).to_vec());
+        let colors: Vec<_> = convert_samples(&grid, &s).2.iter().map(|c| c.color).collect();
+        assert_eq!(colors, [[0, 0, 20], [50, 40, 20], [100, 80, 20], [150, 120, 50], [200, 160, 80]]);
+    }
+
+    #[test]
     fn extreme_portraits_bound_sampling_before_allocation() {
         for mark in [Mark::Cells, Mark::Chars] {
             let s = Settings { cols: 700, mark, ..Settings::default() };
@@ -852,7 +1042,7 @@ mod tests {
             ((x * 7 + y * 13) % 256) as u8,
         ]));
         let palettes = [ColorKind::Source, ColorKind::Visor, ColorKind::Amber, ColorKind::Cream,
-            ColorKind::Teal, ColorKind::Coral, ColorKind::Sage, ColorKind::Duo];
+            ColorKind::Teal, ColorKind::Coral, ColorKind::Sage, ColorKind::Duo, ColorKind::Gradient];
         let mut accepted = 0;
         let mut rejected = 0;
         for style in crate::style::Style::ALL {
@@ -1069,11 +1259,13 @@ mod tests {
                     .map(|(x, y)| enhance(sample(&image, x, y, cw, ch), &s))
                     .collect();
                 let tones: Vec<f32> = rgbs.iter().map(|&rgb| luma(rgb)).collect();
-                let dots = stipple(cols as usize, &tones, s.stipple_shadow);
+                let mut dots = tones.clone();
+                stipple_levels(&mut dots, s.stipple_shadow);
+                diffuse(&mut dots, cols as usize, 1.0, Dither::Atkinson, false);
                 for (i, (&rgb, &yv)) in rgbs.iter().zip(&tones).enumerate() {
                     let (x, y) = (i as u32 % cols, i as u32 / cols);
                     let want = match look {
-                        Look::Stipple if dots[i] => STIPPLE_DOT,
+                        Look::Stipple if dots[i] == 1.0 => STIPPLE_DOT,
                         Look::Stipple => ' ',
                         _ => glyph(&s, s.charset.ramp(), x, y, yv),
                     };

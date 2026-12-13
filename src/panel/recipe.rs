@@ -3,8 +3,10 @@
 use super::*;
 
 pub fn encode(style: Style, mut s: Settings) -> String {
+    let extended = s.directional || s.custom_ramp.is_some() || s.edge != 0.0 || s.dither != Dither::Default
+        || s.color_kind == ColorKind::Gradient || s.gradient != Settings::default().gradient;
     let mut fields = vec![
-        "v1".to_owned(),
+        (if extended { "v2" } else { "v1" }).to_owned(),
         style.slug().to_owned(),
         s.cols.to_string(),
         s.look.medium().to_owned(),
@@ -19,12 +21,26 @@ pub fn encode(style: Style, mut s: Settings) -> String {
         };
         fields.push(format!("{}={value}", tune.key()));
     }
+    if extended {
+        // Keep the fixed positions used by Studio. Hex also preserves spaces,
+        // separators and quotes across HTML attributes and project files.
+        let ramp: String = s.custom_ramp.as_ref().map_or("", GlyphRamp::text)
+            .bytes().map(|b| format!("{b:02x}")).collect();
+        fields.push(format!("ramp={ramp}"));
+        fields.push(format!("directional={}", s.directional));
+        fields.push(format!("edge={}", s.edge));
+        fields.push(format!("dither={}", s.dither.name()));
+        for (key, rgb) in STOPS.into_iter().zip(s.gradient) {
+            fields.push(format!("{key}={}", hex(rgb)));
+        }
+    }
     fields.join("|")
 }
 
 pub fn decode(style: Style, text: &str) -> Option<Settings> {
     let mut fields = text.split('|');
-    if fields.next()? != "v1" || fields.next()? != style.slug() {
+    let version = fields.next()?;
+    if !matches!(version, "v1" | "v2") || fields.next()? != style.slug() {
         return None;
     }
     let cols = fields.next()?.parse().ok()?;
@@ -43,7 +59,10 @@ pub fn decode(style: Style, text: &str) -> Option<Settings> {
         .find(|m| m.name() == mark)?
         .apply(&mut s);
     let palette = fields.next()?;
-    s.color_kind = COLOURS.into_iter().find(|k| k.name() == palette)?;
+    s.color_kind = web_colours().find(|k| k.name() == palette)?;
+    if version == "v1" && s.color_kind == ColorKind::Gradient {
+        return None;
+    }
     let shade = fields.next()?.parse().ok()?;
     if s.mark == Mark::Cells && shade != s.shade_cells {
         return None;
@@ -59,6 +78,35 @@ pub fn decode(style: Style, text: &str) -> Option<Settings> {
             Command::Switch(sw, on) => *sw.value(&mut s) = on,
             Command::Duo(side, rgb) => *side.value(&mut s) = rgb,
             _ => return None,
+        }
+    }
+    if version == "v2" {
+        let mut read = |key: &str| {
+            let (name, value) = fields.next()?.split_once('=')?;
+            (name == key).then_some(value)
+        };
+        let ramp = read("ramp")?;
+        s.directional = read("directional")?.parse().ok()?;
+        if (s.directional || !ramp.is_empty()) && (s.mark != Mark::Chars || !matches!(s.look, Look::Ansi | Look::Crt)) {
+            return None;
+        }
+        if !ramp.is_empty() {
+            if ramp.len() > 190 || ramp.len() % 2 != 0 || !ramp.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return None;
+            }
+            let bytes = (0..ramp.len()).step_by(2)
+                .map(|i| u8::from_str_radix(&ramp[i..i + 2], 16).ok())
+                .collect::<Option<Vec<_>>>()?;
+            s.custom_ramp = Some(GlyphRamp::parse(std::str::from_utf8(&bytes).ok()?)?);
+        }
+        s.edge = read("edge")?.parse().ok()?;
+        if !Dial::Edge.range(s.look).contains(&s.edge) {
+            return None;
+        }
+        let method = read("dither")?;
+        s.dither = Dither::ALL.into_iter().find(|m| m.name() == method)?;
+        for (key, stop) in STOPS.into_iter().zip(&mut s.gradient) {
+            *stop = parse_hex(read(key)?)?;
         }
     }
     fields.next().is_none().then_some(s)

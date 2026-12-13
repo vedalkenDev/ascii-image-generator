@@ -9,10 +9,17 @@ use std::ops::RangeInclusive;
 
 pub mod recipe;
 
-use crate::ascii::{ColorKind, Look, Mark, Settings, COLUMNS};
+use crate::ascii::{ColorKind, Dither, GlyphRamp, Look, Mark, Settings, COLUMNS};
 use crate::io::{self, ExportKind};
 use crate::style::Style;
 use crate::{App, COLOURS};
+
+fn web_colours() -> impl Iterator<Item = ColorKind> {
+    COLOURS.into_iter().chain([ColorKind::Gradient])
+}
+
+const STOPS: [&str; 3] = ["shadows", "midtones", "highlights"];
+const EDGE: Tune = Tune::Dial(Dial::Edge);
 
 #[cfg(target_arch = "wasm32")]
 pub mod web;
@@ -102,6 +109,8 @@ impl MarkChoice {
             Self::Chars => s.mark = Mark::Chars,
             Self::Cells | Self::Shaded => {
                 s.mark = Mark::Cells;
+                s.custom_ramp = None;
+                s.directional = false;
                 s.shade_cells = self == Self::Shaded;
             }
         }
@@ -111,6 +120,7 @@ impl MarkChoice {
 /// A numeric adjustment. Which settings field the knob moves depends on the look.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Dial {
+    Edge,
     Grain,
     Brightness,
     Contrast,
@@ -124,7 +134,8 @@ pub enum Dial {
 }
 
 impl Dial {
-    pub const ALL: [Dial; 10] = [
+    pub const ALL: [Dial; 11] = [
+        Dial::Edge,
         Dial::Grain,
         Dial::Brightness,
         Dial::Contrast,
@@ -139,6 +150,7 @@ impl Dial {
 
     pub fn key(self) -> &'static str {
         match self {
+            Self::Edge => "edge",
             Self::Grain => "grain",
             Self::Brightness => "brightness",
             Self::Contrast => "contrast",
@@ -154,6 +166,7 @@ impl Dial {
 
     pub fn label(self, look: Look) -> &'static str {
         match self {
+            Self::Edge => "Edge emphasis",
             Self::Grain => "Grain",
             Self::Brightness => "Brightness",
             Self::Contrast => "Contrast",
@@ -175,6 +188,7 @@ impl Dial {
     /// A line under the control saying what it does, where the name alone does not.
     pub fn help(self, look: Look) -> Option<&'static str> {
         match self {
+            Self::Edge => Some("Use nearby tones to separate marks along edges. Zero keeps the original placement."),
             Self::Grain | Self::Brightness | Self::Contrast => None,
             Self::Knob => Some(match look {
                 Look::Visor | Look::Blocks | Look::Dither | Look::Hatch => "How strongly tone separates dense marks from light ones.",
@@ -194,7 +208,7 @@ impl Dial {
     pub fn range(self, look: Look) -> RangeInclusive<f32> {
         match self {
             Self::Knob => look.knob().1,
-            Self::Grain | Self::Texture | Self::Mix | Self::Strength => 0.0..=1.0,
+            Self::Edge | Self::Grain | Self::Texture | Self::Mix | Self::Strength => 0.0..=1.0,
             Self::Shift | Self::Brightness => -0.5..=0.5,
             Self::Range => 0.0..=2.0,
             Self::Contrast => 0.4..=2.0,
@@ -210,6 +224,7 @@ impl Dial {
                 Look::Ansi => &mut s.saturation,
                 Look::Stipple => &mut s.stipple_shadow,
             },
+            Self::Edge => &mut s.edge,
             Self::Grain => &mut s.grain,
             Self::Texture => &mut s.visor_texture,
             Self::Shift => &mut s.spectrum_shift,
@@ -366,14 +381,14 @@ impl Adjust {
             _ => Vec::new(),
         };
         let mut advanced = vec![Tune::Switch(Switch::AutoLevels), Tune::Dial(Dial::Gamma), Tune::Switch(Switch::Invert)];
-        if s.look == Look::Visor {
+        if s.look == Look::Visor && s.dither == Dither::Default {
             advanced.push(Tune::Dial(Dial::Texture));
         }
         Self { tone, palette, advanced }
     }
 
     pub fn offers(&self, item: Tune) -> bool {
-        [&self.tone, &self.palette, &self.advanced].iter().any(|group| group.contains(&item))
+        item == EDGE || [&self.tone, &self.palette, &self.advanced].iter().any(|group| group.contains(&item))
     }
 }
 
@@ -383,6 +398,10 @@ pub enum Command {
     Suggest, Undo, Redo, Pin, Compare, Gesture(bool), Original(bool), Zoom(i8),
     Style(Style),
     Medium(Look),
+    Ramp(Option<GlyphRamp>),
+    Directional(bool),
+    Dither(Dither),
+    GradientStop(usize, [u8; 3]),
     Mark(MarkChoice),
     Colour(ColorKind),
     Columns(u32),
@@ -399,6 +418,13 @@ pub enum Command {
     Export,
     CopyText,
     CopyImage,
+}
+
+fn use_characters(s: &mut Settings) {
+    if !matches!(s.look, Look::Ansi | Look::Crt) {
+        Look::Ansi.set_medium(s);
+    }
+    s.mark = Mark::Chars;
 }
 
 impl App {
@@ -440,6 +466,18 @@ impl App {
             Command::Compare => self.swap_reference(),
             Command::Style(style) => self.apply_style(style),
             Command::Medium(look) => look.set_medium(&mut self.settings),
+            Command::Ramp(ramp) => {
+                if ramp.is_some() { use_characters(&mut self.settings); }
+                self.settings.custom_ramp = ramp;
+            }
+            Command::Directional(on) => {
+                if on { use_characters(&mut self.settings); }
+                self.settings.directional = on;
+            }
+            Command::Dither(method) => self.settings.dither = method,
+            Command::GradientStop(i, rgb) if self.settings.color_kind == ColorKind::Gradient => {
+                self.settings.gradient[i] = rgb;
+            }
             Command::Mark(mark) => mark.apply(&mut self.settings),
             Command::Colour(kind) => self.settings.color_kind = kind,
             Command::Columns(cols) => self.settings.cols = cols.clamp(*COLUMNS.start(), *COLUMNS.end()),
@@ -678,7 +716,7 @@ impl View {
             style: app.style,
             custom,
             mark: MarkChoice::ALL.iter().position(|m| *m == MarkChoice::of(&s)),
-            colour: COLOURS.iter().position(|k| *k == s.color_kind),
+            colour: web_colours().position(|k| k == s.color_kind),
             settings: s,
             adjust,
             advanced_changed,
@@ -744,7 +782,10 @@ pub fn parse(name: &str, value: &str) -> Option<Command> {
         "style" => Command::Style(*Style::ALL.get(index()?)?),
         "medium" => Command::Medium(*Look::ALL.get(index()?)?),
         "mark" => Command::Mark(*MarkChoice::ALL.get(index()?)?),
-        "colour" => Command::Colour(*COLOURS.get(index()?)?),
+        "colour" => Command::Colour(web_colours().nth(index()?)?),
+        "ramp" => Command::Ramp(if value.is_empty() { None } else { Some(GlyphRamp::parse(value)?) }),
+        "directional" => Command::Directional(flag()?),
+        "dither" => Command::Dither(*Dither::ALL.get(index()?)?),
         "columns" => Command::Columns(value.trim().parse::<f32>().ok().filter(|v| v.is_finite())?.round().max(0.0) as u32),
         "advanced" => Command::ShowAdvanced(flag()?),
         "reset" => Command::Reset,
@@ -760,7 +801,9 @@ pub fn parse(name: &str, value: &str) -> Option<Command> {
             _ => return None,
         },
         key => {
-            if let Some(switch) = Switch::ALL.into_iter().find(|s| s.key() == key) {
+            if let Some(i) = STOPS.iter().position(|&name| name == key) {
+                Command::GradientStop(i, parse_hex(value)?)
+            } else if let Some(switch) = Switch::ALL.into_iter().find(|s| s.key() == key) {
                 Command::Switch(switch, flag()?)
             } else if let Some(side) = Duo::ALL.into_iter().find(|d| d.key() == key) {
                 Command::Duo(side, parse_hex(value)?)
@@ -933,6 +976,9 @@ pub fn panel_markup() -> String {
     let group = |range: std::ops::Range<usize>| -> String { TUNES[range].iter().map(|&t| tune_markup(t)).collect() };
     let tone = group(TONE);
     let (palette, advanced) = (group(PALETTE), group(ADVANCED));
+    let stops: String = STOPS.into_iter().zip(["Shadows", "Midtones", "Highlights"]).map(|(key, label)| {
+        format!(r#"<label>{label}<input type="color" name="{key}"></label>"#)
+    }).collect();
     format!(
         "<div class=\"ca-tune\" role=\"group\" aria-label=\"Adjust\">\
            <div class=\"ca-cols\">\
@@ -969,6 +1015,20 @@ pub fn panel_markup() -> String {
              <div class=\"ca-seg ca-wrap\">{media}</div></fieldset>\
            <fieldset class=\"ca-group\" data-when=\"choosing\"><legend>Palette</legend>\
              <div class=\"ca-seg ca-wrap\">{colours}</div></fieldset>\
+           <div id=\"ca-gradient\" hidden><div id=\"ca-gradient-strip\" aria-hidden=\"true\"></div>{stops}</div>\
+           <details class=\"ca-advanced\" id=\"ca-placement\"><summary>Characters, edges &amp; dithering</summary>\
+             <div><div class=\"ca-group\"><label for=\"ca-ramp\">Custom characters</label>\
+               <input id=\"ca-ramp\" name=\"ramp\" type=\"text\" autocomplete=\"off\" autocapitalize=\"off\" spellcheck=\"false\" \
+                 placeholder=\" .:-=+*#%@\" aria-describedby=\"ca-ramp-help ca-ramp-error\">\
+               <p class=\"ca-help\" id=\"ca-ramp-help\">Enter 2 to 95 printable ASCII characters, light to dense. Spaces count. Uses Letters or Symbols with Chars. Clear for the standard set.</p>\
+               <p id=\"ca-ramp-error\" role=\"status\"></p></div>\
+               <div class=\"ca-switch\"><label><input type=\"checkbox\" id=\"ca-directional\" name=\"directional\" aria-describedby=\"ca-direction-help\">\
+                 <span>Directional characters</span></label>\
+                 <p class=\"ca-help\" id=\"ca-direction-help\">Trace strong edges with - | / \\ in Chars. Add these to your custom set to use each direction.</p></div>\
+               {edge}\
+               <fieldset class=\"ca-group\"><legend>Dithering</legend><div class=\"ca-seg ca-wrap\">{dithers}</div>\
+                 <p class=\"ca-help\">Choose Medium default to keep the original texture or line pattern.</p></fieldset>\
+             </div></details>\
            {tone}\
            {palette}\
            <div class=\"ca-copies\">\
@@ -988,7 +1048,9 @@ pub fn panel_markup() -> String {
         hi = COLUMNS.end(),
         media = radio_options("medium", Look::ALL.map(Look::medium)),
         marks = radio_options("mark", MarkChoice::ALL.map(MarkChoice::name)),
-        colours = radio_options("colour", COLOURS.map(ColorKind::name)),
+        colours = radio_options("colour", web_colours().map(ColorKind::name)),
+        edge = tune_markup(EDGE),
+        dithers = radio_options("dither", Dither::ALL.map(Dither::name)),
     )
 }
 
@@ -1026,6 +1088,49 @@ mod tests {
     }
 
     #[test]
+    fn character_edits_survive_recipes_comparison_history_and_styles() {
+        let (mut app, ctx) = loaded();
+        let ramp = " .-|/\\\"'&<>$ ";
+        for invalid in ["a", "  ", "\na", "é#", &"123".repeat(32)] {
+            assert!(parse("ramp", invalid).is_none());
+        }
+        post(&mut app, &ctx, "columns", "32");
+        let base = app.settings;
+        assert!(recipe::encode(app.style, base).starts_with("v1|"));
+        post(&mut app, &ctx, "pin", "");
+        for (key, value) in [("ramp", ramp), ("directional", "true"), ("edge", "0.75"),
+            ("colour", "8"), ("shadows", "#002244"), ("midtones", "#4488aa"),
+            ("highlights", "#eeeeff"), ("dither", "3")] {
+            post(&mut app, &ctx, key, value);
+        }
+        let custom = app.settings;
+        assert!(custom.mark == Mark::Chars && custom.directional);
+        assert_eq!(custom.custom_ramp.unwrap().text(), ramp);
+        assert_eq!(custom.gradient, [[0, 34, 68], [68, 136, 170], [238, 238, 255]]);
+        assert!(app.grid.cells.iter().all(|c| ramp.contains(c.ch)));
+        let recipe = recipe::encode(app.style, custom);
+        assert!(recipe.starts_with("v2|"));
+        assert!(recipe::decode(app.style, &recipe) == Some(custom));
+        for (key, bad) in [("ramp=20", "ramp=00"), ("edge=0.75", "edge=NaN"),
+            ("Floyd–Steinberg", "invalid"), ("Chars", "Cells"), ("#4488aa", "#aabbxx")] {
+            assert!(recipe::decode(app.style, &recipe.replace(key, bad)).is_none());
+        }
+        post(&mut app, &ctx, "undo", "");
+        assert_eq!(app.settings.dither, Dither::Default);
+        post(&mut app, &ctx, "redo", "");
+        assert!(app.settings == custom);
+        post(&mut app, &ctx, "compare", "");
+        assert!(app.settings == base);
+        post(&mut app, &ctx, "compare", "");
+        assert!(app.settings == custom);
+        post(&mut app, &ctx, "style", "7");
+        post(&mut app, &ctx, "style", "0");
+        assert!(app.settings == custom);
+        post(&mut app, &ctx, "medium", "4");
+        assert!(app.settings.custom_ramp.is_none() && !app.settings.directional);
+    }
+
+    #[test]
     fn dock_lists_every_style_once_and_nothing_retired() {
         let html = markup();
         for style in Style::ALL {
@@ -1044,7 +1149,7 @@ mod tests {
             assert_eq!(html.matches(&format!("data-tune=\"{}\"", item.key())).count(), 1, "{}", item.key());
         }
         // Every choice the markup offers parses back to a command, and nothing past the end does.
-        for (name, count) in [("style", Style::ALL.len()), ("mark", 3), ("colour", COLOURS.len())] {
+        for (name, count) in [("style", Style::ALL.len()), ("mark", 3), ("colour", web_colours().count())] {
             for i in 0..count {
                 assert!(parse(name, &i.to_string()).is_some(), "{name} {i}");
             }

@@ -776,6 +776,34 @@
         font-size: 12px;
         color: var(--cyan);
       }
+      #ca-placement label[for="ca-ramp"], #ca-gradient label {
+        font-size: 12px;
+        color: var(--cream);
+      }
+      #ca-ramp {
+        display: block;
+        box-sizing: border-box;
+        width: 100%;
+        margin-top: 6px;
+        padding: 8px;
+        border: 1px solid var(--line);
+        color: var(--cream);
+        background: var(--panel);
+        font: 16px monospace;
+        caret-color: var(--cyan);
+      }
+      #ca-ramp[aria-invalid=true] { border-color: var(--amber); }
+      #ca-ramp-error { color: var(--amber); font-size: 12px; margin: 0; }
+      #ca-ramp-error:not(:empty) { margin-top: 6px; }
+      #ca-gradient:not([hidden]) {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 8px;
+      }
+      #ca-gradient-strip { grid-column: 1 / -1; height: 10px; }
+      #ca-gradient input { display: block; width: 100%; margin-top: 4px; height: 32px; }
+      .ca-drawer .ca-seg-item:has(input[name=colour]) { flex-basis: 33.33%; }
+      .ca-drawer .ca-seg-item:has(input[name=dither]) { flex-basis: 50%; }
       #ca-advanced-changed:not(:empty) {
         margin-left: 6px;
         color: var(--amber);

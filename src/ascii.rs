@@ -1,5 +1,7 @@
 use image::RgbaImage;
 
+mod photo;
+
 pub const CHAR_ASPECT: f32 = 0.5;
 /// Noto Sans Mono advance / em. Glyphs sized to cell height are wider than
 /// a 1:2 cell, so high-col CHARS overlapped and moiré-hatched.
@@ -339,6 +341,7 @@ pub struct Samples {
     pub cols: u32,
     pub rows: u32,
     pub rgb: Vec<[f32; 3]>,
+    web: bool,
     levels: std::cell::OnceCell<Option<(f32, f32)>>,
     prepared: std::cell::RefCell<Option<(ToneKey, Vec<Tone>)>>,
 }
@@ -347,6 +350,7 @@ type Tone = ([f32; 3], f32);
 
 #[derive(PartialEq)]
 struct ToneKey {
+    mark: Mark,
     adjustments: [f32; 7],
     invert: bool,
     auto_levels: bool,
@@ -354,13 +358,14 @@ struct ToneKey {
 
 impl Samples {
     fn new(cols: u32, rows: u32, rgb: Vec<[f32; 3]>) -> Self {
-        Self { cols, rows, rgb, levels: Default::default(), prepared: Default::default() }
+        Self { cols, rows, rgb, web: false, levels: Default::default(), prepared: Default::default() }
     }
 
     // One scratch buffer per sampling grid. Palette edits and changes to
     // mark placement can reuse adjusted RGB and luminance without a new pass.
     fn tones(&self, s: &Settings) -> std::cell::Ref<'_, [Tone]> {
         let key = ToneKey {
+            mark: s.mark,
             adjustments: [s.saturation, s.brightness, s.contrast, s.tone_gamma, s.tone_brightness, s.tone_contrast, s.grain],
             invert: s.invert, auto_levels: s.auto_levels,
         };
@@ -369,7 +374,11 @@ impl Samples {
             let mut cache = self.prepared.borrow_mut();
             let mut values = cache.take().map(|(_, v)| v).unwrap_or_default();
             values.clear();
-            values.extend(self.rgb.iter().enumerate().map(|(i, &rgb)| sample_tone(rgb, s, levels, i)));
+            if let Some(range) = levels.filter(|_| self.web) {
+                photo::prepare(self, s, range, &mut values);
+            } else {
+                values.extend(self.rgb.iter().enumerate().map(|(i, &rgb)| sample_tone(rgb, s, levels, i)));
+            }
             *cache = Some((key, values));
         }
         std::cell::Ref::map(self.prepared.borrow(), |entry| entry.as_ref().unwrap().1.as_slice())
@@ -423,7 +432,16 @@ fn sample_size(img: &RgbaImage, s: &Settings) -> (u32, u32) {
 }
 
 pub fn sample_image(img: &RgbaImage, s: &Settings) -> Samples {
+    sample_grid(img, s, cfg!(target_arch = "wasm32"))
+}
+
+fn sample_grid(img: &RgbaImage, s: &Settings, web: bool) -> Samples {
     let (cols, rows) = sample_size(img, s);
+    if web {
+        let mut grid = Samples::new(cols, rows, photo::area_samples(img, cols, rows));
+        grid.web = true;
+        return grid;
+    }
     let cell_w = img.width() as f32 / cols as f32;
     let cell_h = img.height() as f32 / rows as f32;
     let mut rgb = Vec::with_capacity((cols as usize) * (rows as usize));
@@ -474,7 +492,13 @@ fn tangent([left, right, up, down]: [f32; 4]) -> Option<char> {
 
 pub fn convert_samples(samples: &Samples, s: &Settings) -> (u32, u32, Vec<Cell>) {
     let custom = s.custom_ramp.as_ref().map(|r| r.text().chars().collect::<Vec<_>>());
-    let ramp = custom.as_deref().unwrap_or_else(|| s.charset.ramp());
+    let ramp = custom.as_deref().unwrap_or_else(|| {
+        if samples.web && s.auto_levels && s.mark == Mark::Chars && s.dither == Dither::Default {
+            photo::ink_ramp(s.charset)
+        } else {
+            s.charset.ramp()
+        }
+    });
     let dots = s.look == Look::Stipple;
     let explicit = s.dither != Dither::Default;
     // A shaded cell already darkens its lowest glyph. Dropping the blank
@@ -660,7 +684,8 @@ fn sample_levels(samples: &Samples) -> Option<(f32, f32)> {
     };
     let low = percentile((n * 2 + 50) / 100);
     let high = percentile((n * 98 + 50) / 100);
-    if high <= low + 1 { return None; }
+    let min_span = if samples.web { 8 } else { 2 };
+    if high < low + min_span { return None; }
     Some((low as f32 / 255.0, high as f32 / 255.0))
 }
 

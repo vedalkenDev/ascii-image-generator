@@ -1,0 +1,216 @@
+use super::{luma, neighbours, sample_tone, Charset, Mark, RgbaImage, Samples, Settings, Tone};
+
+// In units of 1/cols by 1/rows, each output cell has exactly width*height
+// area. Adjacent cells split boundary pixels without rounding either edge.
+pub(super) fn area_samples(img: &RgbaImage, cols: u32, rows: u32) -> Vec<[f32; 3]> {
+    let (w, h) = (img.width() as u64, img.height() as u64);
+    let (cols, rows) = (cols as u64, rows as u64);
+    let mut rgb = Vec::with_capacity(cols as usize * rows as usize);
+    let scale = 1.0 / (w as f32 * h as f32 * 255.0 * 255.0);
+    for cy in 0..rows {
+        let (top, bottom) = (cy * h, (cy + 1) * h);
+        for cx in 0..cols {
+            let (left, right) = (cx * w, (cx + 1) * w);
+            let mut sum = [0u64; 3];
+            for y in top / rows..bottom.div_ceil(rows) {
+                let dy = bottom.min((y + 1) * rows) - top.max(y * rows);
+                for x in left / cols..right.div_ceil(cols) {
+                    let dx = right.min((x + 1) * cols) - left.max(x * cols);
+                    let p = img.get_pixel(x as u32, y as u32);
+                    let weight = dx * dy * p[3] as u64;
+                    for c in 0..3 {
+                        sum[c] += p[c] as u64 * weight;
+                    }
+                }
+            }
+            rgb.push(sum.map(|v| v as f32 * scale));
+        }
+    }
+    rgb
+}
+
+// Approximate increasing ink area in the bundled Noto Sans Mono face.
+// Keep punctuation sparse at the toe and reserve # for the brightest band.
+pub(super) fn ink_ramp(charset: Charset) -> &'static [char] {
+    match charset {
+        Charset::Alphanumeric => &[
+            ' ', ' ', '.', '`', '\'', '-', ':', '~', '"', ';', '_', '!', '+', '^', '*', '|', '(',
+            ')', 'J', '?', 'c', 'L', 'v', 'Y', '1', 'z', 't', 'i', 'r', 'x', 'C', 'l', 'I', 'f',
+            'j', 'Z', 'n', 'u', 'o', 'X', 'a', 'k', 'h', 'U', 'w', 'b', 'm', 'O', 'p', 'd', 'q',
+            '$', '8', '#', '%', '&', 'Q', 'B', 'W', '0', 'M', '@',
+        ],
+        Charset::Punctuation => &[' ', '.', '-', ':', ',', ';', '!', '+', '*', '=', '?', '#'],
+        Charset::Blocks => charset.ramp(),
+    }
+}
+
+pub(super) fn prepare(
+    samples: &Samples,
+    s: &Settings,
+    (low, high): (f32, f32),
+    values: &mut Vec<Tone>,
+) {
+    let span = high - low;
+    // Limit gain on narrow histograms so sensor noise cannot fill the ramp.
+    let strength = ((span - 8.0 / 255.0) / 0.22).clamp(0.0, 1.0);
+    let gain = span.recip().min(4.0);
+    let black = low.min(1.0 - gain.recip());
+    values.extend(samples.rgb.iter().map(|rgb| {
+        let rgb = rgb.map(|v| v + strength * (((v - black) * gain).clamp(0.0, 1.0) - v));
+        (rgb, luma(rgb))
+    }));
+
+    // Leave luminance intact until every cell has read its neighbours.
+    let recovery = if s.mark == Mark::Chars { 0.8 } else { 0.32 };
+    for i in 0..values.len() {
+        let (rgb, y) = values[i];
+        let around = neighbours(values, i, samples.cols as usize);
+        let mut residual = 0.0;
+        for n in around {
+            let d = y - n;
+            // Suppress both grain and cross-silhouette halos.
+            residual += d * (1.0 - d.abs() * 2.5).max(0.0);
+        }
+        let detail = (residual.abs() * 0.25 - 0.012).clamp(0.0, 0.07) * residual.signum();
+        // Glyph coverage compounds the palette's falloff in the shadows.
+        let lift = recovery * (1.0 - y);
+        let peak = rgb.into_iter().fold(0.0, f32::max);
+        let toe = (peak / 0.06).min(1.0);
+        let factor = 1.0 + strength * (toe * (1.0 + lift + detail / y.max(0.08)) - 1.0);
+        values[i].0 = rgb.map(|v| (v * factor).min(1.0));
+    }
+    for (i, tone) in values.iter_mut().enumerate() {
+        *tone = sample_tone(tone.0, s, None, i);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::ascii::{
+        convert_samples, recolour, sample_grid, Cell, ColorKind, GlyphRamp, Settings,
+    };
+    use crate::style::Style;
+    use image::{Rgba, RgbaImage};
+
+    fn grey(v: u8) -> Rgba<u8> {
+        Rgba([v, v, v, 255])
+    }
+
+    fn web(img: &RgbaImage, s: &Settings) -> Vec<Cell> {
+        convert_samples(&sample_grid(img, s, true), s).2
+    }
+
+    #[test]
+    fn fine_stripes_keep_their_average_at_every_phase() {
+        let mut s = Style::Colour.settings(16);
+        s.auto_levels = false;
+        s.shade_cells = false;
+        for phase in 0..4 {
+            let img =
+                RgbaImage::from_fn(256, 32, |x, _| grey(if x % 4 == phase { 255 } else { 0 }));
+            assert!(web(&img, &s).iter().all(|c| c.color == [64; 3]));
+        }
+    }
+
+    #[test]
+    fn shared_pixels_split_premultiplied_colour_across_cells() {
+        let mut s = Style::Colour.settings(16);
+        s.auto_levels = false;
+        s.shade_cells = false;
+        let img = RgbaImage::from_fn(24, 3, |x, _| match x % 3 {
+            0 => Rgba([255, 0, 0, 255]),
+            1 => Rgba([0, 255, 0, 128]),
+            _ => Rgba([0, 0, 255, 0]),
+        });
+        for pair in web(&img, &s).chunks_exact(2) {
+            assert_eq!(pair[0].color, [170, 43, 0]);
+            assert_eq!(pair[1].color, [0, 43, 0]);
+        }
+    }
+
+    #[test]
+    fn shadow_features_gain_contrast_without_background_speckles_or_rings() {
+        let s = Style::Terminal.settings(32);
+        let img = RgbaImage::from_fn(32, 16, |x, _| {
+            grey(match x {
+                0..=7 => (x % 4) as u8,
+                14 => 40,
+                8..=23 => 68,
+                _ => 255,
+            })
+        });
+        let cells = web(&img, &s);
+        for row in cells.chunks_exact(32) {
+            assert!(row[..8].iter().all(|c| c.ch == ' '));
+            assert_eq!(row[23].color, row[20].color);
+            assert_eq!(row[24].color, row[31].color);
+            assert_ne!(row[14].ch, ' ');
+            assert_ne!(row[14].ch, row[20].ch);
+            // The unadjusted green channel spans 22 levels across this feature.
+            assert!(row[20].color[1] as i32 - row[14].color[1] as i32 > 32);
+        }
+    }
+
+    #[test]
+    fn flat_noise_does_not_stretch_and_a_smooth_ramp_stays_monotone() {
+        let mut s = Style::Colour.settings(64);
+        s.shade_cells = false;
+        let noise = RgbaImage::from_fn(64, 8, |x, y| grey(80 + ((x + y) % 5) as u8));
+        assert!(web(&noise, &s)
+            .iter()
+            .all(|c| (80..=84).contains(&c.color[0])));
+        let ramp = RgbaImage::from_fn(64, 8, |x, _| grey((x * 4) as u8));
+        let cells = web(&ramp, &s);
+        assert!(cells[..64]
+            .windows(2)
+            .all(|pair| pair[0].color[0] <= pair[1].color[0]));
+    }
+
+    #[test]
+    fn amber_keeps_a_dark_subject_distinct_from_empty_space_and_highlights() {
+        let s = Style::AmberCrt.settings(32);
+        let img = RgbaImage::from_fn(32, 8, |x, _| {
+            grey(match x {
+                0..=7 => 0,
+                8..=15 => 24,
+                16..=23 => 48,
+                _ => 192,
+            })
+        });
+        let row = web(&img, &s);
+        assert_eq!(row[3].ch, ' ');
+        assert_ne!(row[12].ch, ' ');
+        assert_ne!(row[12].ch, row[20].ch);
+        assert_eq!(row[28].ch, '#');
+        assert!(row[12].color[0] > 55);
+        assert!(row[20].color[0] > row[12].color[0]);
+    }
+
+    #[test]
+    fn manual_ramp_and_gradient_survive_cached_auto_level_changes() {
+        let img = RgbaImage::from_fn(16, 8, |x, _| grey((x * 17) as u8));
+        let mut s = Style::AmberCrt.settings(16);
+        let grid = sample_grid(&img, &s, true);
+        let _ = convert_samples(&grid, &s);
+        s.auto_levels = false;
+        s.custom_ramp = GlyphRamp::parse("ZX");
+        s.color_kind = ColorKind::Gradient;
+        s.gradient = [[0; 3], [100; 3], [200; 3]];
+        let cells = convert_samples(&grid, &s).2;
+        assert_eq!(
+            cells[..16].iter().map(|c| c.ch).collect::<String>(),
+            "ZZZZZZZZXXXXXXXX"
+        );
+        assert_eq!(cells[6].color, [80; 3]);
+        s.auto_levels = true;
+        s.tone_gamma = 1.25;
+        let adjusted = convert_samples(&grid, &s).2;
+        assert!(adjusted[6].color[0] > 80);
+        let mut next = s;
+        next.gradient[1] = [120, 20, 50];
+        let cached = recolour(&grid, &s, &next, &adjusted).unwrap();
+        for (a, b) in cached.iter().zip(web(&img, &next)) {
+            assert_eq!((a.ch, a.color), (b.ch, b.color));
+        }
+    }
+}

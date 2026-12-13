@@ -336,7 +336,7 @@ fn write(doc: &Document, old: Option<&View>, view: &View, edited: &[String]) {
     if let Some(el) = by_id("ca-recipe-state") {
         let note = match view.recipe {
             Some(s) => format!("{} recipe saved here · {} columns", view.style.name(), s.cols),
-            None => "One recipe per style, saved in this browser.".into(),
+            None => "One quick save per style. Use Named recipes for more.".into(),
         };
         set_text(&el, &note);
     }

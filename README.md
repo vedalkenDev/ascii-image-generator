@@ -56,6 +56,8 @@ Try the controls on the opening planet, or drop in your own image. **Suggest** u
 - **Undo** and **Redo** track up to 64 edits. One slider drag counts as one edit. Use Ctrl or Command with Z, adding Shift to redo.
 - **Save recipe** stores one set of settings per style in this browser, including columns. **Apply recipe** restores it on another image. Opening an image keeps the active settings and clears the previous image's history, comparison and inactive style edits.
 
+Under **Adjust → Named recipes**, enter a name and choose **Save current** to keep several variations of a style. Choose a name and **Apply** to reuse it on the current image. Each recipe includes the column count, character choices, palette and dithering. Named recipes stay in this browser and are separate from the quick save for each style.
+
 ## Print studio
 
 Open **Studio** with the sample or your own image. **← Editor** returns to the image controls. Both views share a recipe and undo history. A dot on Studio marks a customised print. Loading a different image or project starts a fresh history. Everything runs locally.
@@ -154,7 +156,9 @@ The **Library** reads pictures in the background while you keep working in the e
 
 A single image dropped on the canvas opens in the editor. Drop it onto **Add to Library** or the **Library** button to save it without replacing your work. Everything pasted or dropped inside the Library stays there until you select it. A picture that arrives twice is kept once, whether the address matches or the file does.
 
-Pick a style under **Preview as** to see every picture in the Library with it. Click a picture to open it in the editor with that style. Previews use at most 72 columns, so the editor shows finer detail. **Cancel** stops the reading, **Retry** takes up the failed and cancelled pictures again, and **Undo** brings back the last removal or **Clear all**.
+Pick a style under **Preview as** to see every picture in the Library with it. Click a picture to open it in the editor with that style. Thumbnails use up to 72 columns for built-in styles and 120 for current or named recipes. **Cancel** stops the reading, **Retry** takes up the failed and cancelled pictures again, and **Undo** brings back the last removal or **Clear all**.
+
+For a batch, choose **Select**, then click individual pictures or **Select all**. Under **Export as**, choose the current style, a built-in style or a named recipe. **Export PNGs (.zip)** renders each selected picture at the full recipe column count with a 3200-pixel long-edge target. It leaves your editor image alone. The ZIP limit is 256 MiB. If a file cannot be decoded, deselect it and retry. Cancelling discards the unfinished ZIP.
 
 The Library is saved in this browser and is still there after a reload. Links that were waiting continue. Files that had not been read yet need adding again.
 

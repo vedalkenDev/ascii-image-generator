@@ -1034,7 +1034,7 @@ pub fn panel_markup() -> String {
            <div class=\"ca-copies\">\
            <button class=\"ca-secondary\" name=\"save-recipe\" id=\"ca-save-recipe\">Save recipe</button>\
            <button class=\"ca-secondary\" name=\"apply-recipe\" id=\"ca-apply-recipe\" disabled>Apply recipe</button></div>\
-           <p class=\"ca-help\" id=\"ca-recipe-state\" role=\"status\">One recipe per style, saved in this browser.</p>\
+           <p class=\"ca-help\" id=\"ca-recipe-state\" role=\"status\">One quick save per style. Use Named recipes for more.</p>\
            <details class=\"ca-advanced\" id=\"ca-advanced\"><summary>Advanced<span id=\"ca-advanced-changed\"></span></summary>\
            <fieldset class=\"ca-group\" data-when=\"choosing\"><legend>Mark</legend>\
              <div class=\"ca-seg\">{marks}</div></fieldset>\

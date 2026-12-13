@@ -35,7 +35,24 @@ async function run(browser) {
   await page.fill("#ca-columns-number", cols);
   await page.press("#ca-columns-number", "Tab");
   await page.waitForFunction(first => document.querySelector("#ca-studio").dataset.recipe !== first, first);
+  // Save an extended recipe. The ZIP check below compares each result against
+  // a direct render with the full character ramp, palette and column count.
+  await page.click(".ca-more");
+  await page.click("#ca-placement summary");
+  const ramp = " .-|/\\o#@";
+  await page.fill("#ca-ramp", ramp);
+  await page.click("#ca-directional");
+  await page.fill("#ca-edge-number", "0.75");
+  await page.press("#ca-edge-number", "Enter");
+  await page.click('input[name=dither][value="4"]');
+  await page.click('input[name=colour][value="8"]');
+  await page.waitForFunction(hex => {
+    const value = document.querySelector("#ca-studio").dataset.recipe;
+    return ["ramp=" + hex, "directional=true", "edge=0.75", "dither=Atkinson", "|Gradient|"]
+      .every(field => value.includes(field));
+  }, Buffer.from(ramp).toString("hex"));
   const second = await recipe();
+  await page.keyboard.press("Escape");
   await openRecipes();
   await save("High detail");
   assert(await page.isEnabled("#ca-apply-recipe"), "named save preserved quick save");
@@ -166,6 +183,6 @@ with zipfile.ZipFile(sys.argv[1]) as archive:
 }
 
 (async () => {
-  const browser = await chromium.launch({executablePath:process.env.CHROME, args:["--enable-unsafe-swiftshader"]});
+  const browser = await chromium.launch({headless:true, executablePath:process.env.CHROME, args:["--enable-unsafe-swiftshader"]});
   try { await run(browser); } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

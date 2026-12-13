@@ -212,6 +212,7 @@ dependencies = [
  "image",
  "jpeg-decoder",
  "js-sys",
+ "png 0.18.1",
  "resvg",
  "rfd",
  "wasm-bindgen",

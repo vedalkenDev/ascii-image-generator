@@ -113,6 +113,9 @@ async function run(browser) {
   }
   const print = await proof(3300, 2550, 0);
   assert.deepEqual([print.readUInt32BE(16), print.readUInt32BE(20)], [3300, 2550]);
+  const phys = print.indexOf("pHYs");
+  assert(phys > 0);
+  assert.deepEqual([print.readUInt32BE(phys+4), print.readUInt32BE(phys+8), print[phys+12]], [11811, 11811, 1]);
   assert.deepEqual(errors, []);
   console.log(engine, "custom, print, transparency, validation, mobile and download bytes passed");
 }

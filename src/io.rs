@@ -647,15 +647,18 @@ fn encode_mosaic(
     format: ImageFormat,
 ) -> Result<Vec<u8>, String> {
     let img = mosaic_rgba(cols, rows, grid, mark);
-    encode_image(img, format)
+    encode_image(img, format, false)
 }
 
-fn encode_image(img: RgbaImage, format: ImageFormat) -> Result<Vec<u8>, String> {
+fn encode_image(img: RgbaImage, format: ImageFormat, print: bool) -> Result<Vec<u8>, String> {
     let mut buf = Cursor::new(Vec::new());
     match format {
         ImageFormat::Jpeg => {
             let rgb = DynamicImage::ImageRgba8(img).to_rgb8();
             let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buf, 92);
+            if print {
+                enc.set_pixel_density(image::codecs::jpeg::PixelDensity::dpi(300));
+            }
             enc.encode(
                 rgb.as_raw(),
                 rgb.width(),
@@ -663,6 +666,17 @@ fn encode_image(img: RgbaImage, format: ImageFormat) -> Result<Vec<u8>, String> 
                 image::ExtendedColorType::Rgb8,
             )
             .map_err(|e| e.to_string())?;
+        }
+        ImageFormat::Png if print => {
+            let mut enc = png::Encoder::new(&mut buf, img.width(), img.height());
+            enc.set_color(png::ColorType::Rgba);
+            enc.set_depth(png::BitDepth::Eight);
+            enc.set_compression(png::Compression::Fast);
+            let ppm = (300.0_f64 / 0.0254).round() as u32;
+            enc.set_pixel_dims(Some(png::PixelDimensions { xppu: ppm, yppu: ppm, unit: png::Unit::Meter }));
+            let mut writer = enc.write_header().map_err(|e| e.to_string())?;
+            writer.write_image_data(img.as_raw()).map_err(|e| e.to_string())?;
+            writer.finish().map_err(|e| e.to_string())?;
         }
         other => {
             DynamicImage::ImageRgba8(img)
@@ -797,6 +811,7 @@ pub fn encode(
 pub enum ExportSize {
     LongEdge(u32),
     Exact(u32, u32),
+    Print(u32, u32),
 }
 
 impl From<u32> for ExportSize {
@@ -824,14 +839,14 @@ impl ExportSize {
             return Err("Load an image first.".into());
         }
         let (canvas, artwork, side) = match self {
-            Self::LongEdge(0) | Self::Exact(0, _) | Self::Exact(_, 0) => {
+            Self::LongEdge(0) | Self::Exact(0, _) | Self::Exact(_, 0) | Self::Print(0, _) | Self::Print(_, 0) => {
                 return Err("Enter whole numbers from 1 to 16383 px for both dimensions.".into());
             }
             Self::LongEdge(side) => {
                 let px = output_px_at(cols, rows, mark, side);
                 (px, px, side)
             }
-            Self::Exact(w, h) => {
+            Self::Exact(w, h) | Self::Print(w, h) => {
                 if w.max(h) > 16_383 {
                     return Err("Width and height cannot exceed 16383 px.".into());
                 }
@@ -902,7 +917,8 @@ pub fn encode_at(
         ExportKind::Ansi => return Ok(to_ansi(cols, rows, grid).into_bytes()),
         _ => {}
     }
-    let layout = size.into().layout(cols, rows, mark)?;
+    let size = size.into();
+    let layout = size.layout(cols, rows, mark)?;
     let cell = layout.cell;
     if kind == ExportKind::Svg {
         return Ok(svg_with_background(cols, rows, grid, mark, &layout, transparent).into_bytes());
@@ -918,7 +934,7 @@ pub fn encode_at(
         ExportKind::Webp => ImageFormat::WebP,
         _ => unreachable!(),
     };
-    encode_image(fit_canvas(img, &layout, transparent), format)
+    encode_image(fit_canvas(img, &layout, transparent), format, matches!(size, ExportSize::Print(..)))
 }
 
 fn xml_escape(ch: char) -> String {
@@ -1056,6 +1072,13 @@ mod tests {
         assert_eq!(img.dimensions(), (101, 113));
         assert!(img.rows().take(23).flatten().all(|p| p[3] == 0));
         assert!(img.pixels().any(|p| p[3] > 0));
+    }
+
+    #[test]
+    fn print_jpeg_uses_300_dots_per_inch_on_both_axes() {
+        let bytes = encode_at(ExportKind::Jpeg, 1, 1, &[export_cell('A')], Mark::Cells, ExportSize::Print(16, 24), false).unwrap();
+        let jfif = bytes.windows(5).position(|tag| tag == b"JFIF\0").unwrap();
+        assert_eq!(&bytes[jfif + 7..jfif + 12], &[1, 1, 44, 1, 44]);
     }
 
     #[test]

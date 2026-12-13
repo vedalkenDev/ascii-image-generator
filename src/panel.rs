@@ -482,7 +482,7 @@ impl Sizing {
                 if self.landscape { (h, w) } else { (w, h) }
             }
         };
-        io::ExportSize::Exact(w, h)
+        if self.mode == SizeMode::Print { io::ExportSize::Print(w, h) } else { io::ExportSize::Exact(w, h) }
     }
 }
 

@@ -4,7 +4,7 @@
 // Several pictures at once, or a whole collection, go to the Inbox instead.
 import { entries, isBatch } from "./intake.js";
 import { Explained, MAX_BYTES, firstPicture } from "./resolve.js";
-import { plan, readTransfer, sitePicture } from "./sources.js";
+import { plan, readTransfer } from "./sources.js";
 
 const IMPORT_MS = 60_000, DECODE_MS = 60_000;
 
@@ -161,19 +161,6 @@ window.addEventListener("message", event => {
 close.addEventListener("click", cancelImport);
 
 // --- a picture chosen with the bookmark from picker.js ---
-
-// Any page can open the editor with a fragment, so only the two image hosts the
-// bookmark reads from count. The fragment goes first: a reload should not
-// import the picture again. Returns the picture's address, or "".
-export function takePick() {
-  const raw = location.hash.match(/^#ascii-pick=(.*)$/)?.[1];
-  if (raw === undefined) return "";
-  history.replaceState(history.state, "", location.pathname + location.search);
-  let url = "";
-  try { url = sitePicture(decodeURIComponent(raw)); } catch {} // Broken escapes.
-  if (!url) notice("That link does not hold a Pinterest or Cosmos picture.");
-  return url;
-}
 
 let picked = false;
 

@@ -77,6 +77,12 @@ async function check(browser, dist, shots) {
   await page.locator(".ca-boot").waitFor({state:"hidden"});
   await shot("opening");
   await page.waitForFunction(() => ["orbit-trace","plate-in"].every(name => window.startedAnimations.includes(name)));
+  for (const width of [760, 841, 981, 1121, 1280]) {
+    await page.setViewportSize({width, height:800});
+    assert(await page.locator(".ca-sample-status").isVisible());
+    assert.match(await page.locator("#ca-status").innerText(), /Sample\s*(?:\/\s*)?Drop or paste/);
+    assert(await page.locator("#ca-status").evaluate(el => el.scrollWidth <= el.clientWidth), "sample status clipped at "+width);
+  }
   assert(await page.locator(".ca-title img").evaluate(el => el.naturalWidth > 0));
   await page.keyboard.press("?");
   await page.locator("#ca-keys").waitFor();
@@ -107,6 +113,8 @@ async function check(browser, dist, shots) {
   await page.locator("#still-input").setInputFiles(path.resolve("sample.png"));
   await state("sample.png");
   assert.equal(await page.locator("#ca-panel[data-demo]").count(), 0);
+  assert(!await page.locator(".ca-sample-status").isVisible());
+  assert(await page.locator("#ca-state").isVisible());
   await drag("dragenter");
   await page.locator(".ca-drop .replace").waitFor();
   await drag("dragleave");
@@ -247,6 +255,16 @@ async function check(browser, dist, shots) {
   })), "touch overflow");
   await touch.locator("#ca-options .ca-link").first().tap();
   await touch.locator("#ca-options").waitFor({state:"hidden"});
+  // Replacing the image clears the pin and hides A/B. Measure it while visible.
+  await touch.setViewportSize({width:390,height:844});
+  await touch.locator("#ca-pin").tap();
+  await touch.locator("#ca-compare:enabled").waitFor();
+  assert(await touch.evaluate(() => [".ca-bar",".ca-tools",".ca-tune"].every(s=>{
+    const el=document.querySelector(s);
+    return el.scrollWidth <= el.clientWidth;
+  })), "390px toolbar overflow");
+  assert(await touch.locator(".ca-tools button, .ca-more, #ca-columns").evaluateAll(controls =>
+    controls.every(el => el.getBoundingClientRect().height >= 44)), "short touch targets");
   await touch.close();
   console.log("Startup, reduced motion, drop hints, shortcuts, focused download, selected style and touch drawer passed.");
   console.log("Editor smoke passed, including saved recipe, A/B, history, original, zoom, PNG and narrow layouts.");

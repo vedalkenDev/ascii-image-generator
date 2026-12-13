@@ -4,9 +4,9 @@ import { summary } from "./collections.js";
 import { canWatch, createWatch, readPaste } from "./clipboard.js";
 import { createCollector } from "./collector.js";
 import { store } from "./inbox-store.js";
-import { cancelImport, deliver, notice, openPick, takePick } from "./import.js";
+import { cancelImport, deliver, notice, openPick } from "./import.js";
 import { direct, entries, listedEntries } from "./intake.js";
-import { joinPicks } from "./pick-session.js";
+import { connectPicks } from "./pick-session.js";
 import { prepare } from "./pictures.js";
 import { createPreviews } from "./previews.js";
 import { LIMITS, Queue } from "./queue.js";
@@ -291,11 +291,11 @@ queue.addEventListener("duplicate", () => { if (run) run.repeats += 1; });
 
 // --- adding ---
 
-async function receive({entries:found, collections, skipped = 0}) {
+async function receive({entries:found, collections, skipped = 0}, onReady) {
   await opened;
-  const {added, duplicates, over} = queue.add(found);
+  const {added, duplicates, over} = queue.add(found, onReady);
   if (dialog.open && (added || collections.length)) $("section").scrollTop = 0;
-  for (const where of collections) queue.gather(where);
+  for (const where of collections) queue.gather(where, onReady);
   const left = [
     skipped && `Skipped ${plural(skipped, "file")} that ${skipped === 1 ? "is not a picture" : "are not pictures"}.`,
     over && `${over} left out: the Library holds ${LIMITS.items}.`,
@@ -308,7 +308,63 @@ async function receive({entries:found, collections, skipped = 0}) {
   ].filter(Boolean).join(" "));
 }
 
+// A single notice for pictures that finished while the Library was closed.
+const arrival = document.createElement("div");
+arrival.id = "ca-arrival";
+arrival.hidden = true;
+arrival.innerHTML = `
+  <img alt="" width="40" height="40" hidden>
+  <span aria-hidden="true"></span>
+  <button type="button" aria-haspopup="dialog">View Library</button>
+  <button type="button" aria-label="Dismiss notification">${CROSS}</button>`;
+const announcement = document.createElement("span");
+announcement.className = "ca-sr";
+announcement.setAttribute("role", "status");
+document.querySelector(".ca-work").before(arrival, announcement);
+const thumbnail = arrival.querySelector("img"), unseen = new Set();
+let timeout;
+
+function previewArrival(thumb) {
+  if (thumbnail.src) URL.revokeObjectURL(thumbnail.src);
+  thumbnail.hidden = !thumb;
+  if (thumb) thumbnail.src = URL.createObjectURL(thumb);
+  else thumbnail.removeAttribute("src");
+}
+
+function dismissArrival() {
+  if (arrival.hidden) return;
+  clearTimeout(timeout);
+  unseen.clear();
+  previewArrival(null);
+  announcement.textContent = "";
+  const inside = arrival.contains(document.activeElement);
+  arrival.hidden = true;
+  if (inside) toolbar.focus({preventScroll:true});
+}
+
+function timeArrival() {
+  clearTimeout(timeout);
+  if (arrival.hidden || document.hidden || arrival.matches(":focus-within, :hover")) return;
+  timeout = setTimeout(dismissArrival, 8000);
+}
+
+function arrived(item) {
+  if (dialog.open || unseen.has(item.id)) return;
+  unseen.add(item.id);
+  previewArrival(item.thumb);
+  const words = `${plural(unseen.size, "picture")} added to Library`;
+  arrival.querySelector("span").textContent = announcement.textContent = words;
+  arrival.hidden = false;
+  timeArrival();
+}
+
+document.addEventListener("visibilitychange", timeArrival);
+for (const type of ["pointerenter", "pointerleave", "focusin", "focusout"]) arrival.addEventListener(type, timeArrival);
+arrival.querySelector("button").addEventListener("click", show);
+arrival.lastElementChild.addEventListener("click", dismissArrival);
+
 function show() {
+  dismissArrival();
   if (!dialog.open) {
     dialog.showModal();
     showPreviews();
@@ -319,7 +375,7 @@ function show() {
   draw();
 }
 
-const collector = createCollector({receive, view:show});
+const collector = createCollector({receive:found => receive(found, arrived), view:show});
 
 // import.js hands over anything that is more than one picture, and everything
 // that lands while the Library is open.
@@ -331,11 +387,11 @@ window.addEventListener("ca-inbox", ({detail}) => {
 
 // Pictures chosen with the bookmark. The first opens in the editor, the rest
 // wait here without getting in the way.
-joinPicks(takePick(), {
+connectPicks({
   accept(url) {
-    if (!openPick(url)) receive(entries({files:[], pictures:[[url]], links:[]}));
+    if (!openPick(url)) receive(entries({files:[], pictures:[[url]], links:[]}), arrived);
   },
-  left: () => notice("Your picture went to the ASCII tab that was already open. You can close this one."),
+  notice,
 });
 
 toolbar.addEventListener("click", show);

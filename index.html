@@ -5,6 +5,12 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="dark" />
     <meta name="theme-color" content="#121311" />
+    <script>
+      if (/^#ascii-pick(?:=|$)/.test(location.hash)) {
+        document.documentElement.setAttribute("data-transferring", "");
+        import("./studio/pick-session.js").catch(() => document.documentElement.removeAttribute("data-transferring"));
+      }
+    </script>
     <title>Cosmic Archive · Image studio</title>
     <meta name="description" content="Turn a photo into ASCII, stipple or newsprint. Compare styles and export images, vectors or text. Processing stays in your browser." />
     <meta property="og:title" content="Cosmic Archive · ASCII image studio" />
@@ -75,6 +81,18 @@
       body {
         color: var(--cream);
         font: 12px/1.45 "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace;
+      }
+      html[data-transferring] body { visibility: hidden; }
+      html[data-transferring]::before {
+        content: "Sending picture to ASCII…";
+        position: fixed;
+        inset: 0;
+        z-index: 10;
+        display: grid;
+        place-items: center;
+        background: var(--stage);
+        color: var(--sage);
+        font: 12px ui-monospace, monospace;
       }
       ::selection {
         background: var(--cyan);
@@ -336,13 +354,15 @@
         display: flex;
         flex-direction: column;
         margin-right: 6px;
-        font-size: 11px;
+        font-size: 12px;
+        font-weight: 600;
         line-height: 1.25;
-        color: var(--sage);
+        color: var(--cream);
       }
       .ca-cols-label small {
-        font-size: 9px;
-        color: var(--dim);
+        font-size: 10px;
+        font-weight: 400;
+        color: var(--sage);
       }
       #ca-columns {
         width: 120px;
@@ -400,8 +420,8 @@
         align-items: baseline;
         justify-content: space-between;
         gap: 8px;
-        font-size: 11px;
-        color: var(--sage);
+        font-size: 12px;
+        color: var(--cream);
       }
       .ca-exact {
         width: 6ch;
@@ -411,7 +431,7 @@
         border-radius: 0;
         background: none;
         color: var(--amber);
-        font-size: 11px;
+        font-size: 12px;
         text-align: right;
         font-variant-numeric: tabular-nums;
         -moz-appearance: textfield;
@@ -504,10 +524,10 @@
         gap: 10px;
         height: 32px;
         padding: 0 10px;
-        border: 1px solid var(--line);
-        background: none;
-        color: var(--sage);
-        font-size: 11px;
+        border: 1px solid color-mix(in srgb, var(--sage) 36%, var(--panel));
+        background: var(--charcoal);
+        color: var(--cream);
+        font-size: 12px;
         white-space: nowrap;
         anchor-name: --ca-more;
         transition:
@@ -576,7 +596,7 @@
         transform-origin: top right;
       }
       .ca-options {
-        width: 300px;
+        width: 324px;
         max-width: calc(100vw - 16px);
         top: 128px;
         left: 20px;
@@ -617,8 +637,8 @@
       .ca-group > legend {
         padding: 0;
         margin-bottom: 6px;
-        font-size: 11px;
-        color: var(--sage);
+        font-size: 12px;
+        color: var(--cream);
       }
       .ca-seg {
         display: flex;
@@ -753,8 +773,8 @@
       }
       .ca-advanced summary {
         cursor: pointer;
-        font-size: 11px;
-        color: var(--sage);
+        font-size: 12px;
+        color: var(--cyan);
       }
       #ca-advanced-changed:not(:empty) {
         margin-left: 6px;
@@ -1023,17 +1043,21 @@
         white-space: nowrap;
         transition: color 120ms, background-color 120ms;
       }
-      .ca-tools button:disabled { color: var(--dim); }
-      .ca-tools button:active, .ca-tools [aria-pressed="true"] {
+      .ca-tools button:disabled { color: var(--dim); opacity: 1; }
+      .ca-tools button:enabled:active, .ca-tools [aria-pressed="true"] {
         background: var(--selected);
         color: var(--amber);
       }
       .ca-magnify { display: flex; margin-left: 4px; border-left: 1px solid var(--line); }
       #ca-fit { min-width: 46px; color: var(--cyan); padding: 0 4px; }
-      #ca-suggest, #ca-compare:enabled { color: var(--cyan); }
+      #ca-suggest:enabled, #ca-compare:enabled { color: var(--cyan); }
       #ca-original { touch-action: none; user-select: none; -webkit-touch-callout: none; }
       #ca-app[data-immersive] .ca-tools { display: none; }
       .ca-options { max-height: min(72dvh, calc(100dvh - 150px)); }
+      .ca-options :is(.ca-link, .ca-help, .ca-seg-item, .ca-drawer-head) { font-size: 12px; }
+      .ca-options .ca-drawer-head { color: var(--amber); }
+      .ca-options :is(.ca-copies, .ca-advanced) { padding-top: 12px; border-top: 1px solid var(--line); }
+      .ca-options :is(#ca-style-note, #ca-recipe-state) { margin-top: -6px; }
       .ca-drawer > * { flex-shrink: 0; }
       .ca-group .ca-help { margin-top: 6px; }
       .ca-options .ca-drawer-head { display: flex; align-items: center; justify-content: space-between; }
@@ -1043,8 +1067,11 @@
       .ca-tools button:focus-visible { outline-offset: -2px; }
       .ca-drawer .ca-secondary[aria-disabled=true] { color: var(--sage); }
       .ca-drawer .ca-edited { justify-content: flex-start; }
-      @media (hover: hover) {
-        .ca-tools button:enabled:hover { background: var(--selected); }
+      @media (hover: hover) and (pointer: fine) {
+        .ca-tools button:enabled:hover, .ca-seg-item:has(input:enabled:not(:checked)):hover {
+          background: color-mix(in srgb, var(--cream) 10%, var(--panel));
+        }
+        .ca-advanced summary:hover { color: var(--cream); }
       }
       @media (min-width: 760px) and (max-width: 920px) {
         .ca-tools { padding: 8px 4px; right: 12px; gap: 0; }
@@ -1474,9 +1501,22 @@
         }
         @keyframes plate-in { from { opacity: .88; } to { opacity: 0; } }
       }
-      #ca-app:has(#ca-panel[data-demo]) #ca-state::before {
-        content: "Sample  /  ";
-        color: var(--amber);
+      .ca-sample-status { display: none; }
+      #ca-app:has(#ca-panel[data-demo]) #ca-status[data-state=ready] {
+        flex: 1;
+        container-type: inline-size;
+      }
+      #ca-app:has(#ca-panel[data-demo]) #ca-status[data-state=ready] #ca-state { display: none; }
+      #ca-app:has(#ca-panel[data-demo]) #ca-status[data-state=ready] .ca-sample-status { display: block; }
+      .ca-sample-status strong { color: var(--amber); }
+      @container (min-width: 230px) {
+        .ca-sample-status strong::after { content: " / "; color: var(--dim); }
+      }
+      @container (max-width: 229px) {
+        .ca-sample-status strong { display: block; }
+      }
+      @container (max-width: 150px) {
+        .ca-sample-status span { display: none; }
       }
       @media (min-width: 1180px) {
         #ca-panel[data-demo] #ca-original::after {
@@ -1719,17 +1759,13 @@
       @media (max-width: 759px) {
         .ca-toast { gap: 8px; max-width: calc(100% - 24px); padding: 6px 8px; }
       }
-      @media (min-width: 760px) and (max-width: 1000px) {
+      @media (min-width: 760px) and (max-width: 1180px) {
         .ca-bar { padding-inline: 12px; gap: 8px; }
         .ca-dims { display: none; }
         .ca-bar button { padding-inline: 7px; }
-        #ca-app:has(#ca-panel[data-demo]) #ca-status[data-state=ready] #ca-state {
-          font-size: 0;
-        }
-        #ca-app:has(#ca-panel[data-demo]) #ca-status[data-state=ready] #ca-state::before {
-          font-size: 11px;
-          content: "Sample";
-        }
+      }
+      @media (min-width: 760px) and (max-width: 980px) {
+        .ca-title { font-size: 0; gap: 0; padding-right: 8px; }
       }
       @media (max-width: 540px) {
         .ca-dims { display: none; }
@@ -1741,8 +1777,11 @@
       }
       @media (pointer: coarse) {
         .ca-drawer input[type="number"], #ca-columns-number { font-size: 16px; }
-        .ca-seg-item, .ca-link { min-height: 36px; }
-        .ca-drawer input[type="range"] { min-height: 36px; }
+        .ca-seg-item, .ca-link, .ca-options .ca-secondary { min-height: 44px; }
+        .ca-drawer input[type="range"] { min-height: 40px; }
+        .ca-advanced summary { padding-block: 12px; }
+        input[type="range"]::-webkit-slider-thumb { width: 16px; height: 16px; margin-top: -7px; }
+        input[type="range"]::-moz-range-thumb { width: 16px; height: 16px; }
       }
       @media (max-height: 500px) and (max-width: 759px) {
         .ca-bar { height: 40px; }
@@ -1761,17 +1800,32 @@
       .ca-boot, .ca-drop { text-align: center; }
       :is(.ca-dims,#ca-output,#ca-fit,#ca-state,#file-proof output,#studio output) { font-variant-numeric: tabular-nums; }
       @media (min-width: 760px) {
-        .ca-tools, .ca-tune, .ca-dock { border-color: transparent; }
-        .ca-tools, .ca-tune { background: transparent; }
-        .ca-tools, .ca-tune { padding-inline: 0; }
-        .ca-tools :is(#ca-suggest,#ca-original) { border-left: 1px solid var(--line); }
+        .ca-tools, .ca-tune { background: var(--charcoal); padding-block: 8px; }
+        .ca-tools :is(#ca-suggest,#ca-original), .ca-magnify { border-left: 1px solid var(--line); }
+        .ca-tune { gap: 12px; }
+        .ca-more, #ca-columns-number { height: 36px; }
         .ca-dock { border-block: 1px solid var(--line); background: var(--charcoal); }
+      }
+      @media (min-width: 960px) {
+        .ca-tools button { font-size: 12px; }
+        .ca-magnify button { min-width: 34px; }
+      }
+      @media (min-width: 760px) and (max-width: 959px) {
+        .ca-tools, .ca-tune { padding-inline: 5px; gap: 0; }
+        .ca-tools button { padding-inline: 5px; }
+        .ca-more { margin-left: 8px; }
       }
       @media (max-width: 759px) {
         .ca-tools { justify-content: space-evenly; padding-inline: 3px; }
         .ca-style { scroll-snap-align: start; min-height: 42px; }
         .ca-dock { scroll-snap-type: x proximity; }
         #ca-app .ca-bar :is(#ca-open,#ca-capture,#ca-inbox,#ca-studio,.ca-export,.ca-caret) { min-height: 40px; }
+        .ca-tools button, .ca-more, #ca-columns, #ca-columns-number { min-height: 44px; }
+        .ca-tools :is(#ca-suggest,#ca-original) { border-left: 1px solid var(--line); }
+      }
+      @media (min-width: 390px) and (max-width: 759px) {
+        .ca-tools button { font-size: 12px; padding-inline: 4px; }
+        .ca-tools :is(#ca-undo,#ca-redo), .ca-magnify button { min-width: 36px; }
       }
       @media (max-width: 374px) {
         .ca-tools :is(#ca-undo,#ca-redo), .ca-magnify button { min-width: 27px; width: 27px; }
@@ -1855,6 +1909,7 @@
     <header class="ca-bar">
       <h1 class="ca-title"><img src="orbit.svg" alt="" width="26" height="26">Cosmic Archive</h1>
       <p id="ca-status" role="status" data-state="loading">
+        <span class="ca-sample-status"><strong>Sample</strong> Drop or paste<span> an image</span></span>
         <span id="ca-state">Loading</span> <span id="ca-notice" class="ca-sr"></span>
       </p>
       <button id="ca-open" class="ca-replace" type="button" name="open" title="Open one image to edit or select several to add to your Library" disabled>Open image</button>

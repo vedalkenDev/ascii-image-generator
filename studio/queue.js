@@ -19,6 +19,7 @@ export class Queue extends EventTarget {
   // {id, where, state, text, partial, error}; they last as long as the page.
   #collections = [];
   #running = new Map();
+  #whenReady = new WeakMap(); // Background arrivals are local to this page.
   #limits; #store; #load; #collect; #opening;
   #batch = 0; #order = 0; #done = 0; #saved = true;
 
@@ -83,7 +84,7 @@ export class Queue extends EventTarget {
 
   // Returns {added, duplicates, over}. Something already here is not fetched
   // again, except when it failed before: adding it again is another try.
-  add(entries) {
+  add(entries, onReady) {
     const report = {added:0, duplicates:0, over:0};
     const batch = ++this.#batch, changed = [];
     let room = this.#limits.items - this.counts.total;
@@ -110,6 +111,7 @@ export class Queue extends EventTarget {
       }
       report.added += 1;
     }
+    if (onReady) for (const item of changed) this.#whenReady.set(item, onReady);
     this.#save(changed);
     this.#changed();
     this.#pump();
@@ -117,12 +119,12 @@ export class Queue extends EventTarget {
   }
 
   // Looks inside a public board or cluster, then adds what it lists.
-  gather(where) {
+  gather(where, onReady) {
     const same = job => ["site", "user", "slug"].every(part => job.where[part].toLowerCase() === where[part].toLowerCase());
     if (this.#collections.some(job => same(job) && PENDING.has(job.state))) return;
     this.#begin();
     this.#collections = this.#collections.filter(job => !same(job));
-    this.#collections.push({id:`collection-${++this.#order}`, where, state:"queued", text:"", partial:false, error:""});
+    this.#collections.push({id:`collection-${++this.#order}`, where, onReady, state:"queued", text:"", partial:false, error:""});
     this.#changed();
     this.#pump();
   }
@@ -240,7 +242,7 @@ export class Queue extends EventTarget {
   #look(job, controller) {
     return this.#lane(job, controller, signal => this.#collect(job.where, signal), (found, error) => {
       if (error) return Object.assign(job, {state:"failed", error});
-      const {duplicates, over} = this.add(found.entries);
+      const {duplicates, over} = this.add(found.entries, job.onReady);
       const notes = [found.text];
       if (duplicates) notes.push(`${duplicates} already in the Library.`);
       if (over) notes.push(`${over} left out: the Library holds ${this.#limits.items}.`);
@@ -266,6 +268,8 @@ export class Queue extends EventTarget {
       if (error) Object.assign(item, {state:"failed", error});
       else Object.assign(item, {...picture, state:"ready", error:"", steps:[]});
       this.#save([item]);
+      if (!error) this.#whenReady.get(item)?.(item);
+      this.#whenReady.delete(item);
     });
   }
 

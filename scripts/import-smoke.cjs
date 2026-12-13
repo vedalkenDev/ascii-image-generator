@@ -63,12 +63,19 @@ async function collector(page, {generation, pin, errors}) {
   assert(await send(popup, "dragover", {"text/uri-list":pin}));
   assert(await send(popup, "drop", {"text/uri-list":pin}));
   await says(popup, "1 picture in the Library.");
+  const arrival = page.locator("#ca-arrival");
+  await arrival.getByText("1 picture added to Library").waitFor();
+  assert(await arrival.locator("img").evaluate(async img => { await img.decode(); return img.naturalWidth > 0; }));
   await send(popup, "paste", {"text/plain":pin});
   await says(popup, "Already in the Library.");
   await send(popup, "paste", {"text/plain":"a sentence without a picture"});
   await says(popup, "That held no picture or link.");
   await send(popup, "drop", {"text/uri-list":"https://denied.test/blocked.jpg"});
   await says(popup, /1 could not be read/);
+  assert(await arrival.getByText("1 picture added to Library").isVisible());
+  const another = await page.evaluate(() => document.createElement("canvas").toDataURL().split(",")[1]);
+  await send(popup, "drop", {file:another});
+  await arrival.getByText("2 pictures added to Library").waitFor();
   assert(!await library.isVisible());
   assert.equal(await generation(), first);
 
@@ -77,19 +84,23 @@ async function collector(page, {generation, pin, errors}) {
   assert.equal(context.pages().length, pages, "Expected the open collector to be used again");
   await popup.click("#collector button");
   await library.waitFor();
+  assert(!await arrival.isVisible());
   await says(popup, /The Library is open/);
   await page.click("#inbox-close");
 
   // A dropped file is still read when the collector closes straight after.
   await send(popup, "drop", {file:fs.readFileSync(path.join(process.argv[2],"archive-card.png")).toString("base64")});
   await popup.close();
-  await page.waitForFunction(() => document.querySelector("#ca-inbox b").textContent === "3" && !document.querySelector("#ca-inbox[data-busy]"));
+  await page.waitForFunction(() => document.querySelector("#ca-inbox b").textContent === "4" && !document.querySelector("#ca-inbox[data-busy]"));
+  await arrival.getByRole("button", {name:"Dismiss notification"}).click();
+  assert(!await arrival.isVisible());
+  assert(!await library.isVisible());
   await page.click("#ca-inbox");
-  await page.waitForFunction(() => document.querySelectorAll("#inbox-sheet [data-state=ready]").length === 2);
+  await page.waitForFunction(() => document.querySelectorAll("#inbox-sheet [data-state=ready]").length === 3);
   await page.click("#inbox-close");
   assert.equal(await generation(), first);
   popup = await launch();
-  await says(popup, "3 pictures in the Library.");
+  await says(popup, "4 pictures in the Library.");
   await Promise.all([popup.waitForEvent("close"), page.reload()]);
   await page.waitForSelector("#ca-open:enabled");
 
@@ -110,6 +121,14 @@ async function collector(page, {generation, pin, errors}) {
 // Every pick has to end up in one editor tab.
 async function picker(page, {generation, pin, cosmos, origin}) {
   const context = page.context();
+  await page.click("#ca-capture");
+  assert(await page.isVisible("#ca-picker[draggable=true]"));
+  assert(!await page.isVisible("#ca-picker-copy"));
+  await page.click("#ca-picker");
+  await page.locator("#ca-capture-menu [role=status]").getByText(/bookmarks bar/).waitFor();
+  await page.click("#ca-capture-menu summary");
+  assert(await page.isVisible("#ca-picker-copy"));
+  await page.keyboard.press("Escape");
   const link = await page.locator("#ca-picker").getAttribute("href");
   assert(link.startsWith("javascript:"));
   const source = await context.newPage();
@@ -149,15 +168,38 @@ async function picker(page, {generation, pin, cosmos, origin}) {
   assert(await source.evaluate(() => window.saved));
   await source.evaluate(() => window.saved = false);
 
-  await forwarded(PIN);
+  // The sender must finish while the editor's Library module is stalled.
+  const stall = () => {};
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const pauseHandoff = async route => { await gate; await route.fallback(); };
+  await context.route("**/studio/pick-session.js", pauseHandoff);
+  await context.route("**/studio/inbox.js", stall);
+  try {
+    const sender = await pick(PIN);
+    await sender.waitForSelector("#ca-app", {state:"attached"});
+    assert(!await sender.isVisible("#ca-app"), "sender flashed the editor");
+    const closed = sender.waitForEvent("close", {timeout:10000});
+    release();
+    await closed;
+  } finally {
+    release();
+    await context.unroute("**/studio/pick-session.js", pauseHandoff);
+    await context.unroute("**/studio/inbox.js", stall);
+  }
   assert(!await source.evaluate(() => window.saved));
   await shows(page, "abcdef.jpg");
   const opened = await generation();
+  assert(!await page.isVisible("#ca-arrival"));
+  await page.focus("#ca-inbox");
   await forwarded(COSMOS);
   await collected(page, 1);
   assert(!await library.isVisible());
   assert.equal(await generation(), opened);
-  await page.click("#ca-inbox");
+  assert.equal(await page.evaluate(() => document.activeElement.id), "ca-inbox");
+  await page.locator("#ca-arrival").getByRole("button", {name:"View Library"}).click();
+  await library.waitFor();
+  assert(!await page.isVisible("#ca-arrival"));
   await page.click("#inbox-clear");
   await page.waitForSelector("#inbox-empty:visible");
 
@@ -168,6 +210,7 @@ async function picker(page, {generation, pin, cosmos, origin}) {
   await forwarded(PIN);
   await page.waitForSelector("#inbox-sheet [data-state=ready]");
   assert(await library.isVisible());
+  assert(!await page.isVisible("#ca-arrival"));
   assert.equal(await generation(), untouched);
   await page.click("#inbox-clear");
   await page.waitForSelector("#inbox-empty:visible");
@@ -177,6 +220,8 @@ async function picker(page, {generation, pin, cosmos, origin}) {
   await page.goto("about:blank");
   const cold = await pick(PIN);
   await shows(cold, "abcdef.jpg");
+  assert(await cold.isVisible("#ca-app"));
+  assert(!await cold.isVisible("#ca-arrival"));
   assert.equal(new URL(cold.url()).hash, "");
   await visit();
   const standby = await generation();
@@ -195,6 +240,7 @@ async function picker(page, {generation, pin, cosmos, origin}) {
   const hung = page.evaluate(() => { for (const until = Date.now() + 8000; Date.now() < until;); });
   const fallback = await pick(PIN);
   await shows(fallback, "abcdef.jpg");
+  assert(await fallback.isVisible("#ca-app"));
   await hung;
   await forwarded(COSMOS);
   await collected(fallback, 1);
@@ -208,6 +254,12 @@ async function picker(page, {generation, pin, cosmos, origin}) {
   await source.close();
   await visit();
   assert.equal(await page.locator("#ca-inbox b").isVisible(), false);
+  const invalid = await context.newPage();
+  await invalid.goto(origin + "/#ascii-pick=%ZZ");
+  await invalid.locator("#ca-import").getByText(/does not hold/).waitFor();
+  assert.equal(new URL(invalid.url()).hash, "");
+  assert(await invalid.isVisible("#ca-app"));
+  await invalid.close();
   console.log("Picker fell back to its own tab once when the editor hung, and the editor took picks again afterwards.");
 }
 

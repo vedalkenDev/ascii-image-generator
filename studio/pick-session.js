@@ -65,7 +65,7 @@ async function forward(channel, url) {
 // Joins the tabs that can receive a picture. `url` is the one this tab was
 // opened with, or "". `accept` gets each picture this tab should take, and
 // `left` runs when another tab took it but the browser keeps this one open.
-export async function joinPicks(url, {accept, left}) {
+async function joinPicks(url, {accept, left}) {
   if (!navigator.locks || !window.BroadcastChannel) {
     if (url) accept(url);
     return;
@@ -88,3 +88,29 @@ export async function joinPicks(url, {accept, left}) {
   left();
   hold();
 }
+
+// The head and the Library import this same module. Join once, even if the
+// Library is still loading, and deliver accepted picks in order when it arrives.
+let connectPicks;
+const inbox = new Promise(resolve => { connectPicks = resolve; });
+export { connectPicks };
+
+function takePick() {
+  if (!/^#ascii-pick(?:=|$)/.test(location.hash)) return "";
+  const raw = location.hash.slice("#ascii-pick=".length);
+  history.replaceState(history.state, "", location.pathname + location.search);
+  try {
+    const url = sitePicture(decodeURIComponent(raw));
+    if (url) return url;
+  } catch {} // Broken escapes.
+  inbox.then(({notice}) => notice("That link does not hold a Pinterest or Cosmos picture."));
+  return "";
+}
+
+const url = takePick();
+const reveal = () => document.documentElement.removeAttribute("data-transferring");
+if (!url) reveal();
+joinPicks(url, {
+  accept(picture) { inbox.then(({accept}) => accept(picture)); },
+  left: () => inbox.then(({notice}) => notice("Your picture went to the ASCII tab that was already open. You can close this one.")),
+}).finally(reveal);

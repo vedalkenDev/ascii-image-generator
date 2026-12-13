@@ -124,7 +124,7 @@ Only screen cropping requires screen sharing. Capture is hidden on phones, where
 
 ### Pick a picture with a bookmark
 
-Set it up once. Show your bookmarks bar (**⌘⇧B** or **Ctrl+Shift+B**), open **Capture** and drag **Pick for ASCII** onto the bar. If dragging does not work, choose **Copy code instead**, add a bookmark by hand and paste the code as its address.
+Set it up once. Show your bookmarks bar (**⌘⇧B** or **Ctrl+Shift+B**), open **Capture** and drag **Pick for ASCII** onto the bar. If dragging does not work, expand **Bookmark help & copy code**, choose **Copy code**, add a bookmark by hand and paste the code as its address.
 
 Then, on Pinterest or Cosmos:
 

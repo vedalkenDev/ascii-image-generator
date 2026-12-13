@@ -164,20 +164,42 @@
 }
 #ca-capture-menu button { display:grid; gap:4px; padding:12px 14px; text-align:left; color:var(--cream); background:none; border:0; }
 #ca-capture-menu button + button { border-top:1px solid var(--line); }
-#ca-capture-menu strong { font-size:12px; font-weight:600; }
-#ca-capture-menu small { color:var(--sage); font-size:11px; line-height:1.45; }
+#ca-capture-menu strong { font-size:13px; font-weight:600; }
+#ca-capture-menu small { color:var(--sage); font-size:12px; line-height:1.45; }
 #ca-capture-menu button:focus-visible { outline-offset:-2px; }
 @media (hover:hover) and (pointer:fine) {
   #ca-capture-menu button:hover { background:var(--selected); }
   #ca-capture-menu button:hover strong { color:var(--cyan); }
-  #ca-picker:hover { border-color:var(--cyan); }
+  #ca-picker:hover { background:var(--cream); }
+  #ca-capture-menu summary:hover, #ca-capture-menu #ca-picker-copy:hover { color:var(--cream); }
 }
-#ca-capture-menu section { display:grid; justify-items:start; gap:8px; padding:12px 14px 14px; border-bottom:1px solid var(--line); }
-#ca-picker { padding:8px 12px; color:var(--cream); background:var(--selected); border:1px dashed var(--amber); font-size:12px; font-weight:600; text-decoration:none; cursor:grab; }
+#ca-capture-menu section { display:grid; justify-items:start; gap:6px; padding:14px 14px 10px; border-bottom:1px solid var(--line); }
+#ca-picker { display:flex; align-items:center; gap:10px; padding:9px 12px; color:var(--stage); background:var(--amber); font-size:13px; font-weight:600; text-decoration:none; cursor:grab; }
+#ca-picker::before { content:""; width:8px; height:14px; background:radial-gradient(currentColor 1px,transparent 1.3px) 0 1px/4px 4px; }
 #ca-picker:active { cursor:grabbing; }
 #ca-picker:focus-visible { outline:2px solid var(--cyan); outline-offset:2px; }
-#ca-capture-menu #ca-picker-copy { padding:4px 0; color:var(--sage); font-size:11px; text-decoration:underline; text-underline-offset:3px; }
+#ca-capture-menu summary { padding-block:5px; color:var(--cyan); cursor:pointer; }
+#ca-capture-menu details small { display:block; margin-block:4px; }
+#ca-capture-menu #ca-picker-copy { padding:6px 10px; border:1px solid var(--line); color:var(--cyan); }
 #ca-capture-menu section [role=status]:empty { display:none; }
+
+#ca-arrival {
+  position:fixed; z-index:4; top:138px; right:20px;
+  display:flex; align-items:center; gap:10px;
+  box-sizing:border-box; max-width:calc(100vw - 24px); padding:8px;
+  background:var(--panel); color:var(--cream); border:1px solid var(--line);
+}
+#ca-arrival img { object-fit:cover; }
+#ca-arrival button { flex:none; min-height:36px; padding:0 8px; color:var(--cyan); background:none; border:0; }
+#ca-arrival button:last-child { display:grid; place-items:center; width:36px; color:var(--sage); }
+#ca-arrival svg { width:14px; height:14px; }
+#ca-arrival button:is(:hover,:focus-visible) { color:var(--cream); background:var(--selected); }
+@media(max-width:759px) {
+  #ca-arrival { inset:auto 12px 168px; gap:6px; }
+  #ca-arrival span { flex:1; }
+  #ca-arrival button { min-height:44px; }
+  #ca-arrival button:last-child { width:44px; }
+}
 
 /* Drawn in its own small window, which gets a copy of these styles. */
 #collector { box-sizing:border-box; display:flex; flex-direction:column; gap:10px; height:100%; padding:12px; overflow:auto; background:var(--charcoal); color:var(--cream); }

@@ -20,15 +20,17 @@ menu.setAttribute("role", "group");
 menu.setAttribute("aria-label", "Capture");
 menu.innerHTML = `
   <section aria-labelledby="ca-picker-title">
-    <strong id="ca-picker-title">Pick from Pinterest or Cosmos</strong>
-    <small>Drag this link to your bookmarks bar once.</small>
-    <a id="ca-picker" draggable="true">Pick for ASCII</a>
-    <small>On either site, click the bookmark, then the picture. The first opens in ASCII. Later ones wait in your Library.</small>
-    <button type="button" id="ca-picker-copy">Copy code instead</button>
+    <a id="ca-picker" draggable="true" aria-describedby="ca-picker-help"><span id="ca-picker-title">Pick for ASCII</span></a>
+    <small id="ca-picker-help">Drag to your bookmarks bar. On Pinterest or Cosmos, click the bookmark, then a picture.</small>
+    <details>
+      <summary>Bookmark help &amp; copy code</summary>
+      <small>The first pick opens in the editor. Later picks go to your Library. Can’t drag? Create a bookmark and paste the code as its address.</small>
+      <button type="button" id="ca-picker-copy">Copy code</button>
+    </details>
     <small role="status"></small>
   </section>
-  <button type="button" id="ca-collect" popovertarget="ca-capture-menu" popovertargetaction="hide"><strong>Open floating collector</strong><small>Drag or paste images and links into your Library while you browse. ${floats ? "It stays on top." : "Keep it beside the page you are on."}</small></button>
-  <button type="button" data-capture popovertarget="ca-capture-menu" popovertargetaction="hide"><strong>Share screen to crop</strong><small>Pick a tab, window or screen, then drag over the part you want.</small></button>`;
+  <button type="button" id="ca-collect" popovertarget="ca-capture-menu" popovertargetaction="hide"><strong>Open floating collector</strong><small>Drop or paste images and links into your Library as you browse.</small></button>
+  <button type="button" data-capture popovertarget="ca-capture-menu" popovertargetaction="hide"><strong>Share screen to crop</strong><small>Crop a tab, window or screen.</small></button>`;
 toolbar.after(menu);
 
 const picker = menu.querySelector("#ca-picker"), pickerNote = menu.querySelector("section [role=status]");

@@ -21,10 +21,10 @@ menu.setAttribute("aria-label", "Capture");
 menu.innerHTML = `
   <section aria-labelledby="ca-picker-title">
     <a id="ca-picker" draggable="true" aria-describedby="ca-picker-help"><span id="ca-picker-title">Pick for ASCII</span></a>
-    <small id="ca-picker-help">Drag to your bookmarks bar. On Pinterest or Cosmos, click the bookmark, then a picture.</small>
+    <small id="ca-picker-help">Drag to your bookmarks bar. On Pinterest or Cosmos, click the bookmark once, then pick pictures until you press Esc.</small>
     <details>
       <summary>Bookmark help &amp; copy code</summary>
-      <small>The first pick opens in the editor. Later picks go to your Library. Can’t drag? Create a bookmark and paste the code as its address.</small>
+      <small>Replace an older bookmark once to keep picking. The first picture opens in the editor. Later picks go to your Library. Can’t drag? Paste the code as the bookmark’s address.</small>
       <button type="button" id="ca-picker-copy">Copy code</button>
     </details>
     <small role="status"></small>

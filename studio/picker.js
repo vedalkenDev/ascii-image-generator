@@ -1,6 +1,5 @@
 // The "Pick for ASCII" bookmark. It runs on Pinterest or Cosmos when the person
-// clicks it there, outlines the picture under the pointer, and opens the one
-// they click in the editor. The picture's address is all that is handed over.
+// clicks it there and sends the addresses of pictures they click to the editor.
 import { SITES, sitePicture } from "./sources.js";
 
 // Goes into the bookmark as source text, so it can use nothing from this module
@@ -13,7 +12,7 @@ function pick({editor, sites, sitePicture}) {
   const SMALL = 64; // Avatars and icons inside the controls are smaller.
   const stopped = new AbortController();
   const sheet = new CSSStyleSheet();
-  let point = null, queued = 0;
+  let point = null, queued = 0, session, timer;
 
   function element(parent, styles) {
     const node = document.createElement("div");
@@ -32,6 +31,7 @@ function pick({editor, sites, sitePicture}) {
   note.setAttribute("role", "status");
 
   function stop() {
+    disconnect();
     stopped.abort();
     cancelAnimationFrame(queued);
     document.adoptedStyleSheets = document.adoptedStyleSheets.filter(other => other !== sheet);
@@ -44,7 +44,7 @@ function pick({editor, sites, sitePicture}) {
   host.popover = "manual";
   host.showPopover?.();
 
-  if (!sites.some(site => site.test(location.hostname))) {
+  if (location.protocol !== "https:" || location.port || !sites.some(site => site.test(location.hostname))) {
     frame.remove();
     note.textContent = "Pick for ASCII works on Pinterest and Cosmos. Open a picture there and click the bookmark again.";
     setTimeout(() => { if (window[running] === stop) stop(); }, 5000);
@@ -122,6 +122,73 @@ function pick({editor, sites, sitePicture}) {
     return null;
   }
 
+  // --- one connection for all the clicks until Escape ---
+
+  const pending = new Set(), sent = new Set();
+  const status = message => { note.textContent = message + " · Esc to stop"; };
+  const origin = new URL(editor).origin;
+  let singleUse = !window.MessageChannel || !window.SharedWorker || !crypto.randomUUID;
+
+  function disconnect() {
+    clearTimeout(timer);
+    session?.offer?.close();
+    session?.port.postMessage("stop");
+    session?.port.close();
+    session = null;
+  }
+
+  function lost() {
+    if (session.tab) singleUse = true;
+    sent.clear();
+    disconnect();
+    status(pending.size ? "Delivery unconfirmed. Check ASCII, then click again" : "Disconnected. Click a picture to reconnect");
+    pending.clear();
+  }
+
+  function sendNext() {
+    clearTimeout(timer);
+    if (!pending.size) return status("Sent to ASCII. Pick another picture");
+    status("Sending to ASCII…");
+    session.port.postMessage(pending.values().next().value);
+    timer = setTimeout(lost, 10000);
+  }
+
+  function choose(url) {
+    if (singleUse) {
+      stop();
+      window.open(`${editor}#ascii-pick=${encodeURIComponent(url)}`, "_blank", "noopener,noreferrer");
+      return;
+    }
+    if (sent.has(url)) return status("Already sent. Pick another picture");
+    if (pending.has(url)) return;
+    pending.add(url);
+    if (session) {
+      if (session.tab) status(`Connecting to ASCII… ${pending.size} queued`);
+      else if (pending.size === 1) sendNext();
+      return;
+    }
+    const id = crypto.randomUUID();
+    const tab = window.open(`${editor}#ascii-pick=pair:${id}:${location.origin}`, "_blank");
+    if (!tab) {
+      pending.clear();
+      return status("Allow pop-ups and click again");
+    }
+    const {port1:port, port2} = new MessageChannel();
+    session = {id, tab, port, offer:port2};
+    status("Connecting to ASCII…");
+    timer = setTimeout(lost, 12000);
+    port.onmessage = ({data}) => {
+      if (session?.port !== port) return;
+      if (data === "closed") return lost();
+      if (data !== pending.values().next().value) return;
+      session.tab = null;
+      pending.delete(data);
+      sent.add(data);
+      sendNext();
+    };
+    port.onclose = port.onmessageerror = () => { if (session?.port === port) lost(); };
+  }
+
   // --- pointing and clicking ---
 
   function draw() {
@@ -137,6 +204,20 @@ function pick({editor, sites, sitePicture}) {
     for (const type of types) window.addEventListener(type, handler, {capture:true, signal:stopped.signal});
   };
 
+  listen(["message"], event => {
+    if (!session?.tab || event.source !== session.tab || event.origin !== origin || event.data?.id !== session.id) return;
+    if (event.data.kind === "ascii-single" && !session.offer) {
+      singleUse = true;
+      disconnect();
+      status(pending.size > 1 ? "Only the first picture was sent. Click again for one pick" : "Sent to ASCII. Next click picks once");
+      pending.clear();
+    } else if (event.data.kind === "ascii-ready" && session.offer) {
+      const url = pending.values().next().value;
+      session.tab.postMessage({kind:"ascii-pair", id:session.id, url}, origin, [session.offer]);
+      session.offer = null;
+    }
+  });
+
   listen(["pointermove"], event => {
     point = {x:event.clientX, y:event.clientY};
     redraw();
@@ -150,7 +231,7 @@ function pick({editor, sites, sitePicture}) {
     stop();
   });
 
-  // Nothing the person presses reaches the page until they pick or cancel.
+  // Block page controls while picking, but leave scrolling alone.
   listen(["touchstart", "touchend"], event => event.stopImmediatePropagation());
   listen(["pointerdown", "pointerup", "mousedown", "mouseup", "click", "dblclick", "auxclick", "contextmenu", "dragstart"], event => {
     if (!event.isTrusted) return; // The page's own scripts are not the person.
@@ -162,15 +243,14 @@ function pick({editor, sites, sitePicture}) {
       note.textContent = "No picture found there. Try another spot, or open the picture on its own page first. Esc cancels.";
       return;
     }
-    stop();
-    window.open(`${editor}#ascii-pick=${encodeURIComponent(found.url)}`, "_blank", "noopener,noreferrer");
+    choose(found.url);
   });
 
   // Sites turn hit testing off on pictures to stop drags. Clicks are held back
   // above, so it can be on everywhere while picking. The outline overrides this.
   sheet.replaceSync("* { pointer-events:auto !important; cursor:crosshair !important; }");
   document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
-  note.textContent = "Click a picture to open it in ASCII. Esc cancels.";
+  status(singleUse ? "Click one picture to open it in ASCII" : "Click pictures to send to ASCII");
   window.focus(); // The bookmarks bar may hold it, and Esc would go there.
 }
 

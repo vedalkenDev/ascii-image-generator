@@ -126,15 +126,18 @@ Only screen cropping requires screen sharing. Capture is hidden on phones, where
 
 Set it up once. Show your bookmarks bar (**⌘⇧B** or **Ctrl+Shift+B**), open **Capture** and drag **Pick for ASCII** onto the bar. If dragging does not work, expand **Bookmark help & copy code**, choose **Copy code**, add a bookmark by hand and paste the code as its address.
 
-Then, on Pinterest or Cosmos:
+If you already have the single-picture bookmark, replace it once to keep picking. The older bookmark still works for one picture at a time.
 
-1. Click the **Pick for ASCII** bookmark. The picture under the pointer gets an outline.
-2. Click the picture. The first one opens in the editor.
-3. Keep picking. Later pictures go to the **Library** and leave your artwork alone.
+1. On Pinterest or Cosmos, click **Pick for ASCII** once. The picture under the pointer gets an outline.
+2. Click a picture. A tab opens to connect to ASCII. If you already have an editor open, the new tab closes itself. Otherwise it becomes the editor. Return to Pinterest or Cosmos to keep picking.
+3. Scroll and click more pictures. They go to the **Library** without opening more tabs or changing your artwork. Clicks on the same picture count once per session.
+4. Press **Esc** to stop and use the page's links and buttons again. Leaving the page also stops the picker.
 
-Every picture goes to one editor tab. An editor you already have open is used, and the tab the bookmark opens closes by itself. If none is open, that tab becomes the editor. With several open, the one open longest takes the pictures, and the next takes over when you close it. After you reload the editor, the next picture opens in it again. While the Library or another dialog is open, or a picture is still loading, even the first one goes to the Library. If an open editor does not answer within about three seconds, the new tab takes over.
+The first picture opens in the editor unless a dialog is open or another picture is loading. In those cases it goes to the Library too. If several editors are open, the oldest takes the pictures. If it does not answer, the new tab can take over.
 
-Until you pick, clicks do not reach the page, so covering buttons and links do nothing. **Esc** cancels. The bookmark runs only when you click it and passes only the picture's address to the editor. It opens the editor address you dragged it from, so set it up again if that address changes.
+If you close or reload the editor, click a picture to reconnect. If the picker cannot confirm delivery, check the editor before clicking again. It never resends a picture automatically. Browsers without a shared connection can still send one picture per bookmark click.
+
+The bookmark runs only when you click it. It sends picture addresses directly to the editor you bookmarked. Replace the bookmark if the editor's address changes.
 
 ### Collect many pictures
 

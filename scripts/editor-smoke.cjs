@@ -184,7 +184,7 @@ async function check(browser, dist, shots) {
   await click(".ca-more");
   assert.deepEqual(await page.evaluate(() => document.getAnimations().map(a=>a.animationName)), []);
   assert.deepEqual(await page.evaluate(() => window.startedAnimations), []);
-  await click("#ca-recipe-apply");
+  await click('.ca-look[aria-label="Apply Lines"]');
   await page.waitForSelector('input[name=medium][value="5"]:checked', {state:"attached"});
   await state("180 ×");
   await value("#ca-grain","0.37");

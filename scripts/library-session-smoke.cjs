@@ -70,7 +70,7 @@ async function run(browser) {
   await tab("looks");
   await page.fill("#library-looks #ca-recipe-name","Warm");
   await page.click("#ca-recipe-save");
-  assert.equal(await page.innerText("#ca-recipe-list option:checked"),"Warm");
+  assert.equal(await page.innerText(".ca-look strong"),"Warm");
   await tab("pictures");
   await edit(b,"2");
   await page.waitForFunction(amber => document.querySelector("#ca-studio").dataset.recipe !== amber,amber);
@@ -135,7 +135,7 @@ async function run(browser) {
   await tab("projects");
   await page.getByRole("button",{name:"First print copy"}).waitFor();
   await tab("looks");
-  assert.equal(await page.innerText("#ca-recipe-list option:checked"),"Warm");
+  assert.equal(await page.innerText(".ca-look strong"),"Warm");
   assert.deepEqual(errors,[]);
   console.log("Library navigation, project duplication, saved looks, recovery, preview priority, removal and opt-out passed.");
 }

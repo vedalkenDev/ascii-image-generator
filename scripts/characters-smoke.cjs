@@ -102,7 +102,7 @@ async function check(browser, dist) {
   await page.reload();
   await ready();
   await click(".ca-more");
-  await click("#ca-recipe-apply");
+  await click('.ca-look[aria-label="Apply Contours"]');
   await applied(custom);
   assert.equal(await ramp.inputValue(), characters);
   assert(await page.locator("#ca-directional").isChecked());

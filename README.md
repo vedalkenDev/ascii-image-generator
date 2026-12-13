@@ -46,6 +46,8 @@ A paid Apple Developer ID and notarization would remove that dialog. This repo d
 
 Try the controls on Alpenglow, the opening mountain landscape, or drop in your own image. The editor analyses brightness, colour, contrast and edges locally to choose a starting look for each import. Undo returns to the previous look on the new picture.
 
+The web renderer averages the pixels covered by each cell, including partial pixels at the edges. This keeps thin features visible at low Detail. Terminal and Amber CRT also lift shadow detail and order their default characters by ink coverage. Saved looks keep their settings, but renders can differ from earlier versions. Custom characters keep the order you entered.
+
 - **Detail** starts on **Auto**, fitting the character count to the displayed image. Move the slider or enter 16–700 columns to lock the value. Select **Auto** to follow the screen size again. The style strip previews each treatment on your current image. Each remembers its edits while sharing the current column count. For extremely tall images the editor reduces the working grid to fit memory and export limits. The status shows the actual grid.
 - **Adjust** shows controls that apply to the selected treatment, grouped under **Shape**, **Colour**, **Light** and **Texture**. For example, try Terminal with Dots. **Reset** restores the style and keeps the column count.
 - In **Adjust → Shape**, choose **Chars** under **Mark** and open **Characters**. Pick a character set to preview it immediately. Edit **Custom characters** from light to dense using 2 to 95 printable ASCII characters. Spaces count. **Reset characters** restores the standard set.

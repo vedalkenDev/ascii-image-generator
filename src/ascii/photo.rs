@@ -61,7 +61,13 @@ pub(super) fn prepare(
     }));
 
     // Leave luminance intact until every cell has read its neighbours.
-    let recovery = if s.mark == Mark::Chars { 0.8 } else { 0.32 };
+    // Spectrum already maps midtones to bright hues. Lifting them again
+    // collapses the colour difference between faces and highlights.
+    let recovery = match (s.mark, s.look) {
+        (Mark::Chars, _) => 0.8,
+        (_, super::Look::Visor) => 0.0,
+        _ => 0.32,
+    };
     for i in 0..values.len() {
         let (rgb, y) = values[i];
         let around = neighbours(values, i, samples.cols as usize);
@@ -164,6 +170,22 @@ mod tests {
         assert!(cells[..64]
             .windows(2)
             .all(|pair| pair[0].color[0] <= pair[1].color[0]));
+    }
+
+    #[test]
+    fn spectrum_keeps_the_midpoint_when_switching_from_colour() {
+        let img = RgbaImage::from_fn(32, 8, |x, _| {
+            grey(match x {
+                0..=7 => 0,
+                8..=23 => 128,
+                _ => 255,
+            })
+        });
+        let s = Style::Spectrum.settings(32);
+        let grid = sample_grid(&img, &s, true);
+        let _ = convert_samples(&grid, &Style::Colour.settings(32));
+        let middle = grid.tones(&s)[14].1;
+        assert!((middle - 128.0 / 255.0).abs() < 0.001);
     }
 
     #[test]

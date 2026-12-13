@@ -350,6 +350,7 @@ type Tone = ([f32; 3], f32);
 
 #[derive(PartialEq)]
 struct ToneKey {
+    spectrum: bool,
     mark: Mark,
     adjustments: [f32; 7],
     invert: bool,
@@ -365,6 +366,7 @@ impl Samples {
     // mark placement can reuse adjusted RGB and luminance without a new pass.
     fn tones(&self, s: &Settings) -> std::cell::Ref<'_, [Tone]> {
         let key = ToneKey {
+            spectrum: s.look == Look::Visor,
             mark: s.mark,
             adjustments: [s.saturation, s.brightness, s.contrast, s.tone_gamma, s.tone_brightness, s.tone_contrast, s.grain],
             invert: s.invert, auto_levels: s.auto_levels,

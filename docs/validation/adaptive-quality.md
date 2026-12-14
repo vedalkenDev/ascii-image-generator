@@ -15,6 +15,14 @@ The runner calls the web build's PNG renderer with one adaptive recipe with a 16
 
 The scorer checks input equality and matching dimensions. It averages pixels at widths of 32 and 96 pixels to approximate viewing the artwork at two distances. Tone is the correlation of luminance after subtracting the mean. Edge is cosine similarity of the horizontal and vertical gradient fields. Higher scores mean closer agreement on that measurement. Both can miss changes in overall brightness, colour and recognisability. Review the largest regressions individually.
 
+Review the [style proofs](style-standards.md) alongside the automatic renders. A closer match to the source can still be a visual tie.
+
+## What the scores measure
+
+We tested the premise that greater fidelity predicts better typography. A control image with no characters scored higher on all four measures on all 50 references at both widths. To reproduce this control, downsample each grayscale source to the character grid (columns by half the proportional height) with a box filter, then enlarge with nearest-neighbour sampling. Compare it with the source using the same scorer. This favours a mosaic that preserves the input, even when the design calls for pronounced strokes and negative space.
+
+The 60-column portrait 001 also ranked third among the 50 references for improvement in tone at 96 pixels. Its blind recognisability rating was a tie. This is one observation, not an estimate of overall preference.
+
 ## Gate a candidate locally
 
 Run the comparison above separately for 60 and 112 columns. Use a fresh report directory and review ID for each width. For 60 columns, append `60` to both benchmark commands. Keep the build order fixed throughout. Check that the scorer reports 100 distinct inputs. Keep Python assertions enabled.
@@ -38,9 +46,9 @@ For offline review, use the ID recorded when you created the page. Replace the l
 
 Both widths must exit 0. These thresholds are developer acceptance criteria. They do not establish statistical significance.
 
-- The gate requires all 100 unique sample IDs. It computes after minus before for tone and edge at both scales. It reports the five largest losses per group. A drop over 0.030 on any measurement or over 0.002 on any group mean fails. At least one mean for references 001 through 050 must improve by more than 0.001. Fixtures 051 through 100 cannot supply that gain.
+- The gate requires all 100 unique sample IDs. It computes after minus before for tone and edge at both scales. It reports the five largest losses per group. A drop over 0.030 on any measurement or over 0.002 on any group mean fails. At least one reference from 001 through 050 must visibly differ at the pixel level. The measurements flag losses. Only the blind review can establish a preference.
 - Slider runs must match on browser and target. Drag duration, 95th percentile frame gap, maximum frame gap and release time each allow 20% above baseline plus one 60 Hz frame. Updates per second may fall by at most 20%. Inspect raw traces for scheduling noise.
-- Blind votes must cover at least ten distinct references. After wins must outnumber before wins. Ties count toward coverage only. Use only explicit human choices for the current comparison.
+- Blind votes must cover at least ten distinct references. The candidate must win a strict majority of the reviewed images. Each image gets one result, regardless of how often it was reviewed. A win requires more candidate votes than baseline votes and ties combined. One win and nine ties cannot pass. Use only explicit human choices for the current comparison.
 - Exit 1 indicates a regression or insufficient gain, even if review remains open. Exit 2 indicates invalid or missing input files. Exit 3 means only visual review remains. Run `node --test scripts/quality-*.test.mjs` to check the tooling.
 
 ## Review ten full-size pairs in chat

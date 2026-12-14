@@ -39,8 +39,8 @@ function summarize(rows, name, failures) {
       if (delta < -0.03 - 1e-12) failures.push(name + ' ' + id + ' ' + metric);
     }
   }
-  if (name === 'photos' && !Object.values(meanDelta).some(d => d > 0.001 + 1e-12)) {
-    failures.push('No improvement on photos');
+  if (name === 'photos' && !rows.some(row => row.changed)) {
+    failures.push('No changed reference images');
   }
   losses.sort((a, b) => a.delta - b.delta);
   return { changed: rows.reduce((sum, row) => sum + row.changed, 0), meanDelta, worstLosses: losses.slice(0, 5) };
@@ -86,11 +86,13 @@ function gate([csv, base, candidate, reportId, ...files]) {
   if (files.length) {
     const votes = aggregate(files);
     if (votes.reportId !== reportId) throw Error('Unexpected ratings report ID');
-    visual.images = Object.keys(votes.byImage).length;
+    const images = Object.values(votes.byImage);
+    visual.images = images.length;
+    visual.winningImages = images.filter(({ after, before, tie }) => after > before + tie).length;
     visual.total = votes.total;
     visual.reportId = reportId;
     if (visual.images >= 10) {
-      visual.status = votes.total.after > votes.total.before ? 'pass' : 'no preference gain';
+      visual.status = visual.winningImages > visual.images / 2 ? 'pass' : 'no preference gain';
       if (visual.status !== 'pass') failures.push(visual.status);
     }
   }

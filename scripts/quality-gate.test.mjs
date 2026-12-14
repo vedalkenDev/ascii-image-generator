@@ -48,6 +48,16 @@ test('requires ten distinct reviewed images and a preference gain', t => {
   assert.equal(run(t, { sessions: [{ ...ratings, votes: ties }] }).code, 1);
 });
 
+test('a visible improvement must extend beyond one favourite image', t => {
+  const round = count => ({ ...ratings, votes: ratings.votes.map((v, i) =>
+    i < count ? v : { ...v, choice: 'tie' }) });
+  assert.equal(run(t, { sessions: [round(1)] }).code, 1);
+  assert.equal(run(t, { sessions: [round(5)] }).code, 1);
+  assert.equal(run(t, { sessions: [round(6)] }).code, 0);
+  const repeat = { ...ratings, sessionId: randomUUID(), votes: ratings.votes.slice(0, 1) };
+  assert.equal(run(t, { sessions: [round(5), repeat] }).code, 1);
+});
+
 test('rejects incomplete, invalid or unrelated evidence', t => {
   for (const edit of [
     rows => rows.pop(),
@@ -64,9 +74,15 @@ test('rejects incomplete, invalid or unrelated evidence', t => {
   assert.equal(run(t, { sessions: [{ ...ratings, reportId: 'other' }] }).code, 2);
 });
 
-test('fixture gains cannot replace photo gains or mask a mean loss', t => {
+test('neutral fidelity needs a visual win and fixture gains cannot hide unchanged photos or losses', t => {
   const flat = run(t, { edit: rows => rows.slice(0, 50).forEach(row => row[6] = 0.5) });
-  assert.equal(flat.code, 1);
+  assert.equal(flat.code, 3);
+  const unchanged = run(t, { sessions: [ratings], edit: rows => rows.slice(0, 50).forEach(row => {
+    row[6] = 0.5;
+    row[1] = 0;
+  }) });
+  assert.equal(unchanged.code, 1);
+  assert.equal(run(t, { sessions: [ratings], edit: rows => rows.slice(0, 50).forEach(row => row[6] = 0.5) }).code, 0);
   assert.equal(flat.report.photos.meanDelta.tone32, 0);
   assert.ok(flat.report.fixtures.meanDelta.tone32 > 0);
   const loss = run(t, { edit: rows => rows.slice(0, 50).forEach(row => row[7] = -0.003) });

@@ -144,13 +144,19 @@ export function motion({panel,canvas,project,report,download,action,guard}) {
   async function frame(n,id,settings,side) {
     if (url && Number.isFinite(video.duration) && video.duration>0) {
       const t=(n/fps)%video.duration;
-      if (Math.abs(video.currentTime-t)>.001) {
+      if (video.seeking || Math.abs(video.currentTime-t)>.001) {
         await new Promise((resolve,reject)=>{
-          cancelSeek=video.onseeked=resolve;
-          video.onerror=()=>reject(Error("Could not seek in this video."));
+          // A download can interrupt playback and start its own seek in the same turn.
+          cancelSeek=video.onseeked=()=>{
+            cancelSeek=video.onseeked=video.onerror=null;
+            resolve();
+          };
+          video.onerror=()=>{
+            cancelSeek=video.onseeked=video.onerror=null;
+            reject(Error("Could not seek in this video."));
+          };
           video.currentTime=t;
         });
-        cancelSeek=video.onseeked=video.onerror=null;
       }
     }
     if(id!==token) return;

@@ -55,14 +55,19 @@ async function check(page) {
   await zoom("200%");
   const anchored = await frame();
   await send("touchMove", -20, 140);
-  await send("touchEnd");
   const panned = await frame();
+  const bounds = async () => (await page.getAttribute("#ca-place-focus","data-bounds")).split(",").slice(0,4);
+  const beforeRelease = await bounds();
+  await send("touchEnd");
+  await page.locator(".ca-tools").waitFor();
+  await frame();
+  assert.deepEqual(await bounds(), beforeRelease, "restoring controls moved the image");
   assert(!anchored.equals(panned), "two-finger translation did not pan");
   assert.equal(await page.textContent("#ca-fit"), "200%");
   await page.locator("#ca-fit").tap();
   await zoom("100%");
 
-  // The same zoom around the centre should match the translated artwork.
+  // Compare both pinches with the same expanded canvas and clipping.
   await send("touchStart", -40, 40);
   await send("touchMove", -80, 80);
   await zoom("200%");

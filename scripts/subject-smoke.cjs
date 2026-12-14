@@ -23,18 +23,41 @@ smoke(async page => {
     },lines);
     return Buffer.from(data,"base64");
   };
+  await page.fill("#ca-columns-number","48");
+  await page.press("#ca-columns-number","Enter");
+  const rendered = () => page.evaluate(async () => {
+    const api = window.wasmBindings;
+    const {width,height,recipe} = document.querySelector("#ca-studio").dataset;
+    const png = api.studio_render(api.studio_pixels(),+width,+height,recipe,640);
+    return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",png)));
+  });
+  const lines = await load("lines.png",await pattern(true));
+  assert.match(lines,/^v5\|.*\|adaptive=true$/);
+  assert.doesNotMatch(lines,/mask=|brush=/);
+  const original = await rendered();
+  await page.click(".ca-more");
+  await page.fill("#ca-recipe-name","Adaptive");
+  await page.press("#ca-recipe-name","Enter");
+  const saved = page.getByRole("button",{name:"Apply Adaptive",exact:true});
+  await saved.waitFor();
+  await page.keyboard.press("Escape");
   if (process.argv[3]) {
     const portrait = await load("portrait.jpg",require("node:fs").readFileSync(process.argv[3]));
-    assert.match(portrait,/directional=false\|edge=0\.15\|/);
-    assert.doesNotMatch(portrait,/focus|brush/);
+    assert.equal(portrait,lines,"an automatic look must not contain portrait coordinates");
   }
-  const lines = await load("lines.png",await pattern(true));
-  assert.match(lines,/directional=true/);
   const subject = await load("subject.png",await pattern(false));
-  assert.match(subject,/directional=false/);
-  assert.notEqual(lines,subject);
+  assert.equal(lines,subject,"a portable recipe stays constant across pictures");
+  const second = await rendered();
+  assert.notDeepEqual(original,second);
+  await page.click('[data-glyph="hatch"]');
+  await page.waitForFunction(()=>document.querySelector("#ca-studio").dataset.recipe.includes("|hatch|"));
+  await page.click(".ca-more");
+  await saved.click();
+  await page.waitForFunction(value=>document.querySelector("#ca-studio").dataset.recipe===value,subject);
+  assert.deepEqual(await rendered(),second,"the saved look must reanalyse the new subject");
+  await page.keyboard.press("Escape");
   await page.click("#ca-undo");
-  await page.waitForFunction(value=>document.querySelector("#ca-studio").dataset.recipe===value,lines);
+  await page.waitForFunction(()=>document.querySelector("#ca-studio").dataset.recipe.includes("|hatch|"));
   await page.click("#ca-redo");
   await page.waitForFunction(value=>document.querySelector("#ca-studio").dataset.recipe===value,subject);
   await page.click('[data-glyph="hatch"]');

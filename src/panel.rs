@@ -1535,7 +1535,7 @@ mod tests {
         let photo = app.settings;
         assert!(photo.look == Look::Ansi && photo.mark == Mark::Chars);
         assert!(photo.color_kind == ColorKind::Source && !photo.shade_cells && photo.auto_levels);
-        assert_eq!((photo.cols, photo.tone_gamma, photo.tone_brightness), (97, 1.3, 0.04));
+        assert!(photo.adaptive && photo.cols == 97);
         assert!(recipe::decode(app.style, &recipe::encode(app.style, photo)) == Some(photo));
         post(&mut app, &ctx, "undo", "");
         assert!(app.settings == Style::Colour.settings(97));
@@ -1543,7 +1543,7 @@ mod tests {
         assert!(app.settings == photo);
         import(&mut app, red);
         assert_eq!(app.style, Style::Colour);
-        assert_eq!((app.settings.cols, app.settings.tone_gamma, app.settings.tone_brightness), (97, 1.6, 0.08));
+        assert!(app.settings == photo, "the same recipe meters each source independently");
         post(&mut app, &ctx, "style", &style_index(Style::Spectrum));
         assert!(app.settings == Style::Spectrum.settings(97));
         post(&mut app, &ctx, "undo", "");

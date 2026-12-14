@@ -1,5 +1,8 @@
 use image::RgbaImage;
 
+mod adaptive;
+mod person;
+mod shape;
 mod face;
 mod photo;
 mod subject;
@@ -307,6 +310,7 @@ impl Default for Focus {
 
 #[derive(Clone, Copy, PartialEq)]
 pub struct Settings {
+    pub adaptive: bool,
     pub focus: Focus,
     pub cols: u32,
     pub charset: Charset,
@@ -344,6 +348,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            adaptive: false,
             focus: Focus::default(),
             cols: 500,
             charset: Charset::Blocks,
@@ -404,6 +409,7 @@ pub struct Samples {
     pub rows: u32,
     pub rgb: Vec<[f32; 3]>,
     web: bool,
+    map: Option<std::sync::Arc<adaptive::Map>>,
     levels: std::cell::OnceCell<Option<(f32, f32)>>,
     prepared: std::cell::RefCell<Option<(ToneKey, Vec<Tone>)>>,
 }
@@ -412,6 +418,7 @@ type Tone = ([f32; 3], f32);
 
 #[derive(PartialEq)]
 struct ToneKey {
+    adaptive: bool,
     focus: Focus,
     spectrum: bool,
     mark: Mark,
@@ -422,13 +429,14 @@ struct ToneKey {
 
 impl Samples {
     fn new(cols: u32, rows: u32, rgb: Vec<[f32; 3]>) -> Self {
-        Self { cols, rows, rgb, web: false, levels: Default::default(), prepared: Default::default() }
+        Self { cols, rows, rgb, web: false, map: None, levels: Default::default(), prepared: Default::default() }
     }
 
     // One scratch buffer per sampling grid. Palette edits and changes to
     // mark placement can reuse adjusted RGB and luminance without a new pass.
     fn tones(&self, s: &Settings) -> std::cell::Ref<'_, [Tone]> {
         let key = ToneKey {
+            adaptive: s.adaptive,
             focus: s.focus,
             spectrum: s.look == Look::Visor,
             mark: s.mark,
@@ -444,6 +452,11 @@ impl Samples {
                 photo::prepare(self, s, range, &mut values);
             } else {
                 values.extend(self.rgb.iter().enumerate().map(|(i, &rgb)| sample_tone(rgb, s, levels, i)));
+            }
+            if s.adaptive && s.focus.strength == 0.0 {
+                if let Some(map) = &self.map {
+                    map.distribute(&mut values, self.cols, self.rows, s.invert);
+                }
             }
             if s.focus.strength > 0.0 {
                 soften_background(&mut values, self.cols as usize, s);
@@ -549,6 +562,7 @@ fn sample_size(img: &RgbaImage, s: &Settings) -> (u32, u32) {
 /// one grid per mark within the same total limit as a single large grid.
 #[derive(Default)]
 pub struct SampleCache {
+    map: Option<std::sync::Arc<adaptive::Map>>,
     source_gen: u64,
     grids: [Option<Samples>; 2],
 }
@@ -557,6 +571,7 @@ impl SampleCache {
     pub fn get(&mut self, source_gen: u64, img: &RgbaImage, s: &Settings, web: bool) -> &Samples {
         if self.source_gen != source_gen {
             self.grids = [None, None];
+            self.map = None;
             self.source_gen = source_gen;
         }
         let slot = usize::from(web && s.mark == Mark::Chars);
@@ -567,7 +582,11 @@ impl SampleCache {
         if self.grids[1 - slot].as_ref().is_some_and(|g| g.cols * g.rows + cols * rows > MAX_CELLS) {
             self.grids[1 - slot] = None;
         }
-        self.grids[slot].get_or_insert_with(|| sample_at(img, cols, rows, web))
+        let grid = self.grids[slot].get_or_insert_with(|| sample_at(img, cols, rows, web));
+        if web && s.adaptive && grid.map.is_none() {
+            grid.map = Some(self.map.get_or_insert_with(|| adaptive::Map::new(img).into()).clone());
+        }
+        grid
     }
 }
 
@@ -577,7 +596,11 @@ pub fn sample_image(img: &RgbaImage, s: &Settings) -> Samples {
 
 fn sample_grid(img: &RgbaImage, s: &Settings, web: bool) -> Samples {
     let (cols, rows) = sample_size(img, s);
-    sample_at(img, cols, rows, web)
+    let mut grid = sample_at(img, cols, rows, web);
+    if web && s.adaptive {
+        grid.map = Some(adaptive::Map::new(img).into());
+    }
+    grid
 }
 
 fn sample_at(img: &RgbaImage, cols: u32, rows: u32, web: bool) -> Samples {
@@ -635,6 +658,11 @@ fn tangent([left, right, up, down]: [f32; 4]) -> Option<char> {
 }
 
 pub fn convert_samples(samples: &Samples, s: &Settings) -> (u32, u32, Vec<Cell>) {
+    let map = samples.map.as_deref().filter(|_| s.adaptive);
+    let resolved = map.map(|m| m.settings(*s));
+    let s = resolved.as_ref().unwrap_or(s);
+    let shapes = map.filter(|_| s.mark == Mark::Chars && s.charset == Charset::Alphanumeric
+        && s.custom_ramp.is_none() && s.dither == Dither::Default);
     let custom = s.custom_ramp.as_ref().map(|r| r.text().chars().collect::<Vec<_>>());
     let ramp = custom.as_deref().unwrap_or_else(|| {
         if samples.web && s.auto_levels && s.mark == Mark::Chars && s.dither == Dither::Default {
@@ -693,6 +721,9 @@ pub fn convert_samples(samples: &Samples, s: &Settings) -> (u32, u32, Vec<Cell>)
             } else { step };
             glyph(s, glyph_ramp, x, y, step)
         };
+        let ch = if let Some(map) = shapes {
+            map.glyph(x, y, samples.cols, samples.rows, ch, s.invert)
+        } else { ch };
         let ch = if s.directional {
             tangent(neighbours(&prepared, i, cols))
                 .filter(|c| custom.is_none() || ramp.contains(c))
@@ -751,40 +782,26 @@ pub fn recolour(samples: &Samples, previous: &Settings, next: &Settings, cells: 
         || cells.len() != samples.rgb.len() {
         return None;
     }
+    let resolved = samples.map.as_deref().filter(|_| next.adaptive).map(|m| m.settings(*next));
+    let next = resolved.as_ref().unwrap_or(next);
     Some(samples.tones(next).iter().zip(cells).map(|(&(rgb, yv), cell)| {
         Cell { ch: cell.ch, color: shaded_color(next, rgb, yv, cell.ch) }
     }).collect())
 }
 
-/// Open shadow detail with denser glyphs on the existing Letters ramp.
-/// Ignore transparent padding both in the tone distribution and at edges.
-pub fn automatic_photo(img: &RgbaImage, cols: u32) -> (crate::style::Style, Settings) {
-    use crate::style::Style;
-    let style = Style::Colour;
+/// The recipe carries intent. Resolve exposure and structure against the current crop.
+pub fn automatic_style(cols: u32) -> (crate::style::Style, Settings) {
+    let style = crate::style::Style::Colour;
     let mut s = style.settings(cols);
     Look::Ansi.set_medium(&mut s);
-
-    use subject::{Exposure, Subject};
-    let Exposure { lift, subject } = subject::analyse(img);
-    let lift = match subject {
-        Subject::Face(shadows) => {
-            s.edge = 0.15;
-            lift.max(0.35 * lift + 0.65 * shadows)
-        }
-        Subject::Foreground(shadows) => {
-            s.edge = 0.1;
-            (lift + shadows) * 0.5
-        }
-        Subject::Structure => {
-            s.edge = 0.25;
-            s.directional = true;
-            lift
-        }
-        Subject::Scene => lift,
-    };
-    s.tone_gamma = (20.0 + (12.0 * lift).round()) / 20.0;
-    s.tone_brightness = (8.0 * lift).round() / 100.0;
+    s.adaptive = true;
     (style, s)
+}
+
+#[cfg(test)]
+fn automatic_photo(img: &RgbaImage, cols: u32) -> (crate::style::Style, Settings) {
+    let (style, s) = automatic_style(cols);
+    (style, adaptive::resolve(s, &subject::analyse(img)))
 }
 
 #[cfg(any(test, not(target_arch = "wasm32")))]

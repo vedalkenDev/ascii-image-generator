@@ -1,9 +1,10 @@
-//! Import-only metering. A saved look contains the resulting controls, never the subject.
+//! Per-source metering. Only user adjustments and adaptive intent travel with a look.
 use super::{face, luma, RgbaImage};
 
+#[derive(Clone, Copy)]
 pub(super) enum Subject {
-    Face(f32),
-    Foreground(f32),
+    Face(f32, [f32; 3]),
+    Foreground(f32, f32),
     Structure,
     Scene,
 }
@@ -80,7 +81,7 @@ pub(super) fn analyse(img: &RgbaImage) -> Exposure {
         if count >= 12 {
             return Exposure {
                 lift,
-                subject: Subject::Face(sum / count as f32),
+                subject: Subject::Face(sum / count as f32, [cx, cy, diameter]),
             };
         }
     }
@@ -120,7 +121,7 @@ fn classify(tones: &[f32], w: usize, h: usize) -> Subject {
             }
         }
         if (tones.len() / 20..=tones.len() / 2).contains(&count) {
-            return Subject::Foreground(sum / count as f32);
+            return Subject::Foreground(sum / count as f32, bg);
         }
     }
     // A few borders or a lone horizon are insufficient evidence of repeated straight edges.
@@ -153,7 +154,7 @@ mod tests {
                     },
                 )
             });
-            assert!(matches!(analyse(&image).subject, Subject::Foreground(_)));
+            assert!(matches!(analyse(&image).subject, Subject::Foreground(..)));
             automatic_photo(&image, 83).1
         };
         let dark = render(14, 230, 20);

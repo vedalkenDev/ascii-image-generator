@@ -44,9 +44,11 @@ A paid Apple Developer ID and notarization would remove that dialog. This repo d
 
 ## Working in the web editor
 
-Try the controls on Alpenglow, the opening mountain landscape, or drop in your own image. Photos open as editable characters in their original colours. The editor adjusts tones locally for each picture. On import it checks for repeated straight edges, frontal faces and subjects against plain backgrounds. Straight lines guide character direction. A face or distinct foreground gets more weight when setting shadow detail. Other scenes use the whole picture. Choose a style or edit the treatment to keep it for subsequent imports. Changing Detail alone keeps automatic styling on. Undo returns to the previous look on the new picture.
+Try the controls on Alpenglow, the opening mountain landscape, or drop in your own image. Photos open as editable characters in their original colours. Automatic looks adjust to each photo and crop. They use shadow detail, straight edges and foreground contrast to guide exposure and character placement. Where a cell has a clear contour, the renderer can choose a similarly dark character whose shape follows that contour.
 
-The [frontal face detector](src/ascii/face.rs) runs in the browser using a bundled [OpenCV cascade](https://github.com/opencv/opencv/blob/4.10.0/data/lbpcascades/lbpcascade_frontalface.xml) under the [Apache 2.0 licence](studio/opencv-license.txt). It estimates a location for that import only. It does not identify people or store face locations. Small, turned or obscured faces may be missed.
+Save an automatic look to reuse your adjustments across pictures. The editor recalculates the treatment for each picture, including Library previews and batch exports. Manual Focus takes priority. Choosing a fixed style keeps that treatment for subsequent imports.
+
+The [frontal face detector](src/ascii/face.rs) and [person segmentation model](src/ascii/person.rs) run locally in the browser using a bundled [OpenCV cascade](https://github.com/opencv/opencv/blob/4.10.0/data/lbpcascades/lbpcascade_frontalface.xml) and MediaPipe Selfie Segmenter under the [Apache 2.0 licence](studio/opencv-license.txt). They estimate where to preserve detail. They do not identify people. Saved looks omit detected locations and masks. Detection can miss small or obscured faces and mistake objects for people.
 
 The web renderer averages the pixels covered by each cell, including partial pixels at the edges. This keeps thin features visible at low Detail. Terminal and Amber CRT also lift shadow detail and order their default characters by ink coverage. Saved looks keep their settings, but renders can differ from earlier versions. Custom characters keep the order you entered.
 

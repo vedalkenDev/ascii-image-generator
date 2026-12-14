@@ -49,6 +49,13 @@ async function run(browser) {
   };
   const left = [23,10,180,210], right = [1100,120,800,540];
   await edit(0);
+  const adaptive = await page.getAttribute("#ca-studio","data-recipe");
+  assert.match(adaptive,/^v5\|.*adaptive=true/);
+  await page.click(".ca-more");
+  await page.fill("#ca-recipe-name","From another picture");
+  await page.press("#ca-recipe-name","Enter");
+  await page.getByRole("button",{name:"Apply From another picture",exact:true}).waitFor();
+  await page.keyboard.press("Escape");
   await crop(left);
   await library();
   await edit(2);
@@ -62,7 +69,7 @@ async function run(browser) {
   await edit(1);
   await crop(right);
   await library();
-  await check([left,right,null]);
+  await check([left,right,null],adaptive);
   await page.check("#library-recovery input");
   const saved = () => page.waitForSelector("#ca-studio[data-saved]",{state:"attached"});
   await saved();
@@ -71,18 +78,18 @@ async function run(browser) {
   await saved();
   await library();
 
-  async function check(rects) {
+  async function check(rects,look) {
     await page.click("#inbox-select");
     await page.click("#inbox-select-all");
-    await page.selectOption("#inbox-style","3");
-    await page.waitForFunction(() => {
-      const recipe = window.wasmBindings.studio_recipe(3,document.querySelector("#ca-columns").valueAsNumber);
+    await page.selectOption("#inbox-style",look ? "cosmic.named-recipe.From another picture" : "3");
+    const recipe = look || await page.evaluate(() =>
+      window.wasmBindings.studio_recipe(3,document.querySelector("#ca-columns").valueAsNumber));
+    await page.waitForFunction(recipe => {
       const cards = document.querySelectorAll("#inbox-sheet [data-drawn]");
       return cards.length === 3 && [...cards].every(card => card.dataset.drawn === recipe);
-    });
-    const hashes = await page.evaluate(async ({names,rects}) => {
+    },recipe);
+    const hashes = await page.evaluate(async ({names,rects,recipe}) => {
       const api = window.wasmBindings;
-      const recipe = api.studio_recipe(3,document.querySelector("#ca-columns").valueAsNumber);
       const records = await new Promise((resolve,reject) => {
         const db = indexedDB.open("cosmic-inbox");
         db.onsuccess = () => {
@@ -116,7 +123,7 @@ async function run(browser) {
         hashes[name] = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2,"0")).join("");
       }
       return hashes;
-    }, {names,rects});
+    }, {names,rects,recipe});
     assert.equal(Object.keys(hashes).length,3);
     const download = page.waitForEvent("download");
     await page.click("#inbox-export");

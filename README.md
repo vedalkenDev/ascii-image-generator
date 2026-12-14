@@ -44,7 +44,9 @@ A paid Apple Developer ID and notarization would remove that dialog. This repo d
 
 ## Working in the web editor
 
-Try the controls on Alpenglow, the opening mountain landscape, or drop in your own image. Photos open as editable characters in their original colours. The editor adjusts the tones locally for each picture. Choose a style or edit the treatment to keep it for subsequent imports. Changing Detail alone keeps automatic styling on. Undo returns to the previous look on the new picture.
+Try the controls on Alpenglow, the opening mountain landscape, or drop in your own image. Photos open as editable characters in their original colours. The editor adjusts tones locally for each picture. On import it checks for repeated straight edges, frontal faces and subjects against plain backgrounds. Straight lines guide character direction. A face or distinct foreground gets more weight when setting shadow detail. Other scenes use the whole picture. Choose a style or edit the treatment to keep it for subsequent imports. Changing Detail alone keeps automatic styling on. Undo returns to the previous look on the new picture.
+
+The [frontal face detector](src/ascii/face.rs) runs in the browser using a bundled [OpenCV cascade](https://github.com/opencv/opencv/blob/4.10.0/data/lbpcascades/lbpcascade_frontalface.xml) under the [Apache 2.0 licence](studio/opencv-license.txt). It estimates a location for that import only. It does not identify people or store face locations. Small, turned or obscured faces may be missed.
 
 The web renderer averages the pixels covered by each cell, including partial pixels at the edges. This keeps thin features visible at low Detail. Terminal and Amber CRT also lift shadow detail and order their default characters by ink coverage. Saved looks keep their settings, but renders can differ from earlier versions. Custom characters keep the order you entered.
 

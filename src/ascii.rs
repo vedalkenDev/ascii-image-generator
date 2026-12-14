@@ -1,6 +1,8 @@
 use image::RgbaImage;
 
+mod face;
 mod photo;
+mod subject;
 
 pub const CHAR_ASPECT: f32 = 0.5;
 /// Noto Sans Mono advance / em. Glyphs sized to cell height are wider than
@@ -762,38 +764,24 @@ pub fn automatic_photo(img: &RgbaImage, cols: u32) -> (crate::style::Style, Sett
     let mut s = style.settings(cols);
     Look::Ansi.set_medium(&mut s);
 
-    let width = img.width().min(128);
-    let height = img.height().min(128);
-    let mut above = [None::<f32>; 128];
-    let (mut shadows, mut visible) = (0.0f32, 0u32);
-    let (mut detail, mut edges) = (0.0f32, 0u32);
-    let centre = |i: u32, size: u32, count: u32| {
-        ((2 * i + 1) as u64 * size as u64 / (2 * count) as u64) as u32
-    };
-    for y in 0..height {
-        let py = centre(y, img.height(), height);
-        let mut left = None;
-        for x in 0..width {
-            let p = img.get_pixel(centre(x, img.width(), width), py);
-            let up = &mut above[x as usize];
-            let tone = (p[3] != 0).then(|| luma([p[0], p[1], p[2]].map(|v| v as f32 / 255.0)));
-            if let Some(t) = tone {
-                // Count shadows fully below 25% and taper through the midtones.
-                shadows += ((0.75 - t) * 2.0).clamp(0.0, 1.0);
-                visible += 1;
-                for neighbour in [left, *up].into_iter().flatten() {
-                    detail += (t - neighbour).abs();
-                    edges += 1;
-                }
-            }
-            *up = tone;
-            left = tone;
+    use subject::{Exposure, Subject};
+    let Exposure { lift, subject } = subject::analyse(img);
+    let lift = match subject {
+        Subject::Face(shadows) => {
+            s.edge = 0.15;
+            lift.max(0.35 * lift + 0.65 * shadows)
         }
-    }
-
-    // Strong edges already separate adjacent glyphs. Preserve that contrast
-    // by reducing the lift, then round both controls to their editor steps.
-    let lift = shadows / visible.max(1) as f32 * (1.0 - (detail / edges.max(1) as f32).min(0.5));
+        Subject::Foreground(shadows) => {
+            s.edge = 0.1;
+            (lift + shadows) * 0.5
+        }
+        Subject::Structure => {
+            s.edge = 0.25;
+            s.directional = true;
+            lift
+        }
+        Subject::Scene => lift,
+    };
     s.tone_gamma = (20.0 + (12.0 * lift).round()) / 20.0;
     s.tone_brightness = (8.0 * lift).round() / 100.0;
     (style, s)

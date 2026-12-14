@@ -57,6 +57,12 @@ dialog.innerHTML = `
     <div id="inbox-notes" aria-live="polite"></div>
     <ul id="inbox-sheet" role="list" aria-label="Pictures"></ul>
     <label id="inbox-empty" for="inbox-files">
+      <i class="library-art" aria-hidden="true">+---------------+
+|   <b>o</b>       .   |
+|      /\\    /\\ |
+|  /\\ /  \\  /  \\|
+|_/  V    \\/   _|
++---------------+</i>
       <strong>Drop images here</strong>
       <span>Paste a public Pinterest board or Cosmos cluster link to collect its images. Your current edit stays open.</span>
     </label>
@@ -68,6 +74,12 @@ dialog.innerHTML = `
   </footer>
   <section id="library-projects" hidden></section>
   <section id="library-looks" hidden>
+    <i class="library-art" aria-hidden="true">   .--------.
+  /  <b>.:+*#</b>  /|
+ /  <b>.:+*#</b>  / /
+'--------' / /
+ '--------' /
+  '--------'</i>
     <p>Save the current style or apply a look to your open picture. Looks don’t include the picture.</p>
   </section>`;
 document.body.append(dialog);

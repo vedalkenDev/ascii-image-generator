@@ -333,6 +333,16 @@ export async function projects() {
   }
   if (!list.isConnected) return;
   if (!remember) items = items.filter(item => item.id !== "draft");
+  if (!items.length) {
+    const art = line(` _____
+/     '-._______
+|  +-----------+
+| /    [ + ]  /
+|/___________/`, "pre", list);
+    art.className = "library-art";
+    art.setAttribute("aria-hidden", "true");
+    list.prepend(art);
+  }
   for (const item of items.sort((a,b) => Number(!!b.star)-Number(!!a.star))) {
     const card = document.createElement("article");
     list.append(card);

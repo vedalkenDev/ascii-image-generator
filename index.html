@@ -149,6 +149,8 @@
         box-sizing: border-box;
       }
       .ca-title {
+        position: relative;
+        --planet: 26px;
         display: flex;
         align-items: center;
         gap: 8px;
@@ -913,9 +915,7 @@
         border-bottom: 2px solid transparent;
         white-space: nowrap;
         cursor: pointer;
-        transition:
-          background-color 160ms var(--ease-out),
-          border-color 160ms var(--ease-out);
+        transition: background-color 160ms var(--ease-out);
       }
       .ca-key {
         font-size: 10px;
@@ -931,8 +931,16 @@
       }
       .ca-style:has(input:checked) {
         background: var(--selected);
-        border-bottom-color: var(--amber);
       }
+      .ca-style:has(input:checked)::after {
+        content: "";
+        position: absolute;
+        inset: auto 0 -2px;
+        height: 2px;
+        background: var(--amber);
+        animation: select-style 180ms var(--ease-out);
+      }
+      @keyframes select-style { from { transform: scaleX(.2); } }
       .ca-style:has(input:checked) .ca-name {
         color: var(--cream);
         font-weight: 600;
@@ -1327,33 +1335,63 @@
         #ca-inbox b i { display: none; }
       }
       .ca-title { letter-spacing: -.03em; }
+      .ca-title img { width: var(--planet); height: var(--planet); }
+      @media (hover:hover) and (pointer:fine) and (min-width:351px) and (prefers-reduced-motion:no-preference) {
+        .ca-title img { transition: transform 240ms var(--ease-out); }
+        .ca-title:hover img { transform: rotate(-14deg) scale(1.09); }
+        .ca-title:hover::after {
+          content: "+" / "";
+          position: absolute;
+          left: 0;
+          width: var(--planet);
+          text-align: center;
+          font: 600 11px/1 monospace;
+          color: var(--cyan);
+          pointer-events: none;
+          animation: satellite 620ms linear both;
+        }
+        @keyframes satellite {
+          0%   { opacity: 0; transform: translate(-56%, -3px) scale(.6); }
+          25%  { opacity: 1; transform: translate(-47%, -11px); }
+          50%  { opacity: 1; transform: translate(-12%, -16px); }
+          75%  { opacity: 1; transform: translate(27%, -16px); }
+          100% { opacity: 0; transform: translate(58%, -10px) scale(.6); }
+        }
+      }
       @media (min-width: 760px) {
         .ca-bar { height: 52px; }
         .ca-title { padding-right: 16px; border-right: 1px solid var(--line); }
       }
       @media (max-width: 759px) {
         .ca-replace { min-height: 36px; padding-inline: 9px; }
-        .ca-title { gap: 5px; }
-        .ca-title img { width: 21px; height: 21px; }
+        .ca-title { gap: 5px; --planet: 21px; }
       }
       .ca-drop {
-        inset: 10px;
-        background: color-mix(in srgb, var(--stage) 90%, transparent);
         visibility: hidden;
         grid-template-rows: minmax(0, 1fr) clamp(76px, 24%, 164px) auto;
         justify-items: stretch;
         justify-content: stretch;
         gap: 10px;
-        padding-bottom: 6px;
+        padding: 10px 10px 16px;
         text-align: center;
       }
       #ca-app[data-drag] .ca-drop { visibility: visible; }
       .ca-drop > div {
+        position: relative;
         display: grid;
         place-content: center;
         gap: 6px;
         color: var(--cream);
         border: 1px dashed var(--sage);
+      }
+      .ca-drop > div::before {
+        content: "";
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        opacity: var(--grid-opacity, .13);
+        background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='48'%3E%3Cg font-family='monospace' font-size='12' fill='%2362c3c0'%3E%3Ctext y='14'%3E+ . : . + .%3C/text%3E%3Ctext y='38'%3E. : . x . :%3C/text%3E%3C/g%3E%3C/svg%3E");
+        mask-image: radial-gradient(ellipse 195px 66px at center, transparent 70%, black);
       }
       .ca-drop strong { font-size: 16px; }
       .ca-drop span { font-size: 12px; }
@@ -1367,6 +1405,8 @@
       #ca-app[data-drag="many"] #ca-drop-save,
       #ca-app[data-drag-save] #ca-drop-save,
       #ca-app[data-drag=""]:not([data-drag-save]) .ca-drop-edit {
+        --grid-opacity: .44;
+        --grid-motion: drop-grid;
         color: var(--cyan);
         border: 1px solid;
         background: color-mix(in srgb, var(--cyan) 9%, transparent);
@@ -1394,6 +1434,28 @@
         .ca-style .ca-glyph { width: 36px; }
       }
       .ca-style:has(input:checked) .ca-key { color: var(--amber); }
+      @media (prefers-reduced-motion:no-preference) {
+        #ca-app[data-drag] .ca-drop > div::before {
+          animation: var(--grid-motion, none) 2.4s steps(12) infinite;
+          transition: opacity 120ms ease;
+        }
+        @keyframes drop-grid { to { background-position: 0 48px; } }
+        #ca-toast[data-tone="done"]:has(a[download]) .ca-toast-mark::before {
+          animation: render-check 360ms step-end;
+        }
+        @keyframes render-check {
+          0% { content: "."; color: var(--amber); }
+          25% { content: ":"; }
+          50% { content: "+"; }
+          75% { content: "#"; }
+        }
+        #ca-toast[data-tone="done"]:not([data-gone]) .ca-toast-mark {
+          animation: confirm-action 200ms var(--ease-out);
+        }
+        @keyframes confirm-action {
+          from { opacity: 0; transform: translateY(3px) scale(.8); }
+        }
+      }
       @media (hover:hover) {
         .ca-style:hover .ca-glyph { translate: 0 -2px; }
       }
@@ -1771,6 +1833,29 @@
           field.value = String(on);
           field.dispatchEvent(new Event("change", { bubbles: true }));
         };
+        const detents = new Map([
+          ["focus-x", .5], ["focus-y", .5], ["brightness", 0],
+          ["contrast", 1], ["gamma", 1], ["shift", 0], ["range", 1]
+        ]);
+        const positions = new WeakMap();
+        panel.addEventListener("pointerdown", ({target}) => {
+          if (target.type === "range") positions.set(target, target.valueAsNumber);
+        }, true);
+        panel.addEventListener("input", ({target}) => {
+          if (target.type !== "range" || !detents.has(target.name)) return;
+          const point = detents.get(target.name);
+          const previous = positions.get(target), value = target.valueAsNumber;
+          positions.set(target, value);
+          const crossed = (value - point) * (previous - point) < 0;
+          if (previous === value || (value !== point && !crossed)) return;
+          if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+          const readout = document.getElementById(target.id + "-number");
+          readout?.animate([
+            {color:"var(--cyan)", borderColor:"var(--cyan)", offset:0},
+            {color:"var(--cyan)", borderColor:"var(--cyan)", offset:.45},
+            {color:"var(--amber)", borderColor:"transparent"}
+          ], 320);
+        }, true);
         // Discard superseded drag positions. On release, commit immediately
         // so the last change and the undo boundary reach Rust in order.
         let pendingRange;
@@ -1882,6 +1967,11 @@
             const el = toast();
             if (!el) return;
             el.removeAttribute("data-gone");
+            // Consecutive exports can reuse a visible toast.
+            if (el.dataset.tone === "done" && el.querySelector("a[download]")) {
+              const mark = el.querySelector(".ca-toast-mark");
+              mark.replaceWith(mark.cloneNode(false));
+            }
             hovered = el.matches(":hover");
             focused = el.matches(":focus-within");
             arm();

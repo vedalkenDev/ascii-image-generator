@@ -109,3 +109,67 @@ new MutationObserver(() => {
   if (editor.getAttribute("aria-expanded") === "false") resume();
 }).observe(editor, {attributeFilter:["aria-expanded"]});
 refresh();
+
+// Use the same source sample as the thumbnails. The editor publishes both
+// rectangles in backing pixels, including the crop imposed by pan and zoom.
+const panel = document.getElementById("ca-panel");
+const motion = matchMedia("(prefers-reduced-motion: no-preference)");
+function clearResolve() {
+  document.getElementById("ca-resolve")?.remove();
+}
+panel.addEventListener("change", ({target}) => {
+  if (!target.matches('input[name="style"]:checked')) return;
+  clearResolve();
+  const bounds = document.getElementById("ca-place-focus")?.dataset.bounds;
+  if (!motion.matches || !bounds || editor.disabled || revision !== editor.dataset.source ||
+      !document.getElementById("studio").hidden) return;
+  const canvas = document.getElementById("the_canvas_id");
+  const box = canvas.getBoundingClientRect();
+  const sx = box.width / canvas.width, sy = box.height / canvas.height;
+  const [x,y,w,h,left,top,width,height] = bounds.split(",").map(Number);
+  if (!(width * sx > 0 && height * sy > 0)) return;
+  const cols = Math.min(160, Math.ceil(width * sx / 8));
+  const rows = Math.min(80, Math.ceil(height * sy / 14));
+  const ramp = " .:-=+*#%@";
+  const lines = [];
+  for (let row = 0; row < rows; row++) {
+    // A switch can precede the first thumbnail. Reveal the live canvas
+    // through a sparse pattern until its sample is available.
+    if (!source) {
+      lines.push(" . : + :".repeat(Math.ceil(cols / 8) + 1).slice(row % 8, row % 8 + cols));
+      continue;
+    }
+    const v = Math.floor((top - y + (row + .5) * height / rows) / h * source.h);
+    let line = "";
+    for (let col = 0; col < cols; col++) {
+      const u = Math.floor((left - x + (col + .5) * width / cols) / w * source.w);
+      const i = 4 * (v * source.w + u);
+      const light = (source.data[i] + 2 * source.data[i+1] + source.data[i+2]) / 1020
+        * (source.data[i+3] / 255);
+      line += ramp[Math.round(light * (ramp.length - 1))];
+    }
+    lines.push(line);
+  }
+  const layer = document.createElement("pre");
+  layer.id = "ca-resolve";
+  layer.setAttribute("aria-hidden","true");
+  layer.textContent = lines.join("\n");
+  Object.assign(layer.style, {
+    left:box.left + left * sx + "px", top:box.top + top * sy + "px",
+    width:width * sx + "px", height:height * sy + "px",
+    fontSize:width * sx / cols / .6 + "px", lineHeight:height * sy / rows + "px"
+  });
+  layer.onanimationend = layer.onanimationcancel = () => layer.remove();
+  canvas.after(layer);
+});
+new MutationObserver(clearResolve).observe(editor, {attributeFilter:["data-source"]});
+// A fresh edit or inspection must immediately show the committed pixels.
+for (const type of ["pointerdown", "wheel", "resize"]) {
+  window.addEventListener(type, clearResolve, {capture:true, passive:true});
+}
+window.addEventListener("blur", clearResolve);
+window.addEventListener("keydown", event => {
+  // The editor's shortcut handler already started the new style's animation.
+  if (!event.defaultPrevented || !/^[1-8]$/.test(event.key)) clearResolve();
+}, true);
+motion.addEventListener("change", clearResolve);

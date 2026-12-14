@@ -383,7 +383,20 @@
 #inbox #inbox-sheet .inbox-open[aria-current] { border-color:var(--amber); }
 #inbox-sheet li:has([aria-current]) strong { color:var(--amber); }
 #inbox-empty strong { font-size:16px; }
-#inbox-empty strong::before { content:""; display:block; width:30px; height:30px; margin:0 auto 14px; background:var(--cyan); mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linejoin='round' stroke-linecap='round'%3E%3Cpath d='M12 2v10m-4-4 4 4 4-4M6 6H4L2 15v6h20v-6l-2-9h-2M2 15h6l2 3h4l2-3h6'/%3E%3C/svg%3E") center/contain no-repeat; }
+#inbox .library-art {
+  display:block;
+  grid-column:1/-1;
+  width:max-content;
+  margin:8px auto;
+  white-space:pre;
+  font:clamp(11px, 1.7vh, 14px)/1.1 "IBM Plex Mono", monospace;
+  text-align:left;
+  color:var(--cyan);
+  user-select:none;
+  pointer-events:none;
+}
+#inbox .library-art b, #inbox #library-projects .library-art { color:var(--amber); }
+#inbox #library-looks:not(:has(#ca-recipe-list:empty)) .library-art { display:none; }
 #inbox-empty span { max-width:48ch; text-wrap:balance; color:var(--sage); line-height:1.5; }
 #inbox footer label { display:flex; align-items:center; gap:8px; color:var(--sage); }
 #inbox input[type=checkbox] { flex:none; width:16px; height:16px; margin:0; accent-color:var(--amber); }
@@ -674,3 +687,21 @@
 #ca-look-dialog figure:not([data-drawn]) img, #ca-look-dialog figure[data-drawn] span,
 #ca-look-dialog figure[data-preview-error] span { display:none; }
 #ca-look-dialog figure[data-preview-error]::after { content:"Preview unavailable"; }
+
+#ca-resolve {
+  position:fixed;
+  z-index:1;
+  margin:0;
+  overflow:hidden;
+  pointer-events:none;
+  user-select:none;
+  font-family:"IBM Plex Mono", monospace;
+  color:var(--cyan);
+  text-shadow:0 1px 2px var(--stage);
+  animation:ca-resolve 210ms ease-out both;
+}
+@keyframes ca-resolve {
+  from { opacity:0; }
+  22% { opacity:.56; clip-path:inset(0); }
+  to { opacity:0; clip-path:inset(0 0 0 100%); }
+}

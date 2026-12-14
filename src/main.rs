@@ -186,7 +186,7 @@ struct App {
     source_name: String,
     /// The committed result, which exports write.
     grid: results::Converted,
-    colour_preview: Option<results::Converted>,
+    temporary_preview: Option<results::Converted>,
     /// Results shown before this one, for switching back.
     recent: results::Recent,
     dirty: bool,
@@ -257,7 +257,7 @@ impl App {
             source: None,
             source_name: String::new(),
             grid: results::Converted::empty(),
-            colour_preview: None,
+            temporary_preview: None,
             recent: results::Recent::new(results::BUDGET),
             dirty: false,
             transient: false,
@@ -352,15 +352,30 @@ impl App {
         }
     }
 
-    #[cfg(target_arch = "wasm32")]
-    fn preview_colour(&mut self) {
-        let Some(settings) = panel::web::preview_settings(self.settings) else {
-            self.colour_preview = None;
+    #[cfg(any(target_arch = "wasm32", test))]
+    fn web_preview(&mut self, swatch: Option<Settings>) {
+        // Keep the exact grid until release. Export and copy also flush dirty
+        // settings immediately. A columns drag needs the actual changing density.
+        const DRAFT_COLS: u32 = 320;
+        let draft = self.dirty && self.edits.intermediate() && self.settings.cols > DRAFT_COLS
+            && self.grid.source_gen == self.source_gen
+            && self.grid.settings.cols == self.settings.cols
+            && self.grid.settings.mark == self.settings.mark;
+        let preview = if draft {
+            Some(Settings { cols: DRAFT_COLS, ..self.settings })
+        } else {
+            if self.dirty {
+                self.rebuild();
+            }
+            swatch
+        };
+        let Some(settings) = preview else {
+            self.temporary_preview = None;
             return;
         };
-        if !self.colour_preview.as_ref().is_some_and(|p| p.is_of(self.source_gen, &settings)) {
-            self.colour_preview = None;
-            self.colour_preview = Some(self.convert(settings));
+        if !self.temporary_preview.as_ref().is_some_and(|p| p.is_of(self.source_gen, &settings)) {
+            self.temporary_preview = None;
+            self.temporary_preview = Some(self.convert(settings));
         }
     }
 
@@ -369,7 +384,7 @@ impl App {
         if self.source.is_none() || self.grid.is_of(self.source_gen, &self.settings) {
             return;
         }
-        let next = self.colour_preview.take()
+        let next = self.temporary_preview.take()
             .filter(|p| p.is_of(self.source_gen, &self.settings))
             .or_else(|| self.recent.take(self.source_gen, &self.settings))
             .unwrap_or_else(|| self.convert(self.settings));
@@ -968,10 +983,7 @@ impl eframe::App for App {
                     if self.auto_detail && !panel::web::adjusting() {
                         self.fit_detail(fit.width());
                     }
-                    if self.dirty {
-                        self.rebuild();
-                    }
-                    self.preview_colour();
+                    self.web_preview(panel::web::preview_settings(self.settings));
                 }
                 self.inspect(ui, fit, avail);
             });
@@ -1551,18 +1563,24 @@ fn style_card(
 fn paint_preview(ui: &egui::Ui, rect: Rect, app: &mut App) {
     use results::Preview;
     ui.painter_at(rect).rect_filled(rect, 0, GROUND);
-    let grid = app.colour_preview.as_mut().unwrap_or(&mut app.grid);
+    let draft = app.dirty && app.temporary_preview.is_some();
+    let grid = app.temporary_preview.as_mut().unwrap_or(&mut app.grid);
     if grid.cols == 0 || grid.rows == 0 {
         return;
     }
-    if grid.settings.mark == Mark::Cells || rect.width() * ui.ctx().pixels_per_point() < 2.5 * grid.cols as f32 {
-        // Drawn at the device pixels it covers, so the GPU shows it 1:1.
+    if draft || grid.settings.mark == Mark::Cells || rect.width() * ui.ctx().pixels_per_point() < 2.5 * grid.cols as f32 {
+        // During a drag the GPU scales one texel per cell. On release the
+        // area filter draws at device resolution again.
         let ppp = ui.ctx().pixels_per_point();
         let snap = |p: Pos2| Pos2::new((p.x * ppp).round() / ppp, (p.y * ppp).round() / ppp);
         let rect = Rect::from_min_max(snap(rect.min), snap(rect.max));
-        let size = [(rect.width() * ppp).round().max(1.0) as usize, (rect.height() * ppp).round().max(1.0) as usize];
+        let size = if draft {
+            [grid.cols as usize, grid.rows as usize]
+        } else {
+            [(rect.width() * ppp).round().max(1.0) as usize, (rect.height() * ppp).round().max(1.0) as usize]
+        };
         if !matches!(&grid.preview, Some(Preview::Texture(s, _)) if *s == size) {
-            let tex = render_texture(ui.ctx(), grid.cols, grid.rows, &grid.cells, size, grid.settings.mark);
+            let tex = render_texture(ui.ctx(), grid.cols, grid.rows, &grid.cells, size, grid.settings.mark, draft);
             grid.preview = Some(Preview::Texture(size, tex));
         }
         if let Some(Preview::Texture(_, tex)) = &grid.preview {
@@ -1588,17 +1606,17 @@ fn paint_preview(ui: &egui::Ui, rect: Rect, app: &mut App) {
 /// Rasterize cells at the viewport resolution for fidelity tests.
 #[cfg(test)]
 fn preview_texture(ctx: &egui::Context, cols: u32, rows: u32, grid: &[Cell], size: [usize; 2]) -> egui::TextureHandle {
-    render_texture(ctx, cols, rows, grid, size, Mark::Cells)
+    render_texture(ctx, cols, rows, grid, size, Mark::Cells, false)
 }
 
-fn render_texture(ctx: &egui::Context, cols: u32, rows: u32, grid: &[Cell], [w, h]: [usize; 2], mark: Mark) -> egui::TextureHandle {
+fn render_texture(ctx: &egui::Context, cols: u32, rows: u32, grid: &[Cell], [w, h]: [usize; 2], mark: Mark, draft: bool) -> egui::TextureHandle {
     // Magnification must never allocate a full 4x Retina framebuffer.
     let fit = (ctx.input(|i| i.max_texture_side) as f32 / w.max(h) as f32)
         .min((8_000_000.0 / (w as f32 * h as f32)).sqrt()).min(1.0);
     let side = |v: usize| ((v as f32 * fit).round() as u32).max(1);
     let render = if mark == Mark::Chars { io::small_chars } else { io::cells_rgba_at };
     let img = render(cols, rows, grid, side(w), side(h));
-    let filter = if fit < 1.0 { egui::TextureOptions::LINEAR } else { egui::TextureOptions::NEAREST };
+    let filter = if draft || fit < 1.0 { egui::TextureOptions::LINEAR } else { egui::TextureOptions::NEAREST };
     let size = [img.width() as usize, img.height() as usize];
     // Both area filters write opaque pixels, so no alpha multiplication is needed.
     ctx.load_texture("preview", egui::ColorImage::from_rgba_premultiplied(size, img.as_raw()), filter)
@@ -2369,6 +2387,7 @@ mod export_fidelity_tests;
 #[cfg(test)]
 mod glyph_mesh_tests {
     use super::*;
+    use panel::Command;
 
     fn uploaded(ctx: &egui::Context, input: egui::RawInput, mut upload: impl FnMut(&egui::Context) -> egui::TextureHandle) -> egui::ColorImage {
         let mut texture = None;
@@ -2392,6 +2411,64 @@ mod glyph_mesh_tests {
             .filter(|(id, _)| *id != egui::TextureId::default())
             .map(|(_, delta)| match delta.image { egui::ImageData::Color(image) => (*image).clone() })
             .collect()
+    }
+
+    #[test]
+    fn web_drag_reuses_a_small_preview_then_restores_exact_pixels_and_history() {
+        let ctx = egui::Context::default();
+        let mut app = App::blank(true);
+        let still = RgbaImage::from_fn(160, 120, |x, y| image::Rgba([x as u8, y as u8, 110, 255]));
+        app.set_source(still.clone(), "drag.png".into(), &ctx);
+        app.select(Style::Colour, Style::Colour.settings(700));
+        app.web_preview(None);
+        let original = app.settings;
+        let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 600.0));
+        app.run(Command::Gesture(true), &ctx);
+        for value in ["0.1", "0.2"] {
+            app.run(panel::parse("brightness", value).unwrap(), &ctx);
+            app.web_preview(None);
+            let uploads = preview_uploads(&ctx, &mut app, rect);
+            assert_eq!(uploads.len(), 1);
+            assert!(uploads[0].size[0] < 700);
+            app.web_preview(None);
+            assert!(preview_uploads(&ctx, &mut app, rect).is_empty());
+            assert_eq!(app.recent.bytes(), 0);
+        }
+        app.run(Command::Gesture(false), &ctx);
+        app.web_preview(None);
+        let edited = app.settings;
+        assert_eq!((edited.cols, edited.tone_brightness), (700, 0.2));
+        let (cols, rows, cells) = ascii::convert(&still, &edited);
+        let want = uploaded(&egui::Context::default(), egui::RawInput::default(), |ctx| {
+            render_texture(ctx, cols, rows, &cells, [800, 600], edited.mark, false)
+        });
+        let uploads = preview_uploads(&ctx, &mut app, rect);
+        assert!(uploads.len() == 1 && uploads[0] == want);
+        app.run(Command::Undo, &ctx);
+        app.web_preview(None);
+        assert!(app.grid.settings == original);
+        app.run(Command::Redo, &ctx);
+        app.web_preview(None);
+        assert!(app.grid.settings == edited);
+    }
+
+    #[test]
+    fn web_drag_flushes_exact_cells_for_copy_before_release() {
+        let ctx = egui::Context::default();
+        let mut app = App::blank(true);
+        let still = RgbaImage::from_pixel(80, 40, image::Rgba([120, 90, 60, 255]));
+        app.set_source(still.clone(), "copy.png".into(), &ctx);
+        app.select(Style::Terminal, Style::Terminal.settings(700));
+        app.web_preview(None);
+        app.run(Command::Gesture(true), &ctx);
+        app.run(panel::parse("brightness", "0.2").unwrap(), &ctx);
+        app.web_preview(None);
+        app.run(Command::CopyText, &ctx);
+        let (cols, rows, cells, _) = app.export_grid(io::ExportKind::Txt);
+        let (w, h, fresh) = ascii::convert(&still, &app.settings);
+        assert_eq!((cols, rows), (w, h));
+        assert_eq!(cells.len(), fresh.len());
+        assert!(cells.iter().zip(fresh).all(|(a, b)| a.ch == b.ch && a.color == b.color));
     }
 
     #[test]

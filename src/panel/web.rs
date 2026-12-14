@@ -339,8 +339,13 @@ pub fn sync(app: &App) {
     let view = View::of(app);
     let edited = EDITED.with(|e| std::mem::take(&mut *e.borrow_mut()));
     let unchanged = SHOWN.with(|s| s.borrow().as_ref() == Some(&view));
+    // A drag can change the recipe before the full grid is ready.
+    let proof_ready = view.can_export() && !app.dirty;
     if unchanged && edited.is_empty() && PROOF.with(|slot| {
-        slot.borrow().as_ref().is_none_or(|p| p.cells.as_ptr() == std::sync::Arc::as_ptr(&app.grid.cells))
+        match slot.borrow().as_ref() {
+            Some(p) => proof_ready && p.cells.as_ptr() == std::sync::Arc::as_ptr(&app.grid.cells),
+            None => !proof_ready,
+        }
     }) {
         return;
     }
@@ -373,11 +378,11 @@ pub fn sync(app: &App) {
         set_flag(&el, "disabled", app.busy.is_some());
     }
     if let Some(el) = doc.get_element_by_id("ca-proof") {
-        set_flag(&el, "disabled", !view.can_export());
+        set_flag(&el, "disabled", !proof_ready);
         set_attr(&el, "data-name", &app.export_name(view.format));
         set_attr(&el, "data-mime", view.format.mime());
         PROOF.with(|slot| {
-            *slot.borrow_mut() = view.can_export().then(|| Proof {
+            *slot.borrow_mut() = proof_ready.then(|| Proof {
                 cells: std::sync::Arc::downgrade(&app.grid.cells),
                 cols: app.grid.cols, rows: app.grid.rows, mark: app.grid.settings.mark,
                 format: view.format, size: view.sizing.size(), transparent: view.transparent,

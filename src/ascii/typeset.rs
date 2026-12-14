@@ -1,5 +1,8 @@
 //! Default website screens. Explicit character and dither controls use the regular renderer.
-use super::{Charset, ColorKind, Dither, Look, Mark, Samples, Settings};
+use super::{
+    lerp_u8, spectrum_position, web_palette, Charset, ColorKind, Dither, Look, Mark, Samples,
+    Settings,
+};
 use crate::style::Style;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -23,11 +26,25 @@ impl Screen {
     }
 
     pub(super) fn paper(self, s: &Settings) -> Option<[u8; 3]> {
-        match (self, s.color_kind) {
-            (Self::Newsprint, ColorKind::Visor) => Some([32, 45, 208]),
-            (Self::Newsprint | Self::Scan, _) => Some([0; 3]),
-            _ => None,
+        if self == Self::Type {
+            return None;
         }
+        let Some([dark, ink, _]) = web_palette(s.color_kind) else {
+            return Some([0; 3]);
+        };
+        Some(match s.color_kind {
+            ColorKind::Visor => {
+                let cobalt = [32, 45, 208];
+                let offset = spectrum_position(s, 0.25) - 0.25;
+                if offset < 0.0 {
+                    lerp_u8(cobalt, dark, -4.0 * offset)
+                } else {
+                    lerp_u8(cobalt, ink, offset / 0.75)
+                }
+            }
+            ColorKind::Cream => [0; 3],
+            _ => dark,
+        })
     }
 
     pub(super) fn ink(self, s: &Settings) -> Option<[u8; 3]> {
@@ -41,9 +58,17 @@ impl Screen {
             (Self::Newsprint, ColorKind::Duo) if default_duo(Style::Newsprint) => {
                 Some([255, 248, 228])
             }
-            (Self::Newsprint, ColorKind::Visor) if s.spectrum_mix == 0.0
-                && s.spectrum_shift == 0.0 && s.spectrum_range == 1.0 => Some([255; 3]),
-            (Self::Scan, ColorKind::Cream) if s.filter_strength == 0.0 => Some([255; 3]),
+            (Self::Newsprint | Self::Scan, kind) => {
+                let [_, ink, bright] = web_palette(kind)?;
+                Some(match kind {
+                    ColorKind::Visor => lerp_u8(bright, ink, 1.0 - spectrum_position(s, 1.0)),
+                    ColorKind::Cream => lerp_u8([255; 3], bright, s.filter_strength.sqrt()),
+                    ColorKind::Teal | ColorKind::Coral => {
+                        lerp_u8(ink, bright, 0.24 * (1.0 - s.filter_strength))
+                    }
+                    _ => ink,
+                })
+            }
             _ => None,
         }
     }
@@ -63,11 +88,12 @@ impl Screen {
                     let vertical = if y & bit != 0 { 3 } else { 0 };
                     rank = 4 * rank + (horizontal ^ vertical);
                 }
-                (tone - 0.18) / 0.68 > (rank as f32 + 0.5) / 64.
+                (tone - 0.18) / 0.70 > (rank as f32 + 0.5) / 64.
             }
             Self::Scan => {
                 // Join dashes into continuous lines only at the brightest highlights.
-                y % 2 == 0 && tone > [0.22, 0.34, 0.50, 0.72][x as usize % 4]
+                const DASH: [f32; 8] = [0.26, 0.38, 0.54, 0.76, 0.32, 0.46, 0.64, 0.88];
+                y % 2 == 0 && tone > DASH[((x + y) % 8) as usize]
             }
         };
         if ink {
@@ -83,6 +109,104 @@ mod tests {
     use super::*;
     use crate::ascii::{automatic_style, convert_samples, recolour, sample_grid};
     use image::{Rgba, RgbaImage};
+
+    #[test]
+    fn print_palettes_keep_one_ink_and_one_ground_across_a_ramp() {
+        let img = RgbaImage::from_fn(64, 16, |x, _| {
+            let v = (x * 4) as u8;
+            Rgba([v, v, v, 255])
+        });
+        for style in [Style::Newsprint, Style::Scan] {
+            let mut s = style.settings(64);
+            let grid = sample_grid(&img, &s, true);
+            let original = convert_samples(&grid, &s).2;
+            let mut pairs = std::collections::HashSet::new();
+            for kind in [
+                ColorKind::Amber,
+                ColorKind::Coral,
+                ColorKind::Teal,
+                ColorKind::Sage,
+                ColorKind::Visor,
+                ColorKind::Cream,
+            ] {
+                s.color_kind = kind;
+                let cells = convert_samples(&grid, &s).2;
+                let ink = cells.iter().find(|c| c.ch == '█').unwrap().color;
+                let paper = cells[0].paper.unwrap();
+                assert!(pairs.insert((ink, paper)), "{kind:?}");
+                assert_ne!(ink, paper);
+                assert!(cells.iter().zip(&original).all(|(c, old)| c.ch == old.ch
+                    && c.paper == Some(paper)
+                    && (c.ch == ' ' || c.color == ink)));
+            }
+        }
+    }
+
+    #[test]
+    fn first_palette_tick_keeps_the_print_colours_close() {
+        let img = RgbaImage::from_pixel(16, 16, Rgba([160, 160, 160, 255]));
+        for (style, kind, paper) in [
+            (Style::Newsprint, ColorKind::Visor, [32, 45, 208]),
+            (Style::Scan, ColorKind::Cream, [0; 3]),
+        ] {
+            let mut s = style.settings(16);
+            s.color_kind = kind;
+            let grid = sample_grid(&img, &s, true);
+            let before = convert_samples(&grid, &s).2;
+            if kind == ColorKind::Visor {
+                s.spectrum_shift = -0.01;
+            } else {
+                s.filter_strength = 0.01;
+            }
+            let after = convert_samples(&grid, &s).2;
+            let i = before.iter().position(|c| c.ch == '█').unwrap();
+            assert_eq!(before[i].color, [255; 3]);
+            assert_eq!(before[i].paper, Some(paper));
+            assert_ne!(after[i].color, before[i].color);
+            assert!(after[i].color.iter().all(|&v| v >= 250));
+            assert!(after[i]
+                .paper
+                .unwrap()
+                .iter()
+                .zip(paper)
+                .all(|(&a, b)| a.abs_diff(b) <= 6));
+        }
+    }
+
+    #[test]
+    fn bright_fields_leave_gaps_until_the_highlights_join() {
+        for style in [Style::Newsprint, Style::Scan] {
+            let mut s = style.settings(16);
+            s.auto_levels = false;
+            let coverage = |v| {
+                let img = RgbaImage::from_pixel(16, 16, Rgba([v, v, v, 255]));
+                let cells = convert_samples(&sample_grid(&img, &s, true), &s).2;
+                cells.iter().filter(|c| c.ch == '█').count()
+            };
+            assert!(coverage(185) < coverage(210));
+            assert!(coverage(210) < coverage(255));
+        }
+    }
+
+    #[test]
+    fn scan_mixes_the_colour_of_the_skipped_highlight() {
+        let img = RgbaImage::from_fn(16, 16, |_, y| {
+            if y == 5 {
+                Rgba([224, 255, 128, 255])
+            } else {
+                Rgba([0, 0, 0, 255])
+            }
+        });
+        let mut s = Style::Scan.settings(16);
+        s.auto_levels = false;
+        s.color_kind = ColorKind::Visor;
+        s.spectrum_mix = 1.0;
+        let cells = convert_samples(&sample_grid(&img, &s, true), &s).2;
+        assert!(cells[64..80]
+            .iter()
+            .all(|c| c.ch == '█' && c.color == [224, 255, 128]));
+        assert!(cells[80..96].iter().all(|c| c.ch == ' '));
+    }
 
     #[test]
     fn flat_tones_repeat_aligned_letters_in_one_ink() {

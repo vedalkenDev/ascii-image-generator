@@ -14,8 +14,18 @@ pub(super) fn brush(text: &str) -> Option<Brush> {
 pub fn encode(style: Style, mut s: Settings) -> String {
     let extended = s.directional || s.custom_ramp.is_some() || s.edge != 0.0 || s.dither != Dither::Default
         || s.color_kind == ColorKind::Gradient || s.gradient != Settings::default().gradient;
-    let focused = s.focus != Default::default();
-    let version = if s.focus.brush.is_some() { "v4" } else if focused { "v3" } else if extended { "v2" } else { "v1" };
+    let focused = s.adaptive || s.focus != Default::default();
+    let version = if s.adaptive {
+        "v5"
+    } else if s.focus.brush.is_some() {
+        "v4"
+    } else if focused {
+        "v3"
+    } else if extended {
+        "v2"
+    } else {
+        "v1"
+    };
     let mut fields = vec![
         version.to_owned(),
         style.slug().to_owned(),
@@ -50,6 +60,10 @@ pub fn encode(style: Style, mut s: Settings) -> String {
             fields.push(format!("{}={}", dial.key(), dial.value(&mut s)));
         }
     }
+    if s.adaptive {
+        // Studio reads the optional manual brush through the end of the recipe.
+        fields.push("adaptive=true".to_owned());
+    }
     if let Some(brush) = s.focus.brush {
         let mask: String = brush.0.iter().map(|b| format!("{b:02x}")).collect();
         fields.push(format!("brush={mask}"));
@@ -60,7 +74,7 @@ pub fn encode(style: Style, mut s: Settings) -> String {
 pub fn decode(style: Style, text: &str) -> Option<Settings> {
     let mut fields = text.split('|');
     let version = fields.next()?;
-    if !matches!(version, "v1" | "v2" | "v3" | "v4") || fields.next()? != style.slug() {
+    if !matches!(version, "v1" | "v2" | "v3" | "v4" | "v5") || fields.next()? != style.slug() {
         return None;
     }
     let cols = fields.next()?.parse().ok()?;
@@ -128,7 +142,7 @@ pub fn decode(style: Style, text: &str) -> Option<Settings> {
         for (key, stop) in STOPS.into_iter().zip(&mut s.gradient) {
             *stop = parse_hex(read(key)?)?;
         }
-        if matches!(version, "v3" | "v4") {
+        if matches!(version, "v3" | "v4" | "v5") {
             for dial in FOCUS {
                 let value = read(dial.key())?.parse().ok()?;
                 if !dial.range(s.look).contains(&value) {
@@ -137,7 +151,15 @@ pub fn decode(style: Style, text: &str) -> Option<Settings> {
                 *dial.value(&mut s) = value;
             }
         }
-        if version == "v4" {
+        if version == "v5" {
+            if read("adaptive")? != "true" {
+                return None;
+            }
+            s.adaptive = true;
+            if let Some(field) = fields.next() {
+                s.focus.brush = Some(brush(field.strip_prefix("brush=")?)?);
+            }
+        } else if version == "v4" {
             s.focus.brush = Some(brush(read("brush")?)?);
         }
     }
@@ -180,6 +202,51 @@ pub fn save(style: Style, settings: Settings) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn adaptive_recipes_preserve_manual_settings() {
+        for style in Style::ALL {
+            let mut s = style.settings(512);
+            s.adaptive = true;
+            let plain = encode(style, s);
+            assert!(plain.starts_with("v5|") && plain.ends_with("|adaptive=true"));
+            assert!(decode(style, &plain) == Some(s));
+
+            s.grain = 0.73;
+            s.focus.x = 0.25;
+            s.focus.strength = 0.6;
+            for brush in [None, Some(Brush([0xab; 512]))] {
+                s.focus.brush = brush;
+                s.adaptive = false;
+                let manual = encode(style, s);
+                assert!(manual.starts_with(if brush.is_some() { "v4|" } else { "v3|" }));
+                s.adaptive = true;
+                let text = encode(style, s);
+                let mut restored = decode(style, &text).unwrap();
+                assert!(restored == s);
+                assert_eq!(encode(style, restored), text);
+                restored.adaptive = false;
+                assert_eq!(encode(style, restored), manual);
+            }
+        }
+    }
+
+    #[test]
+    fn adaptive_recipes_reject_invalid_fields() {
+        let style = Style::ALL[0];
+        let mut s = style.settings(512);
+        s.adaptive = true;
+        let text = encode(style, s);
+        let base = text.strip_suffix("|adaptive=true").unwrap();
+        for suffix in [
+            "", "|adaptive=false", "|adaptive=1", "|adaptive=true|adaptive=true",
+            "|adaptive=true|brush=ff", "|adaptive=true|mask=ff",
+        ] {
+            assert!(decode(style, &format!("{base}{suffix}")).is_none());
+        }
+        assert!(decode(style, &text.replacen("v5|", "v3|", 1)).is_none());
+    }
+
     #[test]
     fn recipes_round_trip_and_reject_invalid_values() {
         for style in Style::ALL {

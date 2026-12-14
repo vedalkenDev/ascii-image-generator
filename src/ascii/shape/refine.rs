@@ -1,3 +1,6 @@
+#[path = "material.rs"]
+mod material;
+
 use super::super::{Cell, Tone};
 use super::GLYPHS;
 
@@ -120,6 +123,7 @@ fn best_glyph(
 ) -> char {
     let mut flow = t.axis;
     let mut total = 1.;
+    let mut axes = [0_f32; 2];
     let mut seams = [(0, 0., 0.); 16];
     let mut count = 0;
     let x = i % cols;
@@ -136,6 +140,9 @@ fn best_glyph(
             continue;
         }
         total += weight;
+        let axis = weight * other.axis[0];
+        axes[0] = axes[0].min(axis);
+        axes[1] = axes[1].max(axis);
         flow[0] += weight * other.axis[0];
         flow[1] += weight * other.axis[1];
         let neighbour = &glyphs[cells[j].ch as usize - 32].samples;
@@ -145,6 +152,7 @@ fn best_glyph(
             count += 1;
         }
     }
+    let texture = material::texture(tones, i, cols, [flow[0] / total, flow[1] / total], axes);
     // The seam residual is the reconstructed jump minus the source
     // jump. Both cells see the same cost when either glyph changes.
     let original = cells[i].ch as usize - 32;
@@ -167,11 +175,12 @@ fn best_glyph(
         if error > 0.9 && index != original {
             return f32::INFINITY;
         }
+        let preference = texture.preference(b' ' + index as u8, error);
         for &(k, residual, weight) in &seams[..count] {
             error += 0.5 * weight * (samples[k] - t.samples[k] - residual).powi(2);
         }
         let alignment = (flow[0] * direction[0] + flow[1] * direction[1]) / total;
-        error + 0.02 * f32::from(delta) - 0.2 * alignment
+        error + 0.02 * f32::from(delta) - 0.2 * alignment - preference
     };
     let mut best = original;
     let mut loss = score(best);
@@ -230,6 +239,39 @@ mod tests {
             }
         });
         assert!(cells[32764..32772].iter().all(|c| c.ch == '|'));
+    }
+
+    fn textured_centre(horizontal: u16, tones: [f32; 9]) -> char {
+        let mut cells = [Cell { ch: 'c', ..CELL }; 9];
+        let patch = std::array::from_fn(|i| {
+            let bar = u16::from(stroke('=')[i]);
+            let cross = u16::from(stroke('x')[i]);
+            ((horizontal * bar + (10 - horizontal) * cross) / 10) as u8
+        });
+        refine(&mut cells, 3, &tones.map(|t| ([0.; 3], t)), |i| {
+            if i == 4 {
+                patch
+            } else {
+                [128; 16]
+            }
+        });
+        cells[4].ch
+    }
+
+    #[test]
+    fn repeating_rows_favour_horizontal_marks() {
+        let rows = [0.4, 0.4, 0.4, 0.5, 0.5, 0.5, 0.4, 0.4, 0.4];
+        assert_eq!(textured_centre(4, [0.5; 9]), 'x');
+        assert_eq!(textured_centre(4, rows), '=');
+        assert_eq!(textured_centre(0, rows), 'x');
+    }
+
+    #[test]
+    fn repetition_on_both_axes_favours_crossings() {
+        let weave = [0.5, 0.4, 0.5, 0.4, 0.5, 0.4, 0.5, 0.4, 0.5];
+        assert_eq!(textured_centre(5, [0.5; 9]), '=');
+        assert_eq!(textured_centre(5, weave), 'x');
+        assert_eq!(textured_centre(10, weave), '=');
     }
 
     const CROSS: [u8; 16] = [

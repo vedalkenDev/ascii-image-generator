@@ -1,4 +1,5 @@
 import "./editor-crop.js";
+import {isLookHash} from "./look-format.js";
 import {applyRecipe} from "./recipes.js";
 import {styleRecipe} from "./style-strip.js";
 import {pack,unpack} from "./files.js";
@@ -745,11 +746,11 @@ function closeStudio() {
 
 // Only the untouched opening artwork may be replaced by automatic recovery.
 function recoverSession() {
-  if (!remember || document.documentElement.hasAttribute("data-transferring")) return;
+  if (!remember || isLookHash(location.hash) || document.documentElement.hasAttribute("data-transferring")) return;
   const attempt = new AbortController();
   const {signal} = attempt;
   const stop = () => attempt.abort();
-  for (const type of ["pointerdown","keydown","click","input","change","paste","drop","ca-import","ca-pick","pagehide"]) {
+  for (const type of ["pointerdown","keydown","click","input","change","paste","drop","ca-import","ca-pick","hashchange","pagehide"]) {
     window.addEventListener(type, stop, {capture:true, signal});
   }
   window.addEventListener("message", event => {
@@ -764,7 +765,7 @@ function recoverSession() {
     ready.disconnect();
     window.removeEventListener("TrunkApplicationStarted", start);
     const {source, recipe, layout} = button.dataset;
-    const current = () => !signal.aborted && remember && !button.disabled &&
+    const current = () => !signal.aborted && remember && !button.disabled && !isLookHash(location.hash) &&
       document.querySelector("#ca-panel[data-demo]") && !document.querySelector("dialog[open]") &&
       document.getElementById("ca-import").hidden && button.dataset.source === source &&
       button.dataset.recipe === recipe && button.dataset.layout === layout;

@@ -1,3 +1,4 @@
+import { connectLookImport, shareLook } from "./share-look.js";
 import { preview } from "./previews.js";
 
 // A named recipe is one opaque editor string. Each name owns a separate key
@@ -39,6 +40,10 @@ export function connectRecipes(styleField) {
         <input id="ca-recipe-name" aria-label="Look name" placeholder="Look name" maxlength="60" autocomplete="off" required>
         <button class="ca-secondary" id="ca-recipe-save" type="submit">Save look</button>
       </form>
+      <div class="ca-look-actions">
+        <button class="ca-secondary" type="button" id="ca-share-look">Share current look</button>
+        <button class="ca-secondary" type="button" id="ca-import-look">Import look</button>
+      </div>
       <div id="ca-recipe-list"></div>
       <p role="status" class="ca-help"></p>
     </div>`;
@@ -72,6 +77,16 @@ export function connectRecipes(styleField) {
         status.textContent = "Could not apply this look.";
       }
     };
+    const actions = document.createElement("div");
+    actions.className = "ca-look-actions";
+    const share = document.createElement("button");
+    share.type = "button";
+    share.className = "ca-secondary";
+    share.textContent = "Share";
+    share.setAttribute("aria-label", `Share ${name}`);
+    share.onclick = () => shareLook(recipe);
+    actions.append(share);
+    tile.append(actions);
     if (key.startsWith(PREFIX)) {
       const remove = document.createElement("button");
       remove.type = "button";
@@ -89,7 +104,7 @@ export function connectRecipes(styleField) {
           status.textContent = "Could not remove this look.";
         }
       };
-      tile.append(remove);
+      actions.append(remove);
     }
     return tile;
   }
@@ -132,27 +147,39 @@ export function connectRecipes(styleField) {
     status.textContent = damaged ? "Some looks could not be read." : "";
   }
 
-  fieldset.querySelector("form").onsubmit = event => {
-    event.preventDefault();
+  function save(input, feedback, recipe) {
     const name = input.value.trim().normalize("NFC"), key = PREFIX + name;
     if (!name) {
-      status.textContent = "Enter a look name.";
+      feedback.textContent = "Enter a look name.";
       return input.focus();
     }
     try {
       if (localStorage.getItem(key) !== null) {
-        status.textContent = "That name is taken. Choose another.";
+        feedback.textContent = "That name is taken. Choose another.";
         return input.select();
       }
-      localStorage.setItem(key, libraryRecipe("editor"));
+      localStorage.setItem(key, recipe ?? libraryRecipe("editor"));
       refresh();
       input.value = "";
       status.textContent = `Saved “${name}”.`;
+      if (recipe) return true;
       [...list.querySelectorAll(".ca-look")].find(button => button.value === key)?.focus();
     } catch {
-      status.textContent = "Could not save. Check browser storage and try again.";
+      feedback.textContent = "Could not save. Check browser storage and try again.";
+    }
+  }
+  fieldset.querySelector("form").onsubmit = event => {
+    event.preventDefault();
+    save(input, status);
+  };
+  fieldset.querySelector("#ca-share-look").onclick = () => {
+    try {
+      shareLook(libraryRecipe("editor"));
+    } catch {
+      status.textContent = "Could not share this look.";
     }
   };
+  connectLookImport(fieldset.querySelector("#ca-import-look"), applyRecipe, save);
   new MutationObserver(updatePreviews).observe(editor, {attributeFilter:["data-source", "data-recipe"]});
 
   const panel = document.getElementById("ca-panel");

@@ -648,3 +648,29 @@
 .crop-box [data-corner$=w] { left:-18px; }
 .crop-box [data-corner$=e] { right:-18px; }
 .crop-box button:is([data-corner=ne],[data-corner=sw]) { cursor:nesw-resize; }
+
+#ca-recipes .ca-look-actions { display:flex; flex-wrap:wrap; }
+#ca-recipes .ca-look-actions button { flex:1 0 auto; }
+#ca-recipes #ca-recipe-list .ca-look-actions button { border-top:0; padding-inline:5px; }
+#ca-look-dialog {
+  box-sizing:border-box; width:min(420px,94vw); max-height:90dvh; padding:16px;
+  color:var(--cream); background:var(--panel); border:1px solid var(--line);
+}
+#ca-look-dialog[open] { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; }
+#ca-look-dialog::backdrop { background:#080a0bcc; }
+#ca-look-dialog :is(header,form,div) { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+#ca-look-dialog header { justify-content:space-between; }
+#ca-look-dialog h2 { font-size:16px; margin:0; }
+#ca-look-dialog p { margin:0; color:var(--sage); }
+#ca-look-dialog p:empty { display:none; }
+#ca-look-dialog [role=status] { color:var(--amber); }
+#ca-look-dialog :is(input,button,a) { box-sizing:border-box; min-height:44px; padding:8px 10px; border:1px solid var(--line); }
+#ca-look-dialog input { min-width:0; flex:1 1 130px; background:var(--stage); font-size:16px; }
+#ca-look-dialog :is(button,a) { flex:none; display:grid; place-items:center; color:var(--cream); background:none; text-decoration:none; }
+#ca-look-dialog :is(button,a):hover { border-color:var(--cyan); }
+#ca-look-dialog button:enabled:not(.ca-secondary) { background:var(--amber); color:var(--stage); font-weight:600; }
+#ca-look-dialog figure { display:grid; place-items:center; margin:0; height:min(34dvh,260px); background:var(--stage); }
+#ca-look-dialog figure img { width:100%; height:100%; min-height:0; object-fit:contain; }
+#ca-look-dialog figure:not([data-drawn]) img, #ca-look-dialog figure[data-drawn] span,
+#ca-look-dialog figure[data-preview-error] span { display:none; }
+#ca-look-dialog figure[data-preview-error]::after { content:"Preview unavailable"; }

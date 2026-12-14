@@ -2,31 +2,54 @@ use super::{luma, neighbours, sample_tone, Charset, Mark, RgbaImage, Samples, Se
 
 // In units of 1/cols by 1/rows, each output cell has exactly width*height
 // area. Adjacent cells split boundary pixels without rounding either edge.
-pub(super) fn area_samples(img: &RgbaImage, cols: u32, rows: u32) -> Vec<[f32; 3]> {
+pub(super) fn area_samples(
+    img: &RgbaImage, cols: u32, rows: u32, measure: bool,
+) -> (Vec<[f32; 3]>, Option<Vec<[u8; 16]>>) {
     let (w, h) = (img.width() as u64, img.height() as u64);
     let (cols, rows) = (cols as u64, rows as u64);
-    let mut rgb = Vec::with_capacity(cols as usize * rows as usize);
+    let len = (cols * rows) as usize;
+    let mut rgb = Vec::with_capacity(len);
+    let mut contours = measure.then(|| Vec::with_capacity(len));
     let scale = 1.0 / (w as f32 * h as f32 * 255.0 * 255.0);
-    for cy in 0..rows {
+    let area = |cx: u64, cy: u64, nx: u64, ny: u64| {
         let (top, bottom) = (cy * h, (cy + 1) * h);
-        for cx in 0..cols {
-            let (left, right) = (cx * w, (cx + 1) * w);
-            let mut sum = [0u64; 3];
-            for y in top / rows..bottom.div_ceil(rows) {
-                let dy = bottom.min((y + 1) * rows) - top.max(y * rows);
-                for x in left / cols..right.div_ceil(cols) {
-                    let dx = right.min((x + 1) * cols) - left.max(x * cols);
-                    let p = img.get_pixel(x as u32, y as u32);
-                    let weight = dx * dy * p[3] as u64;
-                    for c in 0..3 {
-                        sum[c] += p[c] as u64 * weight;
-                    }
+        let (left, right) = (cx * w, (cx + 1) * w);
+        let mut sum = [0u64; 3];
+        for y in top / ny..bottom.div_ceil(ny) {
+            let dy = bottom.min((y + 1) * ny) - top.max(y * ny);
+            for x in left / nx..right.div_ceil(nx) {
+                let dx = right.min((x + 1) * nx) - left.max(x * nx);
+                let p = img.get_pixel(x as u32, y as u32);
+                let weight = dx * dy * p[3] as u64;
+                for c in 0..3 {
+                    sum[c] += p[c] as u64 * weight;
                 }
             }
+        }
+        sum
+    };
+    for cy in 0..rows {
+        for cx in 0..cols {
+            // Integrate the same footprints as the font templates. A point
+            // sample can entirely miss a thin line or alias fabric into one.
+            let sum = if let Some(patches) = &mut contours {
+                let mut total = [0u64; 3];
+                patches.push(std::array::from_fn(|i| {
+                    let sub = area(4 * cx + i as u64 % 4, 4 * cy + i as u64 / 4, 4 * cols, 4 * rows);
+                    for c in 0..3 {
+                        total[c] += sub[c];
+                    }
+                    (luma(sub.map(|v| v as f32 * scale)) * 255.).round() as u8
+                }));
+                // The finer coordinate system multiplies both axes by four.
+                total.map(|v| v / 16)
+            } else {
+                area(cx, cy, cols, rows)
+            };
             rgb.push(sum.map(|v| v as f32 * scale));
         }
     }
-    rgb
+    (rgb, contours)
 }
 
 // Approximate increasing ink area in the bundled Noto Sans Mono face.
@@ -124,6 +147,63 @@ mod tests {
 
     fn web(img: &RgbaImage, s: &Settings) -> Vec<Cell> {
         convert_samples(&sample_grid(img, s, true), s).2
+    }
+
+    #[test]
+    fn selected_character_presets_follow_equal_tone_diagonals() {
+        let image = RgbaImage::from_fn(64, 64, |x, y| {
+            let col = if x < 32 { 3 - x % 4 } else { x % 4 };
+            grey(if col == (y / 2) % 4 { 255 } else { 0 })
+        });
+        for style in [Style::Terminal, Style::AmberCrt] {
+            let mut s = style.settings(16);
+            let grid = sample_grid(&image, &s, true);
+            let cells = convert_samples(&grid, &s).2;
+            assert_eq!(grid.rgb[3], grid.rgb[12]);
+            assert_eq!((cells[3].ch, cells[12].ch), ('/', '\\'));
+            s.custom_ramp = GlyphRamp::parse("AB");
+            assert!(convert_samples(&grid, &s).2.iter().all(|c| c.ch == 'A'));
+            s.custom_ramp = None;
+            s.dither = crate::ascii::Dither::Off;
+            let fixed = convert_samples(&grid, &s).2;
+            assert_eq!(fixed[3].ch, fixed[12].ch);
+            let native = sample_grid(&image, &style.settings(16), false);
+            assert!(native.contours.is_none());
+            let fixed = convert_samples(&native, &style.settings(16)).2;
+            assert_eq!(fixed[3].ch, fixed[12].ch);
+        }
+    }
+
+    #[test]
+    fn subcell_integration_preserves_colour_and_rejects_aliased_stripes() {
+        let image = RgbaImage::from_fn(137, 97, |x, y| {
+            Rgba([x as u8, y as u8, 120, ((x + 5*y) % 256) as u8])
+        });
+        let coarse = super::area_samples(&image, 16, 8, false);
+        let measured = super::area_samples(&image, 16, 8, true);
+        assert_eq!(coarse.0, measured.0);
+        let stripes = RgbaImage::from_fn(128, 64, |x, _| grey(if x % 2 == 0 { 255 } else { 0 }));
+        let (_, patches) = super::area_samples(&stripes, 16, 8, true);
+        assert!(patches.unwrap().iter().all(|p| p.iter().all(|&v| v == p[0])));
+    }
+
+    #[test]
+    fn selected_terminal_preserves_an_isolated_glint_on_a_quiet_field() {
+        let s = Style::Terminal.settings(16);
+        let mut image = RgbaImage::from_pixel(64, 64, grey(11));
+        // The bright region establishes a subject, away from the glint.
+        for y in 16..48 {
+            for x in 32..48 {
+                image.put_pixel(x, y, grey(180));
+            }
+        }
+        for y in 24..26 {
+            image.put_pixel(12, y, grey(255));
+        }
+        let cells = web(&image, &s);
+        assert_eq!(cells[0].ch, ' ');
+        assert_ne!(cells[3 * 16 + 3].ch, ' ');
+        assert_ne!(cells[3 * 16 + 8].ch, ' ');
     }
 
     #[test]

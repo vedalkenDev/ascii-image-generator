@@ -3,8 +3,40 @@ use super::{luma, neighbours, Dither, Look, Samples, Settings, Tone};
 
 pub(super) struct Direction<'a> {
     subject: Option<&'a super::adaptive::Map>,
+    profile: Profile,
     medium: Look,
     paper: Option<[f32; 3]>,
+}
+
+// Horizontal and vertical gains act on narrow features across each axis.
+// Bias moves the midtones, leaving solid ink and bare paper fixed.
+struct Profile {
+    across: f32,
+    down: f32,
+    bias: f32,
+    quiet: f32,
+}
+
+impl Profile {
+    fn for_look(look: Look) -> Self {
+        let (across, down, bias, quiet) = match look {
+            Look::Blocks => (0.18, 0.18, 0.00, 0.08),
+            Look::Visor => (0.12, 0.12, -0.12, 0.06),
+            Look::Ansi => (0.24, 0.18, 0.12, 0.14),
+            Look::Crt => (0.16, 0.28, -0.10, 0.12),
+            Look::Dither => (0.38, 0.38, 0.00, 0.10),
+            Look::Hatch => (0.42, 0.12, -0.16, 0.12),
+            // Carry strokes on the skipped rows into the visible scanlines.
+            Look::Scan => (0.28, -0.55, 0.24, 0.08),
+            Look::Stipple => (0.30, 0.30, -0.22, 0.06),
+        };
+        Self {
+            across,
+            down,
+            bias,
+            quiet,
+        }
+    }
 }
 
 impl<'a> Direction<'a> {
@@ -23,59 +55,86 @@ impl<'a> Direction<'a> {
         }
         Some(Self {
             subject: grid.map.as_deref().filter(|_| s.adaptive),
+            profile: Profile::for_look(s.look),
             medium: s.look,
             paper: backdrop(grid),
         })
     }
 
+    pub(super) fn screen(&self, x: u32, y: u32, density: f32) -> Option<char> {
+        let threshold = match self.medium {
+            // Grow one connected dot per tile. The manual Bayer option
+            // keeps its dispersed screen.
+            Look::Dither => {
+                const RANK: [[u8; 4]; 4] =
+                    [[12, 5, 6, 13], [4, 0, 1, 7], [11, 3, 2, 8], [15, 10, 9, 14]];
+                (RANK[y as usize % 4][x as usize % 4] as f32 + 0.5) / 16.
+            }
+            // Lay down parallel diagonals first, then cross the gaps.
+            // The two directions visit all 25 phase pairs once per tile.
+            Look::Hatch => {
+                let along = (x + y) % 5;
+                let across = (x + 5 - y % 5) % 5;
+                let rank = if along < 2 {
+                    5 * along + across
+                } else {
+                    10 + 3 * across + along - 2
+                };
+                (rank as f32 + 0.5) / 25.
+            }
+            Look::Blocks if density == 0. => return Some(' '),
+            _ => return None,
+        };
+        Some(if density > threshold { '█' } else { ' ' })
+    }
+
     pub(super) fn density(&self, grid: &Samples, values: &[Tone], i: usize, step: f32) -> f32 {
-        if step <= 0.0 || step >= 1.0 {
-            return step;
-        }
         let cols = grid.cols as usize;
         let [left, right, up, down] = neighbours(values, i, cols);
         let centre = values[i].1;
         let horizontal = centre - (left + right) * 0.5;
         let vertical = centre - (up + down) * 0.5;
-        let feature = (horizontal + vertical) * 0.5;
         let span = left.max(right).max(up).max(down).max(centre)
             - left.min(right).min(up).min(down).min(centre);
-        // Emphasise narrow light and dark forms. The broad side of a
-        // silhouette needs less ink variation than a fine stroke.
-        let accent = feature.clamp(-0.12, 0.12);
-        let change = match self.medium {
-            Look::Blocks => 0.32 * accent,
-            Look::Visor => 0.19 * accent * (1.0 - (2.0 * step - 1.0).abs()),
-            Look::Ansi => 0.26 * accent,
-            Look::Crt => 0.24 * accent + 0.035 * step * (1.0 - step),
-            Look::Dither => 0.55 * accent,
-            Look::Hatch => 0.34 * (horizontal - vertical * 0.25).clamp(-0.15, 0.15),
-            // The intervening rows are blank, so carry fine horizontal
-            // strokes into the nearest visible scanline.
-            Look::Scan => 0.25 * horizontal.clamp(-0.15, 0.15) - 0.24 * vertical,
-            Look::Stipple => 0.38 * accent - 0.04 * (0.5 - step).max(0.0),
+        let p = &self.profile;
+        let vertical = if self.medium == Look::Scan {
+            vertical
+        } else {
+            vertical.clamp(-0.16, 0.16)
         };
-        let mut density = (step + change).clamp(0.0, 1.0);
-        if span < 0.09 {
-            if let Some(paper) = self.paper {
-                let distance = distance(grid.rgb[i], paper);
-                if distance < 0.07 {
-                    let quiet = (1.0 - distance / 0.07) * (1.0 - span / 0.09);
-                    let u = ((i % cols) as f32 + 0.5) / grid.cols as f32;
-                    let v = ((i / cols) as f32 + 0.5) / grid.rows as f32;
-                    let protected = self
-                        .subject
-                        .and_then(|m| m.weight(u, v))
-                        .unwrap_or(0.0)
-                        .min(1.0);
-                    // Keep a bright paper field bright. Deep neutral fields
-                    // can fall all the way to a space between strokes.
-                    let reserve = (1.0 - luma(paper) * 2.0).clamp(0.0, 1.0);
-                    density *= 1.0 - quiet * (1.0 - protected) * reserve;
-                }
-            }
+        let detail = p.across * horizontal.clamp(-0.16, 0.16) + p.down * vertical;
+        let density = (step + detail + p.bias * step * (1. - step)).clamp(0., 1.);
+        // A weak average can hide an eye glint or a single backlit hair.
+        // Preserve local structure before deciding how much paper to expose.
+        if span >= 0.10 {
+            return density;
         }
-        density
+        let structured = || {
+            grid.contours.as_ref().is_some_and(|patches| {
+                let patch = &patches[i];
+                patch.iter().max().unwrap() - patch.iter().min().unwrap() >= 32
+            })
+        };
+        let raw = grid.rgb[i];
+        let peak = raw.into_iter().fold(0., f32::max);
+        let shadow = ((p.quiet - peak) / (p.quiet * 0.65)).clamp(0., 1.);
+        let field = self.paper.map_or(0., |paper| {
+            // Reserve empty paper for dark, near-identical border colours.
+            let similar = ((0.075 - distance(raw, paper)) / 0.055).clamp(0., 1.);
+            similar * ((0.5 - luma(paper)) / 0.25).clamp(0., 1.)
+        });
+        let quiet = field.max(shadow) * ((0.10 - span) / 0.075).clamp(0., 1.);
+        if quiet <= 0. || structured() {
+            return density;
+        }
+        let u = ((i % cols) as f32 + 0.5) / grid.cols as f32;
+        let v = ((i / cols) as f32 + 0.5) / grid.rows as f32;
+        let protected = self
+            .subject
+            .and_then(|m| m.weight(u, v))
+            .unwrap_or(0.)
+            .min(1.);
+        density * (1. - quiet * (1. - protected))
     }
 }
 
@@ -127,6 +186,55 @@ mod tests {
     use crate::ascii::{convert_samples, sample_grid, GlyphRamp};
     use crate::style::Style;
     use image::{Rgba, RgbaImage};
+
+    #[test]
+    fn newsprint_clusters_dots_and_manual_bayer_disperses_them() {
+        let img = RgbaImage::from_pixel(16, 16, Rgba([64, 64, 64, 255]));
+        let mut s = Style::Newsprint.settings(16);
+        let grid = sample_grid(&img, &s, true);
+        let cells = convert_samples(&grid, &s).2;
+        for y in 0..4 {
+            for x in 0..4 {
+                assert_eq!(
+                    cells[y * 16 + x].ch == '█',
+                    (1..=2).contains(&x) && (1..=2).contains(&y)
+                );
+            }
+        }
+        s.dither = Dither::Bayer;
+        let manual = convert_samples(&grid, &s).2;
+        assert_eq!(manual[0].ch, '█');
+        assert_eq!(manual[17].ch, ' ');
+    }
+
+    #[test]
+    fn hatch_crosses_the_first_diagonals_as_ink_builds() {
+        let s = Style::Hatch.settings(20);
+        let render = |v| {
+            let img = RgbaImage::from_pixel(20, 20, Rgba([v, v, v, 255]));
+            convert_samples(&sample_grid(&img, &s, true), &s).2
+        };
+        let light = render(64);
+        let dense = render(160);
+        for y in 0..5 {
+            assert_eq!(light[y * 20 + (5 - y) % 5].ch, '█');
+            assert_eq!(dense[y * 20 + y].ch, '█');
+        }
+        assert_eq!(light[21].ch, ' ');
+    }
+
+    #[test]
+    fn scan_retains_an_isolated_line_on_a_skipped_row() {
+        let img = RgbaImage::from_fn(16, 16, |_, y| {
+            let v = if y == 5 { 255 } else { 0 };
+            Rgba([v, v, v, 255])
+        });
+        let s = Style::Scan.settings(16);
+        let cells = convert_samples(&sample_grid(&img, &s, true), &s).2;
+        assert_eq!(cells[2 * 16].ch, ' ');
+        assert_ne!(cells[4 * 16].ch, ' ');
+        assert_eq!(cells[5 * 16].ch, ' ');
+    }
 
     #[test]
     fn leaves_a_swatch_alone_but_opens_space_around_a_silhouette() {

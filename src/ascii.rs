@@ -413,6 +413,7 @@ pub struct Samples {
     pub rows: u32,
     pub rgb: Vec<[f32; 3]>,
     web: bool,
+    contours: Option<Vec<[u8; 16]>>,
     map: Option<std::sync::Arc<adaptive::Map>>,
     levels: std::cell::OnceCell<Option<(f32, f32)>>,
     prepared: std::cell::RefCell<Option<(ToneKey, Vec<Tone>)>>,
@@ -434,7 +435,7 @@ struct ToneKey {
 
 impl Samples {
     fn new(cols: u32, rows: u32, rgb: Vec<[f32; 3]>) -> Self {
-        Self { cols, rows, rgb, web: false, map: None, levels: Default::default(), prepared: Default::default() }
+        Self { cols, rows, rgb, web: false, contours: None, map: None, levels: Default::default(), prepared: Default::default() }
     }
 
     // One scratch buffer per sampling grid. Palette edits and changes to
@@ -593,7 +594,7 @@ impl SampleCache {
         if self.grids[1 - slot].as_ref().is_some_and(|g| g.cols * g.rows + cols * rows > MAX_CELLS) {
             self.grids[1 - slot] = None;
         }
-        let grid = self.grids[slot].get_or_insert_with(|| sample_at(img, cols, rows, web));
+        let grid = self.grids[slot].get_or_insert_with(|| sample_at(img, cols, rows, web, s.mark));
         if web && s.adaptive && grid.map.is_none() {
             grid.map = Some(self.map.get_or_insert_with(|| adaptive::Map::new(img).into()).clone());
         }
@@ -607,16 +608,19 @@ pub fn sample_image(img: &RgbaImage, s: &Settings) -> Samples {
 
 fn sample_grid(img: &RgbaImage, s: &Settings, web: bool) -> Samples {
     let (cols, rows) = sample_size(img, s);
-    let mut grid = sample_at(img, cols, rows, web);
+    let mut grid = sample_at(img, cols, rows, web, s.mark);
     if web && s.adaptive {
         grid.map = Some(adaptive::Map::new(img).into());
     }
     grid
 }
 
-fn sample_at(img: &RgbaImage, cols: u32, rows: u32, web: bool) -> Samples {
+fn sample_at(img: &RgbaImage, cols: u32, rows: u32, web: bool, mark: Mark) -> Samples {
     if web {
-        let mut grid = Samples::new(cols, rows, photo::area_samples(img, cols, rows));
+        let measure = mark == Mark::Chars && img.width() >= 2 * cols && img.height() >= 2 * rows;
+        let (rgb, contours) = photo::area_samples(img, cols, rows, measure);
+        let mut grid = Samples::new(cols, rows, rgb);
+        grid.contours = contours;
         grid.web = true;
         return grid;
     }
@@ -670,10 +674,9 @@ fn tangent([left, right, up, down]: [f32; 4]) -> Option<char> {
 
 pub fn convert_samples(samples: &Samples, s: &Settings) -> (u32, u32, Vec<Cell>) {
     let map = samples.map.as_deref().filter(|_| s.adaptive);
+    let manual_direction = s.directional;
     let resolved = map.map(|m| m.settings(*s));
     let s = resolved.as_ref().unwrap_or(s);
-    let shapes = map.filter(|_| s.mark == Mark::Chars && s.charset == Charset::Alphanumeric
-        && s.custom_ramp.is_none() && s.dither == Dither::Default);
     let custom = s.custom_ramp.as_ref().map(|r| r.text().chars().collect::<Vec<_>>());
     let ramp = custom.as_deref().unwrap_or_else(|| {
         if samples.web && s.auto_levels && s.mark == Mark::Chars && s.dither == Dither::Default {
@@ -696,6 +699,9 @@ pub fn convert_samples(samples: &Samples, s: &Settings) -> (u32, u32, Vec<Cell>)
     let cols = samples.cols as usize;
     let source_steps = s.mark == Mark::Cells && s.shade_cells && s.color_kind == ColorKind::Source && s.color && !s.invert;
     let direction = direction::Direction::new(samples, s);
+    let match_shapes = direction.is_some() && !manual_direction && s.mark == Mark::Chars
+        && s.charset != Charset::Blocks;
+    let contours = samples.contours.as_deref().filter(|_| match_shapes);
     let tone = |i: usize| {
         let (rgb, yv) = prepared[i];
         // Saturated colours would nearly disappear under luma-only shading.
@@ -728,26 +734,29 @@ pub fn convert_samples(samples: &Samples, s: &Settings) -> (u32, u32, Vec<Cell>)
         } else if explicit || dots {
             let offset = if s.dither == Dither::Bayer { 7.5 / 16.0 - bayer4(x, y) } else { 0.0 };
             glyph_ramp[(step * steps + offset).round().clamp(0.0, steps) as usize]
+        } else if let Some(mark) = direction.as_ref().and_then(|d| d.screen(x, y, step)) {
+            mark
         } else {
             let step = if s.mark == Mark::Cells && s.shade_cells && s.look != Look::Visor {
                 step + (bayer4(x, y) - 7.5 / 16.0) / glyph_ramp.len() as f32
             } else { step };
             glyph(s, glyph_ramp, x, y, step)
         };
-        let ch = if let Some(map) = shapes {
-            map.glyph(x, y, samples.cols, samples.rows, ch, s.invert)
-        } else { ch };
         let ch = if s.directional {
             tangent(neighbours(&prepared, i, cols))
                 .filter(|c| custom.is_none() || ramp.contains(c))
                 .unwrap_or(ch)
         } else { ch };
+        let ch = match contours {
+            Some(patches) if s.charset == Charset::Punctuation => shape::punctuation(&patches[i], ch),
+            Some(patches) => shape::matched(&patches[i], ch),
+            None if match_shapes && !s.directional => shape::ridge(&prepared, i, cols, ch),
+            None => ch,
+        };
         out.push(Cell { ch, color: shaded_color(s, rgb, yv, ch) });
     }
-    if let Some(map) = shapes.filter(|m| m.has_contours(samples.cols, samples.rows)) {
-        shape::refine(&mut out, cols, &prepared, |i| {
-            map.patch((i % cols) as u32, (i / cols) as u32, samples.cols, samples.rows, s.invert)
-        });
+    if let Some(patches) = contours.filter(|_| s.charset == Charset::Alphanumeric) {
+        shape::refine(&mut out, cols, &prepared, |i| patches[i]);
     }
     if direction.is_some() && s.mark == Mark::Chars && !s.directional
         && matches!(s.charset, Charset::Alphanumeric | Charset::Punctuation) {

@@ -140,3 +140,70 @@ for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
 }
 window.addEventListener("blur", () => fingers.clear());
 document.addEventListener("visibilitychange", () => fingers.clear());
+
+// A modal layer keeps placement separate from hold, drag, pinch and wheel.
+document.addEventListener("click", event => {
+  if (event.target.id !== "ca-pick-focus" || editor.disabled || !editor.dataset.source) return;
+  document.getElementById("ca-options").hidePopover();
+  const field = document.getElementById("ca-place-focus");
+  const dialog = document.createElement("dialog");
+  dialog.id = "ca-focus-picker";
+  dialog.setAttribute("aria-label", "Pick a focus point on the image");
+  dialog.innerHTML = '<div class="ca-focus-area"><i></i></div>' +
+    '<form method="dialog">Pick a focus point <button autofocus>Cancel</button></form>';
+  document.body.append(dialog);
+  const area = dialog.querySelector(".ca-focus-area");
+  const guide = area.firstElementChild;
+  let image, start;
+
+  function mark(x, y) {
+    guide.style.left = x + "px";
+    guide.style.top = y + "px";
+  }
+  function layout() {
+    if (!field.dataset.bounds) return;
+    const [x, y, w, h, left, top, width, height] = field.dataset.bounds.split(",").map(Number);
+    const box = canvas.getBoundingClientRect();
+    const sx = box.width / canvas.width, sy = box.height / canvas.height;
+    image = new DOMRect(box.left + x * sx, box.top + y * sy, w * sx, h * sy);
+    Object.assign(area.style, {
+      left:box.left + left * sx + "px", top:box.top + top * sy + "px",
+      width:width * sx + "px", height:height * sy + "px"
+    });
+    mark((x - left + w * document.getElementById("ca-focus-x").valueAsNumber) * sx,
+      (y - top + h * document.getElementById("ca-focus-y").valueAsNumber) * sy);
+  }
+  const bounds = new MutationObserver(records => {
+    if (records.some(record => record.target === editor)) dialog.close();
+    else layout();
+  });
+  bounds.observe(editor, {attributes:true, attributeFilter:["data-source", "disabled"]});
+  bounds.observe(field, {attributes:true, attributeFilter:["data-bounds"]});
+  const resize = new ResizeObserver(layout);
+  resize.observe(canvas);
+  dialog.addEventListener("close", () => {
+    bounds.disconnect();
+    resize.disconnect();
+    dialog.remove();
+  });
+  dialog.addEventListener("pointerdown", e => {
+    start = e.target === area && e.isPrimary && e.button === 0 ? e : null;
+    if (start) mark(e.offsetX, e.offsetY);
+  });
+  area.addEventListener("pointermove", e => {
+    if (start && Math.hypot(e.clientX - start.clientX, e.clientY - start.clientY) > 8) start = null;
+    if (e.isPrimary) mark(e.offsetX, e.offsetY);
+  });
+  dialog.addEventListener("pointercancel", () => { start = null; });
+  area.addEventListener("click", e => {
+    if (!start || Math.hypot(e.clientX - start.clientX, e.clientY - start.clientY) > 8) return;
+    start = null;
+    const x = (e.clientX - image.left) / image.width;
+    const y = (e.clientY - image.top) / image.height;
+    field.value = [x.toFixed(2), y.toFixed(2)].join(",");
+    field.dispatchEvent(new Event("change", {bubbles:true}));
+    dialog.close();
+  });
+  dialog.showModal();
+  layout();
+});

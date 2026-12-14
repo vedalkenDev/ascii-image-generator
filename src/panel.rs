@@ -506,6 +506,7 @@ pub enum Command {
     Columns(u32),
     AutoDetail,
     Dial(Dial, f32),
+    PlaceFocus { x: f32, y: f32 },
     Switch(Switch, bool),
     Duo(Duo, [u8; 3]),
     ShowAdvanced(bool),
@@ -619,6 +620,12 @@ impl App {
             Command::Columns(cols) => {
                 self.auto_detail = false;
                 self.settings.cols = cols.clamp(*COLUMNS.start(), *COLUMNS.end());
+            }
+            Command::PlaceFocus { x, y } => {
+                let focus = &mut self.settings.focus;
+                focus.x = x;
+                focus.y = y;
+                if focus.strength == 0.0 { focus.strength = 0.5; }
             }
             Command::Dial(dial, v) if offers(&self.settings, Tune::Dial(dial)) && v.is_finite() => {
                 let range = dial.range(self.settings.look);
@@ -913,6 +920,11 @@ pub fn parse(name: &str, value: &str) -> Option<Command> {
     };
     let command = match name {
         "original" => Command::Original(flag()?),
+        "place-focus" => {
+            let (x, y) = value.split_once(',')?;
+            let coordinate = |s: &str| s.parse::<f32>().ok().filter(|v| (0.0..=1.0).contains(v));
+            Command::PlaceFocus { x: coordinate(x)?, y: coordinate(y)? }
+        }
         "inspect" => {
             let mut parts = value.split(',');
             let mut motion = [0.0_f32; 5];
@@ -1211,6 +1223,7 @@ pub fn panel_markup() -> String {
          <button name=\"zoom\" value=\"in\" aria-label=\"Zoom in\">+</button>\
          </div></div>\
          <input type=\"hidden\" name=\"gesture\" id=\"ca-gesture\">\
+         <input type=\"hidden\" name=\"place-focus\" id=\"ca-place-focus\">\
          <input type=\"hidden\" name=\"inspect\" id=\"ca-inspect\">\
          <input type=\"hidden\" name=\"original\" id=\"ca-source\">\
          <div class=\"ca-drawer ca-options\" id=\"ca-options\" popover aria-labelledby=\"ca-options-title\">\
@@ -1243,7 +1256,7 @@ pub fn panel_markup() -> String {
              </div></details>\
            {knob}{edge}\
            <details class=\"ca-advanced\" id=\"ca-focus-controls\"><summary>Focus<span id=\"ca-focus-state\"></span></summary>\
-             <div>{focus}</div></details>\
+             <div><button type=\"button\" class=\"ca-link\" id=\"ca-pick-focus\" aria-haspopup=\"dialog\">Pick on image</button>{focus}</div></details>\
            <h3>Colour</h3>\
            <fieldset class=\"ca-group\"><legend>Palette</legend>\
              <div class=\"ca-seg ca-wrap\">{colours}</div></fieldset>\
@@ -1308,6 +1321,23 @@ mod tests {
     /// Everything the page is given: the header's actions and the panel.
     fn markup() -> String {
         head_markup() + &panel_markup()
+    }
+
+    #[test]
+    fn placing_focus_is_one_edit() {
+        let (mut app, ctx) = loaded();
+        let base = app.settings;
+        post(&mut app, &ctx, "place-focus", "0.8,0.1");
+        let focus = app.settings.focus;
+        assert_eq!((focus.x, focus.y, focus.strength), (0.8, 0.1, 0.5));
+        post(&mut app, &ctx, "undo", "");
+        assert!(app.settings == base);
+        post(&mut app, &ctx, "focus", "0.75");
+        post(&mut app, &ctx, "place-focus", "1,0");
+        assert_eq!(app.settings.focus.strength, 0.75);
+        for invalid in ["0", "1,0,1", "NaN,0", "-0.1,0", "0,1.1"] {
+            assert!(parse("place-focus", invalid).is_none());
+        }
     }
 
     #[test]

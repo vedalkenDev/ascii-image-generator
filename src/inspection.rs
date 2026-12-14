@@ -7,6 +7,8 @@ pub struct Inspection {
     offset: Vec2,
     center: Vec2,
     source: Option<egui::TextureHandle>,
+    #[cfg(target_arch = "wasm32")]
+    published: Option<(Rect, Rect)>,
 }
 
 impl Default for Inspection {
@@ -17,6 +19,8 @@ impl Default for Inspection {
             offset: Vec2::ZERO,
             center: Vec2::ZERO,
             source: None,
+            #[cfg(target_arch = "wasm32")]
+            published: None,
         }
     }
 }
@@ -86,6 +90,17 @@ impl App {
         view.offset = view.offset.clamp(-bound, bound);
         let rect = Rect::from_center_size(fit.center() + view.offset, size);
         ui.set_clip_rect(ui.clip_rect().intersect(avail));
+        #[cfg(target_arch = "wasm32")]
+        {
+            // Publish both the whole image and the visible portion in backing pixels.
+            let scale = ui.ctx().pixels_per_point();
+            let pixels = |r: Rect| Rect::from_min_max(r.min * scale, r.max * scale);
+            let bounds = (pixels(rect), pixels(rect.intersect(ui.clip_rect())));
+            if view.published != Some(bounds) {
+                crate::panel::web::artwork_bounds(bounds.0, bounds.1);
+                view.published = Some(bounds);
+            }
+        }
         if view.original {
             let img = self.source.as_ref().unwrap();
             let texture = view.source.get_or_insert_with(|| {

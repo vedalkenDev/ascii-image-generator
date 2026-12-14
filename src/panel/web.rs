@@ -243,6 +243,14 @@ pub fn insets() -> egui::Margin {
     }
 }
 
+pub fn artwork_bounds(image: egui::Rect, visible: egui::Rect) {
+    if let Some(field) = document().and_then(|doc| doc.get_element_by_id("ca-place-focus")) {
+        set_attr(&field, "data-bounds", &format!("{},{},{},{},{},{},{},{}",
+            image.left(), image.top(), image.width(), image.height(),
+            visible.left(), visible.top(), visible.width(), visible.height()));
+    }
+}
+
 /// Writes the app's current state into the page when it changed.
 pub fn sync(app: &App) {
     let view = View::of(app);

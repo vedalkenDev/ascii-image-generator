@@ -540,3 +540,57 @@
   #inbox-batch button { padding-inline:8px; }
   #inbox-selected { margin-right:auto; }
 }
+
+.ca-work:has(#the_canvas_id[inert]) #ca-pick-focus { display:none; }
+#ca-focus-picker {
+  position:fixed;
+  inset:0;
+  width:100%;
+  height:100%;
+  max-width:none;
+  max-height:none;
+  border:0;
+  margin:0;
+  padding:0;
+  overflow:hidden;
+  background:transparent;
+  touch-action:none;
+  user-select:none;
+}
+#ca-focus-picker::backdrop { background:transparent; }
+#ca-focus-picker form {
+  position:absolute;
+  top:env(safe-area-inset-top, 0px);
+  left:50%;
+  translate:-50% 0;
+  display:flex;
+  align-items:center;
+  gap:16px;
+  padding-left:14px;
+  background:var(--charcoal);
+  color:var(--cream);
+  white-space:nowrap;
+}
+#ca-focus-picker button {
+  min-height:44px;
+  padding:0 14px;
+  background:var(--cyan);
+  color:var(--stage);
+  border:0;
+}
+.ca-focus-area {
+  position:absolute;
+  cursor:crosshair;
+  overflow:hidden;
+  box-shadow:inset 0 0 0 1px var(--cyan), 0 0 0 100vmax #0006;
+}
+.ca-focus-area i {
+  position:absolute;
+  pointer-events:none;
+  translate:-50% -50%;
+  width:30px;
+  height:30px;
+  border:2px solid var(--cyan);
+  border-radius:50%;
+  box-shadow:0 0 0 1px #000, inset 0 0 0 1px #000;
+}

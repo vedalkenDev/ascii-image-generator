@@ -76,7 +76,19 @@
   #studio { border-left:0; border-top:1px solid var(--line); }
   .studio-scroll { padding:8px 12px; }
   #studio footer { padding:4px 8px; }
-  .ca-work:has(#studio #motion-tools) { grid-template-rows:minmax(0,1fr) auto auto auto min(48%,300px); }
+  /* History and zoom leave the row while finishing. Share their space across the four actions. */
+  .ca-work:has(#studio:not([hidden])) .ca-tools {
+    display:grid;
+    grid-template-columns:1fr 1fr 1.25fr 1.5fr;
+    padding-inline:0;
+    gap:0;
+  }
+  .ca-work:has(#studio:not([hidden])) .ca-tools button { width:100%; min-height:44px; }
+  .ca-work:has(#studio:not([hidden])) :is(#ca-crop,#ca-original) {
+    font-size:13px;
+    border-left:1px solid var(--line);
+  }
+  .ca-work:has(#studio #motion-tools) { grid-template-rows:minmax(0,1fr) auto auto auto min(52%,316px); }
   .ca-work:has(#studio:not([hidden])) :is(.ca-tools,.ca-dock,.ca-tune) { padding-block:0; }
 }
 @media(max-height:650px) {
@@ -446,6 +458,8 @@
 #studio #motion-tools p { margin:8px 0 12px; font-size:11px; }
 @media(max-width:840px) {
   #studio #motion-tools button { margin:0; }
+  #studio #motion-tools p { margin:5px 0 7px; }
+  #motion-tools section { margin-top:7px; padding-top:7px; }
   #studio #motion-tools :is(button,select) { min-height:44px; }
 }
 

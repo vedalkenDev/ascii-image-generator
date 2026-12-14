@@ -6,9 +6,91 @@ use super::{
     RgbaImage, Settings, Tone,
 };
 
+#[derive(Clone, Copy)]
+pub(super) enum Scene {
+    Silhouette,
+    OpenSky { sky: f32, span: f32, lift: f32 },
+    Landscape { black: f32, span: f32 },
+}
+
+impl Scene {
+    // Meter the same source locations at every detail level. The upper strip
+    // has to be both bright and quiet before it can become bare paper.
+    fn measure(gray: &[u8], width: usize, height: usize) -> Option<Self> {
+        let mut all = [0usize; 256];
+        let mut sky = [0usize; 256];
+        let mut n = 0;
+        let mut top = 0;
+        for y in (0..height).step_by(height.div_ceil(128)) {
+            for x in (0..width).step_by(width.div_ceil(128)) {
+                let value = gray[y * width + x] as usize;
+                all[value] += 1;
+                n += 1;
+                if y < height / 8 {
+                    sky[value] += 1;
+                    top += 1;
+                }
+            }
+        }
+        let percentile = |bins: &[usize; 256], rank: usize| {
+            let mut count = 0;
+            bins.iter()
+                .position(|v| {
+                    count += v;
+                    count > rank
+                })
+                .unwrap_or(255) as f32
+                / 255.
+        };
+        let low = percentile(&all, n / 50);
+        let high = percentile(&all, n * 49 / 50);
+        if high - low < 0.15 {
+            return None;
+        }
+        let sky_low = percentile(&sky, top / 10);
+        let median = percentile(&all, n / 2);
+        let black = low.min(0.42);
+        if sky_low > 0.65
+            && sky_low - median > 0.07
+            && percentile(&sky, top * 9 / 10) - sky_low < 0.16
+        {
+            let span = (sky_low - black).max(0.26);
+            // Dark forests need less ink than pale dunes under the same sky.
+            let mid = (sky_low - median) / span;
+            let lift = (2.4 * (0.5 - mid)).clamp(-0.72, 0.60);
+            Some(Self::OpenSky {
+                sky: sky_low,
+                span,
+                lift,
+            })
+        } else {
+            Some(Self::Landscape {
+                black,
+                span: high.max(0.82) - black,
+            })
+        }
+    }
+
+    pub(super) fn density(self, rgb: [f32; 3]) -> f32 {
+        let y = luma(rgb);
+        match self {
+            Self::Silhouette => (1.0 - y / 0.55).clamp(0.0, 1.0),
+            Self::OpenSky { sky, span, lift } => {
+                let t = ((sky - y) / span).clamp(0., 1.);
+                t + lift * t * (1. - t)
+            }
+            Self::Landscape { black, span } => {
+                // Open shadows without washing out cloud or rock highlights.
+                let t = ((y - black) / span).clamp(0., 1.);
+                t + 0.85 * t * (1. - t).powi(3)
+            }
+        }
+    }
+}
+
 pub(super) struct Map {
+    pub(super) scene: Option<Scene>,
     exposure: Exposure,
-    pub(super) silhouette: bool,
     landmarks: Option<Landmarks>,
     width: usize,
     height: usize,
@@ -91,8 +173,19 @@ impl Map {
                 let bright = gray.iter().filter(|&&v| v >= 140).count();
                 dark * 100 >= gray.len() && dark * 8 <= gray.len() && bright * 5 >= gray.len() * 3
             };
+        let scene = if silhouette {
+            Some(Scene::Silhouette)
+        } else if opaque
+            && width.min(height) >= 32
+            && people.is_none()
+            && matches!(exposure.subject, Subject::Scene | Subject::Structure)
+        {
+            Scene::measure(&gray, width, height)
+        } else {
+            None
+        };
         Self {
-            silhouette,
+            scene,
             landmarks,
             exposure,
             width,
@@ -215,6 +308,49 @@ mod tests {
     use super::*;
     use crate::ascii::{automatic_style, convert_samples, SampleCache};
     use image::Rgba;
+
+    #[test]
+    fn layered_ridges_leave_the_sky_empty_at_every_detail() {
+        let img = RgbaImage::from_fn(320, 200, |x, y| {
+            let value = match y + x / 20 {
+                0..=65 => 230 + (x % 4) as u8,
+                66..=110 => 165,
+                111..=155 => 105,
+                _ => 50,
+            };
+            Rgba([value, value, value, 255])
+        });
+        for cols in [60, 112, 320] {
+            let mut s = automatic_style(cols).1;
+            let grid = super::super::sample_grid(&img, &s, true);
+            let (w, h, cells) = convert_samples(&grid, &s);
+            let row = |pct: u32| ((h * pct / 100) * w + w / 2) as usize;
+            assert!(cells[..row(15)].iter().all(|cell| cell.ch == ' '));
+            assert!(cells[row(40)].color[0] < cells[row(62)].color[0]);
+            assert_ne!(cells[row(62)].ch, cells[row(90)].ch);
+            s.invert = true;
+            let reversed = convert_samples(&grid, &s).2;
+            assert!(reversed[row(15)].color[0] > reversed[row(90)].color[0]);
+            s.invert = false;
+            s.auto_levels = false;
+            assert_ne!(convert_samples(&grid, &s).2[row(15)].ch, ' ');
+        }
+    }
+
+    #[test]
+    fn dark_midtones_open_without_turning_black_into_fog() {
+        let img = RgbaImage::from_fn(128, 128, |x, _| {
+            let v = if x < 40 { 0 } else { x as u8 };
+            Rgba([v, v, v, 255])
+        });
+        let mut s = automatic_style(128).1;
+        let grid = super::super::sample_grid(&img, &s, true);
+        let auto = convert_samples(&grid, &s).2;
+        s.auto_levels = false;
+        let fixed = convert_samples(&grid, &s).2;
+        assert_eq!(auto[0].ch, ' ');
+        assert!(auto[70].color[0] > fixed[70].color[0]);
+    }
 
     #[test]
     fn dark_silhouette_prints_on_empty_paper_at_two_detail_levels() {

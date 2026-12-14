@@ -70,14 +70,27 @@ impl Screen {
         }
     }
 
-    pub(super) fn glyph(self, x: u32, y: u32, tone: f32) -> char {
+    // A large jump in ink area (notably Y to 5) can draw a false contour
+    // across a smooth slope. Ease into the new weight at the glyph boundary.
+    fn letter(tone: f32) -> (char, f32) {
+        const RAMP: &[u8] = b" .:~!?J7Y5PG#&B";
+        // Summed alpha in pixels at 160 px, Noto Sans Mono Regular.
+        const AREA: [f32; 15] = [
+            0., 358., 711., 922., 1578., 2089., 2104., 2471., 2496., 3256., 3404., 3760., 3927.,
+            4209., 4370.,
+        ];
+        let density = ((tone - 0.045) / 0.955).clamp(0., 1.).powf(0.85);
+        let position = density * (RAMP.len() - 1) as f32;
+        let i = position.round() as usize;
+        let lo = position.floor() as usize;
+        let hi = position.ceil() as usize;
+        let coverage = AREA[lo] + (AREA[hi] - AREA[lo]) * position.fract();
+        (RAMP[i] as char, coverage / AREA[i].max(1.))
+    }
+
+    pub(super) fn glyph(self, x: u32, y: u32, tone: f32) -> (char, f32) {
         let ink = match self {
-            Self::Type => {
-                // Ordered by the ink area of the bundled Noto Sans Mono glyphs.
-                const RAMP: &[u8] = b" .:~!?J7Y5PG#&B";
-                let density = ((tone - 0.045) / 0.955).clamp(0., 1.).powf(0.85);
-                return RAMP[(density * (RAMP.len() - 1) as f32).round() as usize] as char;
-            }
+            Self::Type => return Self::letter(tone),
             Self::Newsprint => {
                 // Build the 8×8 Bayer rank from the low three bits of each coordinate.
                 let mut rank = 0;
@@ -94,11 +107,7 @@ impl Screen {
                 y % 2 == 0 && tone > DASH[((x + y) % 8) as usize]
             }
         };
-        if ink {
-            '█'
-        } else {
-            ' '
-        }
+        (if ink { '█' } else { ' ' }, 1.)
     }
 }
 
@@ -207,6 +216,35 @@ mod tests {
     }
 
     #[test]
+    fn automatic_metering_preserves_the_source_hue_for_spectrum_mix() {
+        let img = RgbaImage::from_fn(128, 64, |x, _| Rgba([x as u8 * 2, 32, 8, 255]));
+        let mut s = automatic_style(64).1;
+        s.color_kind = ColorKind::Visor;
+        s.spectrum_mix = 1.0;
+        let grid = sample_grid(&img, &s, true);
+        let cells = convert_samples(&grid, &s).2;
+        let [red, green, blue] = cells[56].color;
+        assert!(red > green && green > blue);
+    }
+
+    #[test]
+    fn a_smooth_tone_crossing_from_y_to_five_has_no_ink_jump() {
+        let mut previous: Option<(char, f32)> = None;
+        for i in 0..=1000 {
+            let (glyph, balance) = Screen::letter(i as f32 / 1000.);
+            if let Some(('Y', weight)) = previous {
+                if glyph == '5' {
+                    let jump = (3256.0_f32 * balance - 2496.0_f32 * weight).abs();
+                    assert!(jump < 20.0);
+                    return;
+                }
+            }
+            previous = Some((glyph, balance));
+        }
+        panic!("missing glyph transition");
+    }
+
+    #[test]
     fn flat_tones_repeat_aligned_letters_in_one_ink() {
         let img = RgbaImage::from_pixel(80, 48, Rgba([128, 128, 128, 255]));
         for s in [automatic_style(32).1, Style::Terminal.settings(32)] {
@@ -233,7 +271,9 @@ mod tests {
         let cells = convert_samples(&grid, &s).2;
         let row = &cells[..256];
         assert!(row.windows(2).all(|w| w[0].color[0] <= w[1].color[0]));
-        assert!(row.windows(2).any(|w| w[0].ch == w[1].ch && w[0].ch != ' ' && w[0].color != w[1].color));
+        assert!(row
+            .windows(2)
+            .any(|w| w[0].ch == w[1].ch && w[0].ch != ' ' && w[0].color != w[1].color));
         assert!(row[60].color[0] < 70 && row[180].color[0] > 220);
     }
 

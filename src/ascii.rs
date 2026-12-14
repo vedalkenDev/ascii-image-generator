@@ -463,13 +463,14 @@ impl Samples {
             let mut cache = self.prepared.borrow_mut();
             let mut values = cache.take().map(|(_, v)| v).unwrap_or_default();
             values.clear();
-            let silhouette = key.print_screen && s.adaptive && s.auto_levels
-                && s.mark == Mark::Chars && self.map.as_ref().is_some_and(|map| map.silhouette);
-            if silhouette {
-                // Meter dark shapes against a light field before applying the user's controls.
+            let scene = self.map.as_ref().and_then(|map| map.scene)
+                .filter(|_| key.print_screen && s.adaptive && s.auto_levels && s.mark == Mark::Chars);
+            if let Some(scene) = scene {
                 values.extend(self.rgb.iter().enumerate().map(|(i, &rgb)| {
-                    let density = (1.0 - luma(rgb) / 0.55).clamp(0.0, 1.0);
-                    sample_tone([density; 3], s, None, i)
+                    let density = scene.density(rgb);
+                    // Density controls the letters. Spectrum mix still needs the photograph.
+                    let tone = sample_tone([density; 3], s, None, i).1;
+                    (adjust_tone(enhance(rgb, s), s), tone)
                 }));
             } else if key.print_screen {
                 // A strong ink already brightens the print. Keep the darkest and
@@ -481,7 +482,7 @@ impl Samples {
             } else {
                 values.extend(self.rgb.iter().enumerate().map(|(i, &rgb)| sample_tone(rgb, s, levels, i)));
             }
-            if !silhouette && s.adaptive && s.focus.strength == 0.0 {
+            if scene.is_none() && s.adaptive && s.focus.strength == 0.0 {
                 if let Some(map) = &self.map {
                     map.distribute(&mut values, self.cols, self.rows, s.invert);
                     if automatic_ink {
@@ -704,6 +705,11 @@ pub fn convert_samples(samples: &Samples, s: &Settings) -> (u32, u32, Vec<Cell>)
     let screen = Screen::select(samples, s);
     let ink = screen.and_then(|screen| screen.ink(s));
     let shade_type = screen == Some(Screen::Type) && s.adaptive && ink.is_some();
+    let ink_balance = match map.and_then(|m| m.scene) {
+        Some(adaptive::Scene::Landscape { .. } | adaptive::Scene::OpenSky { .. }) if s.auto_levels => 1.0,
+        // Fade the correction out as portrait letters become small.
+        _ => ((128.0 - samples.cols as f32) / 48.0).clamp(0.0, 1.0),
+    };
     let paper = screen.and_then(|screen| screen.paper(s));
     let manual_direction = s.directional;
     let resolved = map.filter(|_| screen.is_none()).map(|m| m.settings(*s));
@@ -779,7 +785,7 @@ pub fn convert_samples(samples: &Samples, s: &Settings) -> (u32, u32, Vec<Cell>)
                 }
                 _ => step,
             };
-            let ch = screen.glyph(x, y, step);
+            let (ch, coverage) = screen.glyph(x, y, step);
             let color = match (screen, ink) {
                 (Screen::Type, Some(_)) if shade_type => {
                     // Adjacent letters can cover nearly identical areas. Preserve the
@@ -789,7 +795,9 @@ pub fn convert_samples(samples: &Samples, s: &Settings) -> (u32, u32, Vec<Cell>)
                     // would erase midtone features at ordinary viewing sizes.
                     let light = (step + (0.65 * detail).clamp(-0.12, 0.12) - 0.08) / 0.71;
                     let light = light.clamp(0.0, 1.0);
-                    [(255.0 * light * (1.0 + light * (1.0 - light))).round() as u8; 3]
+                    let shade = light * (1.0 + light * (1.0 - light));
+                    let balanced = shade * (1.0 + ink_balance * (coverage - 1.0));
+                    [(255.0 * balanced).round() as u8; 3]
                 }
                 (Screen::Newsprint | Screen::Scan, Some(color)) if s.color_kind == ColorKind::Visor => {
                     lerp_u8(color, to_u8(rgb), s.spectrum_mix)

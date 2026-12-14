@@ -43,19 +43,23 @@ async function run(browser) {
   // Save an extended recipe. The ZIP check below compares each result against
   // a direct render with the full character ramp, palette and column count.
   await page.click(".ca-more");
+  await page.click('[aria-controls="adjust-shape"]');
   await page.click("#ca-placement summary");
   const ramp = " .-|/\\o#@";
   await page.fill("#ca-ramp", ramp);
   await page.click("#ca-directional");
   await page.fill("#ca-edge-number", "0.75");
   await page.press("#ca-edge-number", "Enter");
+  await page.click('[aria-controls="adjust-texture"]');
   await page.click('input[name=dither][value="4"]');
+  await page.click('[aria-controls="adjust-colour"]');
   await page.click('input[name=colour][value="8"]');
   await page.waitForFunction(hex => {
     const value = document.querySelector("#ca-studio").dataset.recipe;
     return ["ramp=" + hex, "directional=true", "edge=0.75", "dither=Atkinson", "|Gradient|"]
       .every(field => value.includes(field));
   }, Buffer.from(ramp).toString("hex"));
+  await page.click('[aria-controls="adjust-light"]');
   await page.click("#ca-focus-controls summary");
   await page.fill("#ca-focus-number", "0.85");
   await page.press("#ca-focus-number", "Enter");

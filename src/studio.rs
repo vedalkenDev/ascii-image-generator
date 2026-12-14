@@ -173,37 +173,55 @@ pub fn studio_print_png(data: Vec<u8>, w: u32, h: u32) -> Result<Vec<u8>, JsValu
     io::encode_image(image, image::ImageFormat::Png, true).map_err(JsValue::from)
 }
 
-// Bounded 3:3:2 palette avoids a full quantization pass on each animation frame.
+// Drain compressed bytes after every frame so WASM never retains the whole clip.
 #[wasm_bindgen]
-pub fn studio_gif(w: u16, h: u16, frames: &[u8]) -> Result<Vec<u8>, JsValue> {
-    let len = usize::from(w) * usize::from(h);
-    if len == 0
-        || len > 640 * 640
-        || frames.is_empty()
-        || frames.len() % len != 0
-        || frames.len() / len > 60
-    {
-        return Err("Invalid animation dimensions".into());
+pub struct StudioGif {
+    writer: gif::Encoder<Vec<u8>>,
+    width: u16,
+    height: u16,
+}
+
+fn gif_error(error: gif::EncodingError) -> JsValue {
+    JsValue::from_str(&error.to_string())
+}
+
+#[wasm_bindgen]
+impl StudioGif {
+    #[wasm_bindgen(constructor)]
+    pub fn new(width: u16, height: u16) -> Result<StudioGif, JsValue> {
+        if width == 0 || height == 0 || width > 1920 || height > 1920 {
+            return Err("Invalid animation dimensions".into());
+        }
+        let mut palette = Vec::with_capacity(768);
+        for i in 0..256u16 {
+            palette.extend([(i >> 5) * 255 / 7, (i >> 2 & 7) * 255 / 7, (i & 3) * 85].map(|v| v as u8));
+        }
+        let mut writer = gif::Encoder::new(Vec::new(), width, height, &palette).map_err(gif_error)?;
+        writer.set_repeat(gif::Repeat::Infinite).map_err(gif_error)?;
+        Ok(Self {
+            writer,
+            width,
+            height,
+        })
     }
-    let mut palette = Vec::with_capacity(768);
-    for i in 0..256u16 {
-        palette.extend([(i >> 5) * 255 / 7, (i >> 2 & 7) * 255 / 7, (i & 3) * 85].map(|v| v as u8));
-    }
-    let mut bytes = Vec::new();
-    let fail = |e: gif::EncodingError| JsValue::from_str(&e.to_string());
-    {
-        let mut writer = gif::Encoder::new(&mut bytes, w, h, &palette).map_err(fail)?;
-        writer.set_repeat(gif::Repeat::Infinite).map_err(fail)?;
-        for pixels in frames.chunks_exact(len) {
-            let frame = gif::Frame {
-                width: w,
-                height: h,
+
+    pub fn frame(&mut self, pixels: &[u8]) -> Result<Vec<u8>, JsValue> {
+        if pixels.len() != usize::from(self.width) * usize::from(self.height) {
+            return Err("Invalid animation frame".into());
+        }
+        self.writer
+            .write_frame(&gif::Frame {
+                width: self.width,
+                height: self.height,
                 delay: 10,
                 buffer: pixels.into(),
                 ..Default::default()
-            };
-            writer.write_frame(&frame).map_err(fail)?;
-        }
+            })
+            .map_err(gif_error)?;
+        Ok(std::mem::take(self.writer.get_mut()))
     }
-    Ok(bytes)
+
+    pub fn finish(self) -> Result<Vec<u8>, JsValue> {
+        self.writer.into_inner().map_err(gif_error)
+    }
 }

@@ -31,6 +31,7 @@ async function check(browser, dist) {
   };
   const original = await recipe();
   await click(".ca-more");
+  await click('[aria-controls="adjust-shape"]');
   await click("#ca-placement summary");
   const ramp = page.locator("#ca-ramp");
   await page.getByRole("button", {name:/Binary/}).press("Enter");
@@ -60,6 +61,7 @@ async function check(browser, dist) {
   await page.fill("#ca-edge-number", "0.78");
   await page.press("#ca-edge-number", "Enter");
   await applied("edge=0.78");
+  await click('[aria-controls="adjust-colour"]');
   await click('input[name=colour][value="8"]');
   await applied("|Gradient|");
   const beforeGradient = await recipe();
@@ -78,6 +80,7 @@ async function check(browser, dist) {
     }, hex);
     await applied(name + "=" + hex);
   }
+  await click('[aria-controls="adjust-texture"]');
   for (const [index, method] of ["Medium default", "Off", "Ordered Bayer", "Floyd–Steinberg", "Atkinson"].entries()) {
     await click('input[name=dither][value="' + index + '"]');
     await applied("dither=" + method);

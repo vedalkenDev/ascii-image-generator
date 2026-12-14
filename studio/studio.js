@@ -153,7 +153,7 @@ new MutationObserver(() => {
   if (!sync()) return;
   if (box.hidden) return draft();
   guard(async () => {
-    if (!sameImage || tab === "Explore" || (!sameLayout && tab !== "Motion")) await show(tab,true);
+    if (!sameImage || tab === "Styles" || (!sameLayout && tab !== "Motion")) await show(tab,true);
     await refresh();
   })();
 }).observe(button, {attributeFilter:["data-source","data-recipe","data-layout"]});
@@ -197,11 +197,9 @@ async function restore(item, {current = () => true, automatic = false} = {}) {
 }
 
 function projectFiles() {
-  const files = document.createElement("details");
-  files.open = true;
-  files.innerHTML = "<summary>Project and style files</summary><div></div>";
-  panel.append(files);
-  const buttons = files.querySelector("div");
+  line("Project and style files","h2");
+  const buttons = document.createElement("div");
+  panel.append(buttons);
   for (const style of [false,true]) {
     action(style?"Save style file":"Save project file",async()=>{
       await settled();
@@ -223,15 +221,16 @@ function projectFiles() {
     project.recipe=item.recipe;
     Object.assign(project.layout,item.layout);
     commit();
-    await show("Press");
+    await show("Effects");
     await refresh();
     report("Style applied. Your image and layout are unchanged.");
   });
-  action("Open project or style",()=>input.click(),files);
-  files.append(input);
-  line("Projects include your image. Styles save only the treatment and mask.","p",files);
+  action("Open project or style",()=>input.click());
+  panel.append(input);
+  line("Projects include your image. Styles save only the treatment and mask.","p");
 }
 function updateTitle() {
+  button.textContent = box.hidden ? "Finish" : "Back";
   button.title = !box.hidden ? "Close finishing controls (Esc)" :
     button.hasAttribute("data-print") ? "Resume print layout" : "Print layout, motion and saved editions";
 }
@@ -429,7 +428,7 @@ let proofSource;
 const proofCache = new Map();
 function sheet() {
   const cols = +project.recipe.split("|")[2];
-  line(variations.length ? "Variations" : "Contact sheet","h2");
+  line(variations.length ? "Variations" : "Compare styles","h2");
 
   const group = document.createElement("div");
   group.className = "proofs";
@@ -473,7 +472,7 @@ function sheet() {
   });
   panel.append(group);
   drawSheet();
-  if (variations.length) action("All styles", () => { variations=[]; show("Explore"); });
+  if (variations.length) action("All styles", () => { variations=[]; show("Styles"); });
   const variationOptions = disclosure("variations","Variation settings");
   const lockRow = document.createElement("div");
   lockRow.setAttribute("role","group");
@@ -491,7 +490,7 @@ function sheet() {
     if (locks.size === 4) return report("Unlock a setting to generate variations.");
     const current = project;
     const data = new Uint8Array(await source.pixels.arrayBuffer());
-    if (current !== project || tab !== "Explore" || box.hidden) return;
+    if (current !== project || tab !== "Styles" || box.hidden) return;
     const step = Math.max(1, Math.floor(data.length / (4096 * 4))) * 4;
     let total = 0, count = 0;
     for (let i=0; i<data.length; i+=step) {
@@ -499,7 +498,7 @@ function sheet() {
       count++;
     }
     variations = Array.from({length:6},(_,i)=>["Study 0"+(i+1),variant(total/count)]);
-    show("Explore");
+    show("Styles");
     panel.querySelector(".proofs button")?.focus();
   });
 }
@@ -555,7 +554,7 @@ function field(key,label,choices,parent=panel) {
     }
     commit();
     if (key==="mask") {
-      show("Press");
+      show("Effects");
       panel.querySelector("[name=mask]").focus({preventScroll:true});
     }
   });
@@ -625,7 +624,7 @@ sizeButton($("#save"), size => {
   if (size && !box.hidden) guard(refresh)();
 });
 let exitMotion;
-async function show(name, restart=false) {
+async function show(name, restart=false, autoplay=false) {
   if (name==="Motion" && exitMotion && !restart) return;
   exitMotion?.();
   exitMotion = null;
@@ -637,14 +636,14 @@ async function show(name, restart=false) {
   const position = restart || expanded.length ? scroll.scrollTop : 0;
   panel.replaceChildren();
   if (name==="Files") projectFiles();
-  if (name==="Explore") sheet();
+  if (name==="Styles") sheet();
   if (name==="Layout") layoutControls();
-  if (name==="Press") press();
+  if (name==="Effects") press();
   for (const id of expanded) {
     const section = document.getElementById(id);
     if (section) section.open = true;
   }
-  if (name==="Motion") exitMotion = motion({panel,canvas,project,report,download,action,guard});
+  if (name==="Motion") exitMotion = motion({panel,canvas,project,report,download,action,guard,autoplay});
   scroll.scrollTop = position;
 }
 function download(blob,name) {
@@ -705,20 +704,33 @@ $("#save").onclick = guard(async () => {
   if (edition.source === fullSource) editionId = edition.id;
   report("Edition saved in this browser.");
 });
-button.onclick = guard(async () => {
+const controls = document.getElementById("ca-panel");
+controls.addEventListener("click",event => {
+  if (event.target.id==="ca-motion") openStudio(true);
+  const group = event.target.closest("#ca-adjust-groups button");
+  if (!group) return;
+  for (const item of group.parentElement.children) {
+    item.setAttribute("aria-pressed",String(item===group));
+    document.getElementById(item.getAttribute("aria-controls")).hidden = item!==group;
+  }
+  document.getElementById("ca-options").scrollTop=0;
+});
+button.onclick = () => openStudio(false);
+const openStudio = guard(async autoplay => {
   if (!box.hidden) return closeStudio();
   sync();
   enterStudio();
   report(exportSize() ? "Local only" : "Check the export size.");
   variations = [];
-  await show(button.hasAttribute("data-print") && ["Layout","Press"].includes(tab) ? tab : "Explore");
-  $("nav [aria-pressed=true]").focus({preventScroll:true});
+  const resume = button.hasAttribute("data-print") && ["Layout","Effects"].includes(tab);
+  await show(autoplay ? "Motion" : resume ? tab : "Styles",false,autoplay);
+  $(autoplay ? "#transport button" : "nav [aria-pressed=true]").focus({preventScroll:true});
   await refresh();
 });
-for (const name of ["Explore","Press","Layout","Motion","Files"]) action(name,()=>show(name),$("nav"));
+for (const name of ["Styles","Effects","Layout","Motion","Files"]) action(name,()=>show(name),$("nav"));
 
 function press() {
-  line("Print process","h2");
+  line("Print effects","h2");
   const presses = document.createElement("section");
   presses.className = "presses";
   panel.append(presses);
@@ -727,14 +739,16 @@ function press() {
       if (project.layout.effect === name) return;
       project.layout.effect = name;
       commit();
-      show("Press");
+      show("Effects");
       panel.querySelector('[aria-pressed="true"]')?.focus({preventScroll:true});
       return refresh();
     },presses);
     b.setAttribute("aria-pressed",String(name===project.layout.effect));
   }
-  if (project.layout.effect!=="Editor") {
-    line("Printing from the original photo.","small");
+  if (project.layout.effect==="Editor") {
+    line("Editor uses your ASCII style. Other effects replace it with a print of the original photo.","small");
+  } else {
+    line("This effect uses the original photo. Choose Editor to restore your ASCII style.","small");
     field("strength","Pressure",{type:"range",min:.55,max:1.6,step:.05});
   }
   field("mask","Keep original",["Off","Keep centre","Keep edges"]);

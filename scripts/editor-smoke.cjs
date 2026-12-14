@@ -140,8 +140,10 @@ async function check(browser, dist, shots) {
   await field("#ca-columns-number","180");
   await state("180 ×");
   await click(".ca-more");
+  await click('[aria-controls="adjust-shape"]');
   await click('input[name=medium][value="5"]');
   await page.waitForFunction(() => document.querySelector("#ca-style-note").textContent.includes("Lines"));
+  await click('[aria-controls="adjust-texture"]');
   await field('#ca-grain-number', '0.37');
   await value("#ca-grain","0.37");
   await page.fill("#ca-recipe-name", "Lines");

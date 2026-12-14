@@ -13,6 +13,10 @@ async function test(browser, dist) {
     const file = path.join(dist, url.pathname.slice(1) || "index.html");
     return fs.existsSync(file) ? route.fulfill({path:file}) : route.abort();
   });
+  await page.addInitScript(()=>{
+    window.cameraRequests=0;
+    navigator.mediaDevices.getUserMedia=async()=>{ window.cameraRequests++; throw Error("Unexpected camera request"); };
+  });
   await page.goto("https://archive.test/");
   const finish = page.locator("#ca-studio");
   const inspector = page.locator("#studio");
@@ -20,6 +24,19 @@ async function test(browser, dist) {
   const tab = name => inspector.getByRole("button",{name,exact:true}).click();
   const processShown = name => page.waitForSelector(`#stage canvas[data-process="${name}"]`);
   await page.waitForSelector("#ca-studio[data-recipe]:enabled");
+  const openingRecipe = await finish.getAttribute("data-recipe");
+  await page.click("#ca-motion");
+  await page.waitForSelector("#motion-preview:visible");
+  assert.equal(await finish.innerText(),"Back");
+  assert.equal(await finish.getAttribute("data-recipe"),openingRecipe,"Opening Motion changed Auto detail");
+  const stop = page.getByRole("button",{name:"Stop",exact:true});
+  assert(await stop.isVisible());
+  assert.equal(await page.inputValue("#motion-size"),"1920");
+  assert(await page.locator("#motion-preview").evaluate(c=>Math.max(c.width,c.height)>=960));
+  await stop.click();
+  assert(await preview.isVisible());
+  await finish.click();
+  assert(await inspector.isHidden());
   await finish.click();
   await processShown("Editor");
   assert.equal(await finish.getAttribute("aria-expanded"), "true");
@@ -33,7 +50,7 @@ async function test(browser, dist) {
   assert(art.width > 0 && art.x + art.width <= side.x + 1);
   await tab("Layout");
   await inspector.locator("[name=size]").selectOption({index:4});
-  await tab("Press");
+  await tab("Effects");
   await tab("Riso");
   await processShown("Riso");
   await page.keyboard.press("3");
@@ -79,6 +96,24 @@ async function test(browser, dist) {
   assert.equal(await inspector.locator("[name=size]").inputValue(), "Story · 9∶16");
   await finish.click();
   assert(await inspector.isHidden());
+  const sourceFrame = async detail => {
+    await page.fill("#ca-columns-number",detail);
+    await page.press("#ca-columns-number","Enter");
+    await page.waitForFunction(value=>document.querySelector("#ca-studio").dataset.recipe.split("|")[2]===value,detail);
+    await page.click("#ca-motion");
+    await stop.click();
+    await page.getByLabel("Movement").selectOption({label:"Source only"});
+    await tab("Play");
+    const motion=page.locator("#motion-preview:visible");
+    const hash=await motion.evaluate(async c=>{
+      const data=c.getContext("2d").getImageData(0,0,c.width,c.height).data;
+      return [...new Uint8Array(await crypto.subtle.digest("SHA-256",data))];
+    });
+    await finish.click();
+    return hash;
+  };
+  assert.notDeepEqual(await sourceFrame("192"),await sourceFrame("256"),"Motion lost detail above 128 columns");
+  assert.equal(await page.evaluate(()=>window.cameraRequests),0);
   assert.deepEqual(errors, []);
   console.log("Workspace, shared history, print export and compact motion controls passed.");
 }

@@ -28,7 +28,8 @@ function pump() {
     }
     const modules = renderModules();
     const source = task.source;
-    worker.postMessage({...task,modules,source:cachedSource===source ? null : source});
+    worker.postMessage({...task,modules,source:cachedSource===source ? null : source},
+      task.gif ? [task.gif.pixels.buffer] : []);
     if (source) cachedSource = source;
   } catch (error) {
     active.reject(error);
@@ -56,8 +57,8 @@ function request(task) {
 export function render(source,recipe,layout,side,finish=false) {
   return request({source,recipe,layout:{...layout},side,finish});
 }
-export function encodeGif(width,height,frames) {
-  return request({gif:{width,height,frames}});
+export function encodeGifFrame(width,height,pixels,first,last) {
+  return request({gif:{width,height,pixels,first,last}});
 }
 
 export async function printPixels(data,w,h,recipe,layout,side,engine) {

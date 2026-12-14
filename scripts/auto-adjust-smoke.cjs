@@ -68,10 +68,16 @@ async function check(page) {
         box.top + (y+h) * box.height / canvas.height <= rect.top;
     }), "Adjust covers artwork at " + width);
     assert.equal(await recipe(),before,"opening Adjust changed the artwork");
+    assert(await drawer.locator("#ca-brightness").isVisible());
+    assert(await drawer.locator("#adjust-shape").isHidden());
+    await drawer.locator("#ca-focus-controls summary").click();
     await drawer.evaluate(panel => panel.scrollTop = panel.scrollHeight);
     const done = drawer.getByRole("button",{name:"Done",exact:true});
-    await done.click({trial:true});
-    assert(await drawer.evaluate(panel => panel.scrollTop > 0),"Done must stay visible after scrolling");
+    assert(await done.evaluate(button => {
+      const rect = button.getBoundingClientRect();
+      return document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2)===button;
+    }),"Done must stay visible after scrolling");
+    await drawer.locator("#ca-focus-controls summary").click();
     await done.click();
     await settled();
   }
@@ -99,16 +105,22 @@ async function check(page) {
   await page.click(".ca-more");
   const visible = selector => page.locator(selector).waitFor({state:"visible"});
   const hidden = selector => page.locator(selector).waitFor({state:"hidden"});
+  await page.click('[aria-controls="adjust-shape"]');
   await visible("#ca-letters");
   await hidden("#ca-placement");
   await hidden("[data-tune=strength]");
+  await page.click('[aria-controls="adjust-colour"]');
   await page.locator("label:has(input[name=colour])").filter({hasText:"Duo"}).click();
   await visible("[data-tune=paper]");
   await hidden("[data-tune=ink]");
+  await page.click('[aria-controls="adjust-shape"]');
   await page.click("#ca-letters");
   await visible("#ca-placement");
+  await page.click('[aria-controls="adjust-colour"]');
   await visible("[data-tune=ink]");
+  await page.click('[aria-controls="adjust-shape"]');
   await page.locator("label:has(input[name=medium])").filter({hasText:"Mosaic"}).click();
+  await page.click('[aria-controls="adjust-texture"]');
   await visible("[data-tune=texture]");
   await page.locator('label:has(input[name=dither][value="2"])').click();
   await hidden("[data-tune=texture]");

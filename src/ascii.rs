@@ -773,7 +773,7 @@ pub fn convert_samples(samples: &Samples, s: &Settings) -> (u32, u32, Vec<Cell>)
     }
     composition::balance(samples, s, &mut out);
     if let Some(patches) = contours.filter(|_| feedback) {
-        composition::fit_edges(&mut out, cols, patches, &prepared, glyph_ramp, s);
+        composition::fit_edges(&mut out, cols, patches, glyph_ramp, s);
     }
     (samples.cols, samples.rows, out)
 }

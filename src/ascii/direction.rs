@@ -116,6 +116,13 @@ impl<'a> Direction<'a> {
         };
         let detail = p.across * horizontal.clamp(-0.16, 0.16) + p.down * vertical;
         let density = (step + detail + p.bias * step * (1. - step)).clamp(0., 1.);
+        // Binary print screens can break a narrow stroke into isolated dots.
+        // Increase separation only across a real boundary. Flat areas retain
+        // the connected dot and crossed-line patterns of each medium.
+        if matches!(self.medium, Look::Dither | Look::Hatch) && span > 0.10 {
+            let contrast = ((span - 0.10) / 0.50).min(1.);
+            return (density + contrast * (density - 0.5)).clamp(0., 1.);
+        }
         // A weak average can hide an eye glint or a single backlit hair.
         // Preserve local structure before deciding how much paper to expose.
         if span >= 0.10 {
@@ -233,6 +240,26 @@ mod tests {
             assert_eq!(dense[y * 20 + y].ch, '█');
         }
         assert_eq!(light[21].ch, ' ');
+    }
+
+    #[test]
+    fn binary_prints_keep_thin_strokes_continuous() {
+        // The dark and bright corners anchor auto levels. The centre line
+        // would otherwise lose some of its cells to the print screen.
+        let img = RgbaImage::from_fn(40, 40, |x, y| {
+            let v = match (x,y) {
+                (0, _) => 0,
+                (39, _) => 255,
+                (20, _) => 190,
+                _ => 40,
+            };
+            Rgba([v, v, v, 255])
+        });
+        for style in [Style::Hatch, Style::Newsprint] {
+            let settings = style.settings(40);
+            let (cols, _, cells) = convert_samples(&sample_grid(&img, &settings, true), &settings);
+            assert!(cells.chunks_exact(cols as usize).all(|row| row[20].ch == '█'));
+        }
     }
 
     #[test]

@@ -3,7 +3,7 @@ mod masks;
 
 use super::{
     automatic_style, luma, shape::coverage, Cell, Charset, ColorKind, Dither, Mark, Samples,
-    Settings, Tone, GROUND_RGB,
+    Settings, GROUND_RGB,
 };
 use crate::style::Style;
 
@@ -33,7 +33,6 @@ pub(super) fn fit_edges(
     cells: &mut [Cell],
     cols: usize,
     patches: &[[u8; 16]],
-    tones: &[Tone],
     ramp: &[char],
     s: &Settings,
 ) {
@@ -44,7 +43,7 @@ pub(super) fn fit_edges(
     } else {
         255.
     };
-    let max_shift = if terminal { 0.03 } else { 0.045 };
+    let max_shift = if terminal { 0.03 } else { 0.018 };
     let span = (white - ground) * mean(mask('@'));
     for (i, patch) in patches.iter().enumerate() {
         let cell = cells[i];
@@ -80,7 +79,7 @@ pub(super) fn fit_edges(
         let loss = |alpha: [f32; 4]| {
             let printed = alpha.map(|a| ground + a * ink);
             let average = mean(printed);
-            let tone_error = average - (ground + span * tones[i].1);
+            let tone_error = average - (ground + span * center);
             let edge_error = std::array::from_fn(|k| {
                 (printed[k] - average - span * (source[k] - center)).powi(2)
             });
@@ -110,6 +109,27 @@ pub(super) fn fit_edges(
                 cells[i].ch = ch;
             }
         }
+    }
+    if !terminal {
+        restore_tone(cells, patches, ground, span);
+    }
+}
+
+// Match the light left after the spaces inside each glyph have shown
+// through. Preserve hue and limit the correction to avoid clipping colour.
+fn restore_tone(cells: &mut [Cell], patches: &[[u8; 16]], ground: f32, span: f32) {
+    for (cell, patch) in cells.iter_mut().zip(patches) {
+        if !cell.ch.is_ascii_graphic() { continue; }
+        let coverage = mean(mask(cell.ch));
+        let rgb = cell.color.map(f32::from);
+        let light = luma(rgb);
+        let source = patch.iter().map(|&v| f32::from(v)).sum::<f32>() / (16. * 255.);
+        // Pull excess ink out of shadows. Brightening thin strokes here
+        // makes the gaps inside letters compete with the subject.
+        let target = ((source - 0.16) / 0.84).max(0.) * span;
+        let error = target - coverage * (light - ground);
+        let gain = 1. + (0.55 * error / (coverage * light).max(6.)).clamp(-0.20, 0.);
+        cell.color = rgb.map(|v| (v * gain).round() as u8);
     }
 }
 
@@ -247,15 +267,43 @@ mod tests {
                     &mut row,
                     cols as usize,
                     &vec![patch; cols as usize],
-                    &vec![([0.5; 3], 0.5); cols as usize],
                     super::super::photo::ink_ramp(s.charset),
                     &s,
                 );
                 assert!(contrast(&row) > 0);
-                assert_eq!(row[1].color, color);
+                if s.adaptive {
+                    // Automatic colour can lower the lightness of the edge,
+                    // but a neutral source must stay neutral.
+                    let [r, g, b] = row[1].color;
+                    assert!(r >= 204 && r == g && g == b);
+                } else {
+                    assert_eq!(row[1].color, color);
+                }
                 assert_eq!(row.iter().filter(|c| c.ch != ' ').count(), 1);
             }
         }
+    }
+
+    #[test]
+    fn measured_light_keeps_paper_and_highlights_intact() {
+        let bright = Cell { ch: '@', color: [220, 180, 140] };
+        let paper = Cell { ch: ' ', color: [255; 3] };
+        let mut cells = [bright, paper, bright];
+        let before = crate::io::mosaic_rgba(3, 1, &cells, Mark::Chars);
+        let ground = luma(GROUND_RGB.map(f32::from));
+        restore_tone(&mut cells, &[[16; 16], [16; 16], [255; 16]], ground, (255. - ground) * mean(mask('@')));
+        let after = crate::io::mosaic_rgba(3, 1, &cells, Mark::Chars);
+        let mut changed = false;
+        for (x, y, pixel) in before.enumerate_pixels() {
+            let next = after.get_pixel(x, y);
+            if x < before.width() / 3 {
+                assert!(next[0] <= pixel[0]);
+                changed |= next[0] < pixel[0];
+            } else {
+                assert_eq!(pixel, next);
+            }
+        }
+        assert!(changed);
     }
 
     #[test]

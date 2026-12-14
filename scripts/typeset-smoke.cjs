@@ -1,4 +1,5 @@
-// node scripts/typeset-smoke.cjs <dist built with typeset-proof> [input image] [proof.png]
+// trunk build --release --features typeset-proof
+// node scripts/typeset-smoke.cjs <dist> [input image] [proof.png]
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -30,6 +31,21 @@ smoke(async page => {
     }
     const transparent = type_map(new Uint8Array(4),1,1);
     if (transparent.join() !== "0,0,180,0") throw new Error("Unexpected type_map bytes");
+    // Black and white cutouts both need ink. The transparent surround stays blank.
+    const cutout = document.createElement("canvas");
+    cutout.width = cutout.height = 64;
+    const pen = cutout.getContext("2d");
+    for (const colour of ["black", "white"]) {
+      pen.fillStyle = colour;
+      pen.fillRect(20, 20, 24, 24);
+      const result = compose(cutout);
+      const ctx = result.getContext("2d");
+      const paper = ctx.getImageData(0,0,1,1).data[0];
+      const marked = (x,y) => ctx.getImageData(x,y,100,100).data.some(
+        (value,i) => i%4 === 0 && Math.abs(value-paper) > 24);
+      if (!marked(result.width/2,result.height/2) || marked(100,100))
+        throw new Error(colour + " cutout lost its shape");
+    }
     const {width,height} = document.querySelector("#ca-studio").dataset;
     const source = document.createElement("canvas");
     source.width = +width;
@@ -39,6 +55,7 @@ smoke(async page => {
     const canvas = compose(source,"auto");
     const read = c => c.getContext("2d").getImageData(0,0,c.width,c.height).data;
     const expected = read(canvas);
+    if (canvas.info.count === 0) throw new Error("Proof is blank");
     function compare(other, label) {
       if (other.width !== canvas.width || other.height !== canvas.height)
         throw new Error(label + " dimensions changed");

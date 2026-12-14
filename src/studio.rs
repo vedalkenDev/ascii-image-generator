@@ -4,6 +4,7 @@ use std::cell::RefCell;
 use wasm_bindgen::prelude::wasm_bindgen;
 
 thread_local! {
+    static ORIGINAL: RefCell<Option<Arc<RgbaImage>>> = const { RefCell::new(None) };
     static SOURCE: RefCell<Option<Arc<RgbaImage>>> = const { RefCell::new(None) };
     static CHANNEL: RefCell<Option<(Sender<Job>, egui::Context)>> = const { RefCell::new(None) };
 }
@@ -12,8 +13,19 @@ pub fn install(tx: Sender<Job>, ctx: egui::Context) {
     CHANNEL.with(|c| *c.borrow_mut() = Some((tx, ctx)));
 }
 
-pub fn publish(img: Arc<RgbaImage>) {
+pub fn publish(original: Arc<RgbaImage>, img: Arc<RgbaImage>) {
+    ORIGINAL.with(|c| *c.borrow_mut() = Some(original));
     SOURCE.with(|c| *c.borrow_mut() = Some(img));
+}
+
+#[wasm_bindgen]
+pub fn studio_original() -> Vec<u8> {
+    ORIGINAL.with(|c| c.borrow().as_ref().map(|i| i.as_raw().clone()).unwrap_or_default())
+}
+
+#[wasm_bindgen]
+pub fn studio_crop(picture: f64, x: u32, y: u32, w: u32, h: u32) -> Result<(), JsValue> {
+    send(Job::Crop(picture as u64, edits::Crop { x, y, w, h }))
 }
 
 #[wasm_bindgen]
@@ -54,6 +66,7 @@ pub fn studio_apply(
     data: Vec<u8>,
     w: u32,
     h: u32,
+    crop: Option<Vec<u32>>,
 ) -> Result<(), JsValue> {
     let (style, settings) = parse(recipe)?;
     let source = if data.is_empty() {
@@ -61,10 +74,19 @@ pub fn studio_apply(
     } else {
         Some((name, pixels(data, w, h)?))
     };
+    let crop = match crop.as_deref() {
+        None => None,
+        Some(&[x, y, w, h]) => Some(edits::Crop { x, y, w, h }),
+        _ => return Err("Invalid crop".into()),
+    };
+    send(Job::Studio(style, settings, layout, source, crop))
+}
+
+fn send(job: Job) -> Result<(), JsValue> {
     CHANNEL.with(|c| {
         let binding = c.borrow();
         let (tx, ctx) = binding.as_ref().ok_or("Editor unavailable")?;
-        tx.send(Job::Studio(style, settings, layout, source))
+        tx.send(job)
             .map_err(|_| "Editor closed")?;
         ctx.request_repaint();
         Ok(())

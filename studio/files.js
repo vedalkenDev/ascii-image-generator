@@ -8,10 +8,10 @@ const enums = {size:Object.keys(sizes),fit:["Cover","Contain"],effect:treatments
 const styleKeys = ["effect","strength","seed","mask","radius","focusX","focusY"];
 const invalid = () => { throw Error("This project or style is damaged or unsupported."); };
 
-export function pack({recipe,layout,source},style) {
+export function pack({recipe,layout,source,crop},style) {
   const meta = style
     ? {recipe,layout:Object.fromEntries(styleKeys.map(k=>[k,layout[k]]))}
-    : {recipe,layout,name:source.name,w:source.w,h:source.h};
+    : {recipe,layout,crop,name:source.name,w:source.w,h:source.h};
   const header = new TextEncoder().encode(JSON.stringify(meta));
   const size = new DataView(new ArrayBuffer(4));
   size.setUint32(0,header.length);
@@ -46,5 +46,11 @@ export async function unpack(file,defaults,canonical) {
   const {w,h,name}=meta;
   if(typeof name!=="string" || name.length>1024 ||
     ![w,h].every(x=>Number.isInteger(x)&&x>0&&x<=2048) || pixels.size!==w*h*4) invalid();
-  return {recipe,layout,source:{w,h,name,pixels},exports:[]};
+  const {crop}=meta;
+  if(crop!==undefined) {
+    if(!Array.isArray(crop)||crop.length!==4||!crop.every(Number.isInteger)) invalid();
+    const [x,y,width,height]=crop;
+    if(x<0||y<0||width<1||height<1||x+width>w||y+height>h) invalid();
+  }
+  return {recipe,layout,crop,source:{w,h,name,pixels},exports:[]};
 }

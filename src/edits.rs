@@ -1,8 +1,17 @@
 //! History owns settings only. A preview can be evicted without losing an edit.
 use crate::{App, Settings, Style};
 
+#[derive(Clone, Copy, PartialEq)]
+pub struct Crop {
+    pub x: u32,
+    pub y: u32,
+    pub w: u32,
+    pub h: u32,
+}
+
 #[derive(Clone)]
 struct Snapshot {
+    crop: Option<Crop>,
     layout: String,
     style: Style,
     auto_style: bool,
@@ -13,6 +22,7 @@ struct Snapshot {
 
 #[derive(Default)]
 pub struct Edits {
+    pub crop: Option<Crop>,
     pub layout: String,
     remembered: [Option<Settings>; Style::ALL.len()],
     pub reference: Option<(Style, Settings)>,
@@ -38,8 +48,23 @@ impl Edits {
 }
 
 impl App {
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub fn set_crop(&mut self, crop: Crop) {
+        let Some(img) = &self.original else { return };
+        let (w, h) = img.dimensions();
+        if crop.w == 0 || crop.h == 0 || crop.x.saturating_add(crop.w) > w || crop.y.saturating_add(crop.h) > h {
+            return;
+        }
+        let next = ((crop.w, crop.h) != (w, h)).then_some(crop);
+        if next != self.edits.crop {
+            self.edits.crop = next;
+            self.refresh_source();
+        }
+    }
+
     fn snapshot(&self) -> Snapshot {
         Snapshot {
+            crop: self.edits.crop,
             layout: self.edits.layout.clone(),
             style: self.style,
             auto_style: self.auto_style,
@@ -54,7 +79,9 @@ impl App {
         apply(self);
         let changed = before.settings != self.settings || before.style != self.style;
         self.dirty |= changed;
-        if !changed && before.layout == self.edits.layout && before.reference == self.edits.reference {
+        if !changed && before.crop == self.edits.crop && before.layout == self.edits.layout
+            && before.reference == self.edits.reference
+        {
             return;
         }
         self.edits.redo.clear();
@@ -86,6 +113,10 @@ impl App {
             edits.reference = old.reference;
             edits.layout = old.layout;
             self.dirty |= current_settings_changed;
+            if edits.crop != old.crop {
+                edits.crop = old.crop;
+                self.refresh_source();
+            }
         }
     }
 

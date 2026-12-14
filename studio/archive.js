@@ -43,12 +43,12 @@ export async function pictureEdit(id) {
 export function saveDraft(snapshot, limit) {
   return store("readwrite", s => {
     if (localStorage.getItem("archive-recovery") !== "on") return;
-    const {pictureId:id, recipe, layout} = snapshot;
+    const {pictureId:id, recipe, layout, crop} = snapshot;
     if (id) {
       const edits = s.get(EDITS);
       edits.onsuccess = () => {
         const items = (edits.result?.items || []).filter(item => item.id !== id);
-        items.unshift({id,recipe,layout});
+        items.unshift({id,recipe,layout,crop});
         s.put({id:EDITS, items:items.slice(0,limit)});
       };
     }

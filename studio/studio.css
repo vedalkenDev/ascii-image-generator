@@ -607,3 +607,44 @@
 #png-settings output { color:var(--amber); }
 #png-settings button { min-height:40px; }
 #studio footer button[aria-haspopup] { flex-shrink:1; font-size:12px; }
+#ca-crop[data-active] { color:var(--amber); background:var(--selected); }
+#crop-dialog {
+  box-sizing:border-box; width:min(760px,96vw); height:min(800px,94dvh);
+  max-width:none; max-height:none; margin:auto; padding:clamp(12px,3vw,24px);
+  background:var(--charcoal); color:var(--cream); border:1px solid var(--line);
+}
+#crop-dialog[open] { display:flex; flex-direction:column; gap:12px; }
+#crop-dialog::backdrop { background:#080a0bcc; }
+#crop-dialog :is(header,footer,.crop-options) { display:flex; align-items:center; gap:10px; justify-content:space-between; }
+#crop-dialog h2 { font-size:18px; margin:0; }
+#crop-dialog output { font-variant-numeric:tabular-nums; color:var(--amber); }
+#crop-help { font-size:12px; margin:0; color:var(--sage); }
+#crop-dialog footer { justify-content:flex-end; }
+#crop-dialog :is(footer,.crop-options) :is(button,select) {
+  font:inherit; color:inherit; background:transparent; border:1px solid var(--line); padding:0 12px; min-height:42px;
+}
+#crop-dialog :is(footer,.crop-options) button:hover { border-color:var(--cream); }
+#crop-dialog footer #crop-apply { background:var(--amber); color:var(--charcoal); }
+.crop-stage {
+  container-type:size; flex:1 0 120px; display:flex; align-items:center; justify-content:center; margin:10px; background:#101313;
+}
+.crop-image { position:relative; min-width:0; overflow:clip; overflow-clip-margin:12px; }
+.crop-image canvas { display:block; width:100%; height:auto; }
+.crop-box {
+  position:absolute; box-sizing:border-box; outline:2px solid white; touch-action:none; cursor:move;
+  box-shadow:0 0 0 2000px #0009; user-select:none;
+  background:linear-gradient(90deg,transparent calc(100% - 1px),#fff7 0) 0 0 / 33.333% 100%,
+    linear-gradient(transparent calc(100% - 1px),#fff7 0) 0 0 / 100% 33.333%;
+}
+.crop-box:focus-visible { outline-color:var(--amber); }
+.crop-box button[data-corner] {
+  position:absolute; background:none; width:36px; height:36px; border:0; padding:0;
+  display:grid; place-items:center; cursor:nwse-resize; touch-action:none;
+}
+.crop-box button::after { content:""; width:13px; height:13px; background:white; box-shadow:0 0 3px #000a; }
+.crop-box button:is(:hover,:focus-visible)::after { background:var(--amber); }
+.crop-box [data-corner^=n] { top:-18px; }
+.crop-box [data-corner^=s] { bottom:-18px; }
+.crop-box [data-corner$=w] { left:-18px; }
+.crop-box [data-corner$=e] { right:-18px; }
+.crop-box button:is([data-corner=ne],[data-corner=sw]) { cursor:nesw-resize; }

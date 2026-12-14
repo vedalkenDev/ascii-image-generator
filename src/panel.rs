@@ -1216,6 +1216,7 @@ pub fn panel_markup() -> String {
          <div class=\"ca-tools\" role=\"group\" aria-label=\"Explore\">\
          <button name=\"undo\" id=\"ca-undo\" aria-keyshortcuts=\"Control+z Meta+z\" disabled>Undo</button>\
          <button name=\"redo\" id=\"ca-redo\" disabled>Redo</button>\
+         <button type=\"button\" id=\"ca-crop\" aria-haspopup=\"dialog\" disabled>Crop</button>\
          <button id=\"ca-original\" aria-pressed=\"false\" title=\"Hold to see the original (O)\">Original</button>\
          <div class=\"ca-magnify\">\
          <button name=\"zoom\" value=\"out\" aria-label=\"Zoom out\">−</button>\
@@ -1302,6 +1303,32 @@ mod tests {
         app.set_source(RgbaImage::from_pixel(80, 60, Rgba([120, 90, 60, 255])), "photo.jpg".into(), &ctx);
         app.rebuild();
         (app, ctx)
+    }
+
+    #[test]
+    fn crop_history_uses_the_full_picture_and_resets_on_replacement() {
+        use crate::edits::Crop;
+        let (mut app, ctx) = loaded();
+        let original = RgbaImage::from_fn(80, 60, |x, y| Rgba([x as u8, y as u8, 0, 255]));
+        app.set_source(original.clone(), "a.png".into(), &ctx);
+        let left = Crop { x: 0, y: 0, w: 40, h: 60 };
+        app.edit(|app| app.set_crop(left));
+        app.edit(|app| app.set_crop(Crop { x: 40, ..left }));
+        app.rebuild();
+        assert_eq!(app.source.as_ref().unwrap().get_pixel(0, 0)[0], 40);
+        let right = image::imageops::crop_imm(&original, 40, 0, 40, 60).to_image();
+        assert_eq!(app.source.as_deref(), Some(&right));
+        check_export_grid(&app);
+        app.run(Command::Undo, &ctx);
+        assert_eq!(app.source.as_ref().unwrap().get_pixel(0, 0)[0], 0);
+        app.run(Command::Redo, &ctx);
+        assert_eq!(app.source.as_deref(), Some(&right));
+        app.edit(|app| app.set_crop(Crop { w: 80, ..left }));
+        assert_eq!(app.source.as_deref(), Some(&original));
+        app.run(Command::Undo, &ctx);
+        app.set_source(original.clone(), "b.png".into(), &ctx);
+        assert_eq!(app.source.as_deref(), Some(&original));
+        assert_eq!(app.edits.available(), [false, false]);
     }
 
     /// What a control posts, as the browser would send it, run on the app.

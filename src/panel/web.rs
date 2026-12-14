@@ -266,6 +266,16 @@ pub fn sync(app: &App) {
         return;
     }
     if let (Some(el), Some(img)) = (doc.get_element_by_id("ca-studio"), app.source.as_ref()) {
+        let original = app.original.as_ref().unwrap();
+        set_attr(&el, "data-picture", &app.picture_gen.to_string());
+        set_attr(&el, "data-full-width", &original.width().to_string());
+        set_attr(&el, "data-full-height", &original.height().to_string());
+        let crop = app.edits.crop.map(|c| format!("{},{},{},{}", c.x, c.y, c.w, c.h)).unwrap_or_default();
+        set_attr(&el, "data-crop", &crop);
+        if let Some(button) = doc.get_element_by_id("ca-crop") {
+            set_flag(&button, "disabled", app.busy.is_some());
+            set_flag(&button, "data-active", app.edits.crop.is_some());
+        }
         set_attr(&el, "data-layout", &view.layout);
         set_attr(&el, "data-source", &view.source_gen.to_string());
         set_attr(&el, "data-name", &app.source_name);

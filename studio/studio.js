@@ -1,3 +1,4 @@
+import "./editor-crop.js";
 import {applyRecipe} from "./recipes.js";
 import {styleRecipe} from "./style-strip.js";
 import {pack,unpack} from "./files.js";
@@ -20,7 +21,7 @@ const panel = $("#controls"), canvas = stage.querySelector("canvas"), status = $
 for (const type of ["input","change"]) box.addEventListener(type, event => event.stopPropagation());
 
 const api = () => window.wasmBindings;
-let project, source, generation, tab, pending, version = 0, restoring = false;
+let project, source, fullSource, picture, generation, tab, pending, version = 0, restoring = false;
 const defaults = () => ({size:"Original", fit:"Cover", margin:0, zoom:1, x:50, y:50, paper:"#efe6cf", ink:"#1a201d",
   caption:"", type:"Mono", marks:false, serial:"", effect:"Editor", strength:1, seed:1, mask:"Off",radius:35,focusX:50,focusY:50});
 function report(message) {
@@ -70,21 +71,29 @@ function sync() {
   const replaced = generation !== d.source;
   if (replaced) {
     variations = [];
-    generation = d.source;
-    if (!restoring || source.name !== d.name || source.w !== +d.width || source.h !== +d.height) {
+    if (!restoring && picture !== d.picture) {
       editionId = undefined;
       pictureId = incomingPicture;
       incomingPicture = undefined;
-      source = {w:+d.width, h:+d.height, name:d.name, pixels:new Blob([api().studio_pixels()])};
-      project = {source, exports:[]};
+      project = {exports:[]};
+      fullSource = null;
     }
+    picture = d.picture;
+    generation = d.source;
+    const crop = d.crop ? d.crop.split(",").map(Number) : undefined;
+    if (!restoring || source.name !== d.name || source.w !== +d.width || source.h !== +d.height) {
+      source = {w:+d.width, h:+d.height, name:d.name, pixels:new Blob([api().studio_pixels()])};
+    }
+    if (!crop) fullSource = source;
+    else fullSource ??= {w:+d.fullWidth,h:+d.fullHeight,name:d.name,pixels:new Blob([api().studio_original()])};
+    Object.assign(project,{source,crop});
     restoring = false;
   }
   if (!replaced && d.recipe === editorRecipe && d.layout === editorLayout) return false;
   editorRecipe = d.recipe;
   editorLayout = d.layout;
   const layout = {...defaults(),...JSON.parse(d.layout || "{}")};
-  if (project.recipe === d.recipe && JSON.stringify(project.layout) === JSON.stringify(layout)) return false;
+  if (!replaced && project.recipe === d.recipe && JSON.stringify(project.layout) === JSON.stringify(layout)) return false;
   project.recipe = d.recipe;
   project.layout = layout;
   return true;
@@ -111,12 +120,16 @@ async function flush() {
     if (nextDraft) flush();
   }
 }
+// Archive one full image. Rendering uses the current selection.
+function snapshot() {
+  return {...project,source:fullSource};
+}
 function draft() {
   if (!project || !remember || openingPicture) return;
   if (document.querySelector("#ca-panel[data-demo]") && !restoring) return;
   delete button.dataset.saved;
   if (nextDraft && nextDraft.pictureId !== pictureId) flush();
-  nextDraft = structuredClone({...project,pictureId,id:"draft",time:Date.now()});
+  nextDraft = structuredClone({...snapshot(),pictureId,id:"draft",time:Date.now()});
   if (!writing) flush();
 }
 window.addEventListener("pagehide",flush);
@@ -141,7 +154,7 @@ new MutationObserver(() => {
   })();
 }).observe(button, {attributeFilter:["data-source","data-recipe","data-layout"]});
 function record() {
-  return {...project, id:crypto.randomUUID(), title:project.layout.caption || source.name,
+  return {...snapshot(), id:crypto.randomUUID(), title:project.layout.caption || source.name,
     time:Date.now(), thumbnail:thumbnail()};
 }
 function thumbnail() {
@@ -156,10 +169,18 @@ async function restore(item, {current = () => true, automatic = false} = {}) {
   const data = new Uint8Array(await item.source.pixels.arrayBuffer());
   if (!current()) return;
   item.layout = {...defaults(),...item.layout};
-  api().studio_apply(item.recipe, JSON.stringify(item.layout), item.source.name, data, item.source.w, item.source.h);
+  api().studio_apply(item.recipe, JSON.stringify(item.layout), item.source.name, data, item.source.w, item.source.h, item.crop);
   variations = [];
-  source = item.source;
-  project = {source, recipe:item.recipe, layout:item.layout, exports:item.exports};
+  fullSource = source = item.source;
+  if (item.crop) {
+    const [x,y,w,h] = item.crop;
+    const rows = Array.from({length:h}, (_,row) => {
+      const start = ((y+row)*fullSource.w+x)*4;
+      return data.subarray(start,start+w*4);
+    });
+    source = {w,h,name:fullSource.name,pixels:new Blob(rows)};
+  }
+  project = {source, crop:item.crop, recipe:item.recipe, layout:item.layout, exports:item.exports};
   restoring = true;
   pictureId = item.pictureId;
   editionId = item.id;
@@ -179,7 +200,7 @@ function projectFiles() {
     action(style?"Save style file":"Save project file",async()=>{
       await settled();
       const stem = source.name.replace(/\.[^.]+$/,"");
-      download(pack(project,style),stem+(style?".cosmic-style":".cosmic"));
+      download(pack(snapshot(),style),stem+(style?".cosmic-style":".cosmic"));
     },buttons);
   }
   const input = document.createElement("input");
@@ -226,16 +247,16 @@ export async function openPicture(id, preview, deliver, signal) {
   try {
     const saved = remember ? await archive.pictureEdit(id).catch(() => null) : null;
     signal.throwIfAborted();
-    const before = button.dataset.source;
+    const before = button.dataset.picture;
     await deliver();
     signal.throwIfAborted();
     if (!box.hidden) closeStudio();
     const edit = remember && saved;
     const recipe = preview || edit?.recipe;
     const layout = edit?.layout || defaults();
-    if (recipe) api().studio_apply(recipe, JSON.stringify(layout), "", new Uint8Array(), 0, 0);
+    if (recipe) api().studio_apply(recipe, JSON.stringify(layout), "", new Uint8Array(), 0, 0, edit?.crop);
     // The decoder acknowledgement can arrive either side of the editor frame.
-    if (button.dataset.source === before) incomingPicture = id;
+    if (button.dataset.picture === before) incomingPicture = id;
     else {
       sync();
       pictureId = id;
@@ -606,7 +627,7 @@ function download(blob,name) {
   project.exports = [...project.exports.slice(-9), name];
   if (editionId && editionId !== "draft") {
     archive.read(editionId).then(saved => {
-      if (saved && saved.recipe === project.recipe &&
+      if (saved && saved.recipe === project.recipe && JSON.stringify(saved.crop) === JSON.stringify(project.crop) &&
           JSON.stringify(saved.layout) === JSON.stringify(project.layout)) {
         return archive.save({...saved, exports:project.exports});
       }
@@ -651,7 +672,7 @@ $("#save").onclick = guard(async () => {
   await settled();
   const edition = record();
   await archive.save(edition);
-  if (edition.source === source) editionId = edition.id;
+  if (edition.source === fullSource) editionId = edition.id;
   report("Edition saved in this browser.");
 });
 button.onclick = guard(async () => {

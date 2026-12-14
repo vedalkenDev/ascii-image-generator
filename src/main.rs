@@ -60,7 +60,9 @@ enum Job {
     /// A choice made on the page's semantic controls.
     Command(panel::Command),
     #[cfg(target_arch = "wasm32")]
-    Studio(Style, Settings, String, Option<(String, RgbaImage)>),
+    Studio(Style, Settings, String, Option<(String, RgbaImage)>, Option<edits::Crop>),
+    #[cfg(target_arch = "wasm32")]
+    Crop(u64, edits::Crop),
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -178,6 +180,8 @@ struct App {
     transparent: bool,
     /// Web export encodes on the frame after the click, so Exporting… shows.
     pending_export: bool,
+    original: Option<Arc<RgbaImage>>,
+    picture_gen: u64,
     source: Option<Arc<RgbaImage>>,
     source_name: String,
     /// The result on screen, which exports write.
@@ -247,6 +251,8 @@ impl App {
             sizing: panel::Sizing::default(),
             transparent: false,
             pending_export: false,
+            original: None,
+            picture_gen: 0,
             source: None,
             source_name: String::new(),
             grid: results::Converted::empty(),
@@ -284,13 +290,23 @@ impl App {
 
     fn set_source(&mut self, img: RgbaImage, name: String, _ctx: &egui::Context) {
         self.demo = false;
-        self.inspection = inspection::Inspection::default();
         self.edits = edits::Edits::default();
-        let working = Arc::new(ascii::working_copy(img));
-        #[cfg(target_arch = "wasm32")]
-        studio::publish(working.clone());
-        self.source = Some(working);
+        self.original = Some(Arc::new(ascii::working_copy(img)));
+        self.picture_gen = self.picture_gen.wrapping_add(1);
         self.source_name = name;
+        self.refresh_source();
+    }
+
+    fn refresh_source(&mut self) {
+        let Some(original) = &self.original else { return };
+        let working = match self.edits.crop {
+            Some(edits::Crop { x, y, w, h }) => Arc::new(image::imageops::crop_imm(original.as_ref(), x, y, w, h).to_image()),
+            None => original.clone(),
+        };
+        #[cfg(target_arch = "wasm32")]
+        studio::publish(original.clone(), working.clone());
+        self.source = Some(working);
+        self.inspection = inspection::Inspection::default();
         self.error = None;
         self.notice = None;
         self.source_gen = self.source_gen.wrapping_add(1);
@@ -387,13 +403,21 @@ impl App {
                     self.error = None;
                 }
                 #[cfg(target_arch = "wasm32")]
-                Job::Studio(style, settings, layout, source) => {
+                Job::Crop(picture, crop) => {
+                    if picture == self.picture_gen {
+                        self.edits.gesture(false);
+                        self.edit(|app| app.set_crop(crop));
+                    }
+                }
+                #[cfg(target_arch = "wasm32")]
+                Job::Studio(style, settings, layout, source, crop) => {
                     self.auto_detail = false;
                     if let Some((name, img)) = source {
                         self.set_source(img, name, ctx);
                         self.auto_style = false;
                         self.select(style, settings);
                         self.edits.layout = layout;
+                        if let Some(crop) = crop { self.set_crop(crop); }
                     } else {
                         self.edit(|app| {
                             app.auto_style = false;
@@ -401,6 +425,7 @@ impl App {
                                 app.select(style, settings);
                             }
                             app.edits.layout = layout;
+                            if let Some(crop) = crop { app.set_crop(crop); }
                         });
                     }
                 }

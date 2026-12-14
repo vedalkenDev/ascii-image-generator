@@ -83,7 +83,7 @@ impl Map {
         resolve(s, &self.exposure)
     }
 
-    fn weight(&self, u: f32, v: f32) -> Option<f32> {
+    pub(super) fn weight(&self, u: f32, v: f32) -> Option<f32> {
         let face = if let Subject::Face(_, [cx, cy, size]) = self.exposure.subject {
             let x = (u - cx) * self.width as f32 / size;
             let y = (v - cy) * self.height as f32 / size;
@@ -225,6 +225,25 @@ mod tests {
     use super::*;
     use crate::ascii::{automatic_style, convert_samples, SampleCache};
     use image::Rgba;
+
+    #[test]
+    fn fixed_ink_density_ignores_a_previous_subject_mask() {
+        let img = RgbaImage::from_fn(128, 64, |x, y| {
+            let value = if x < 64 || y < 16 || y > 48 { 48 } else { 108 };
+            Rgba([value, value, value, 255])
+        });
+        let fixed = crate::style::Style::Terminal.settings(32);
+        let mut subject = Map::new(&img);
+        subject.people = Some(vec![255; 256 * 144]);
+        let mut warmed = super::super::sample_grid(&img, &fixed, true);
+        let clean = convert_samples(&warmed, &fixed).2;
+        warmed.map = Some(subject.into());
+        let reused = convert_samples(&warmed, &fixed).2;
+        assert!(clean
+            .iter()
+            .zip(&reused)
+            .all(|(a, b)| a.ch == b.ch && a.color == b.color));
+    }
 
     #[test]
     fn quiet_shadows_preserve_the_border_of_a_bright_stroke() {

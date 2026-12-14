@@ -2,6 +2,8 @@ use image::RgbaImage;
 
 mod adaptive;
 mod composition;
+mod direction;
+mod rhythm;
 mod landmarks;
 mod person;
 mod shape;
@@ -693,13 +695,15 @@ pub fn convert_samples(samples: &Samples, s: &Settings) -> (u32, u32, Vec<Cell>)
     let prepared = samples.tones(s);
     let cols = samples.cols as usize;
     let source_steps = s.mark == Mark::Cells && s.shade_cells && s.color_kind == ColorKind::Source && s.color && !s.invert;
+    let direction = direction::Direction::new(samples, s);
     let tone = |i: usize| {
         let (rgb, yv) = prepared[i];
         // Saturated colours would nearly disappear under luma-only shading.
         let t = if source_steps && !dots { rgb.into_iter().fold(0.0, f32::max) } else { yv };
-        if s.edge == 0.0 { t } else {
+        let step = if s.edge == 0.0 { t } else {
             (t + s.edge * edge_detail(yv, neighbours(&prepared, i, cols))).clamp(0.0, 1.0)
-        }
+        };
+        direction.as_ref().map_or(step, |d| d.density(samples, &prepared, i, step))
     };
     let steps = (glyph_ramp.len() - 1) as f32;
     let mut levels = None;
@@ -744,6 +748,10 @@ pub fn convert_samples(samples: &Samples, s: &Settings) -> (u32, u32, Vec<Cell>)
         shape::refine(&mut out, cols, &prepared, |i| {
             map.patch((i % cols) as u32, (i / cols) as u32, samples.cols, samples.rows, s.invert)
         });
+    }
+    if direction.is_some() && s.mark == Mark::Chars && !s.directional
+        && matches!(s.charset, Charset::Alphanumeric | Charset::Punctuation) {
+        rhythm::compose(&mut out, cols, &prepared, glyph_ramp);
     }
     composition::balance(samples, s, &mut out);
     (samples.cols, samples.rows, out)

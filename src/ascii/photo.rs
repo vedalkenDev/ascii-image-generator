@@ -53,10 +53,21 @@ pub(super) fn prepare(
     let span = high - low;
     // Limit gain on narrow histograms so sensor noise cannot fill the ramp.
     let strength = ((span - 8.0 / 255.0) / 0.22).clamp(0.0, 1.0);
-    let gain = span.recip().min(4.0);
+    // A narrow dark scene should keep its low key. Leave headroom beyond
+    // the metered white point for light sources and specular reflections.
+    let adaptive = s.adaptive && s.mark == Mark::Chars;
+    let gain = if adaptive {
+        span.recip().min(1.0 + 3.0 * high)
+    } else {
+        span.recip().min(4.0)
+    };
     let black = low.min(1.0 - gain.recip());
     values.extend(samples.rgb.iter().map(|rgb| {
-        let rgb = rgb.map(|v| v + strength * (((v - black) * gain).clamp(0.0, 1.0) - v));
+        let rgb = rgb.map(|v| {
+            let mapped = ((v - black) * gain).clamp(0.0, 1.0);
+            let blend = if adaptive { strength * 0.96 } else { strength };
+            v + blend * (mapped - v)
+        });
         (rgb, luma(rgb))
     }));
 
@@ -83,7 +94,16 @@ pub(super) fn prepare(
         let peak = rgb.into_iter().fold(0.0, f32::max);
         let toe = (peak / 0.06).min(1.0);
         let factor = 1.0 + strength * (toe * (1.0 + lift + detail / y.max(0.08)) - 1.0);
-        values[i].0 = rgb.map(|v| (v * factor).min(1.0));
+        values[i].0 = rgb.map(|v| {
+            let light = v * factor;
+            if adaptive && light > 0.84 {
+                // Ease the top 16% into white. Retain a small contribution
+                // from the original channel even above the metered ceiling.
+                0.84 + 0.16 * ((light - 0.84) / 0.16).tanh() * (0.85 + 0.15 * v)
+            } else {
+                light.min(1.0)
+            }
+        });
     }
     for (i, tone) in values.iter_mut().enumerate() {
         *tone = sample_tone(tone.0, s, None, i);
@@ -104,6 +124,17 @@ mod tests {
 
     fn web(img: &RgbaImage, s: &Settings) -> Vec<Cell> {
         convert_samples(&sample_grid(img, s, true), s).2
+    }
+
+    #[test]
+    fn adaptive_metering_separates_highlights_and_keeps_dark_scenes_dark() {
+        let (_, s) = crate::ascii::automatic_style(64);
+        let image = |levels: [u8; 4]| RgbaImage::from_fn(256,128, |x,_| grey(levels[(x/64) as usize]));
+        let bright = web(&image([20,110,218,250]), &s);
+        assert!(bright[40].color[0] < bright[56].color[0]);
+        let dim = web(&image([5,18,38,56]), &s);
+        assert!(dim[56].color[0] < 180);
+        assert!(dim[40].color[0] < dim[56].color[0]);
     }
 
     #[test]

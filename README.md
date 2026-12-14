@@ -44,7 +44,7 @@ A paid Apple Developer ID and notarization would remove that dialog. This repo d
 
 ## Working in the web editor
 
-Try the controls on Alpenglow, the opening mountain landscape, or drop in your own image. Photos open as editable characters in their original colours. Automatic looks adjust to each photo and crop. They use shadow detail, straight edges and foreground contrast to guide exposure and character placement. Where a cell has a clear contour, the renderer can choose a similarly dark character whose shape follows that contour.
+Try the controls on Alpenglow, the opening mountain landscape, or drop in your own image. Photos open as editable characters in their original colours. Automatic looks adjust to each photo and crop. They use shadow detail, straight edges and foreground contrast to guide exposure and character placement. The renderer checks strokes against neighbouring characters in up to two passes. It reduces marks in quiet dark backgrounds and rolls off bright highlights. For frontal portraits, it uses local contrast to locate eyes and lips and can also emphasise brows and the nose. Low-confidence matches fall back to the wider face treatment. See the [quality benchmark](docs/validation/adaptive-quality.md).
 
 Save an automatic look to reuse your adjustments across pictures. The editor recalculates the treatment for each picture, including Library previews and batch exports. Manual Focus takes priority. Choosing a fixed style keeps that treatment for subsequent imports.
 

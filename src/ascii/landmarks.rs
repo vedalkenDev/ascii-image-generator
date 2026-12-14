@@ -98,7 +98,9 @@ impl Crop {
 impl Landmarks {
     pub(super) fn detect(gray: &[u8], width: usize, height: usize, face: [f32; 3]) -> Option<Self> {
         let crop = Crop::new(gray, width, height, face)?;
-        let threshold = 10.0_f32.max(crop.noise * 1.6);
+        // Variation is measured per pixel, while peaks are averaged across
+        // several rows and columns. Texture should not veto a strong pair.
+        let threshold = 10.0_f32.max(crop.noise * 0.65);
         let mut pair = None;
         let mut best = 0.0;
         for y in 30..=48 {
@@ -106,9 +108,9 @@ impl Landmarks {
             let right = crop.peak(59..=77, y - 4..=y + 4, 4);
             let span = right.x - left.x;
             let weaker = left.contrast.min(right.contrast);
-            if !(25..=45).contains(&span)
+            if !(25..=40).contains(&span)
                 || weaker < threshold
-                || weaker < 0.3 * left.contrast.max(right.contrast)
+                || weaker < 0.45 * left.contrast.max(right.contrast)
             {
                 continue;
             }
@@ -122,16 +124,9 @@ impl Landmarks {
         let (left, right) = pair?;
         let x = (left.x + right.x) / 2;
         let y = (left.y + right.y) / 2;
-        let nose = crop.peak(x - 7..=x + 7, y + 12..=y + 26, 3);
-        let mouth = crop.peak(
-            x - 8..=x + 8,
-            (nose.y + 8).max(y + 25)..=(y + 42).min(88),
-            7,
-        );
-        if nose.contrast < threshold * 0.6
-            || mouth.contrast < threshold
-            || nose.x.abs_diff(mouth.x) > 10
-        {
+        let nose = crop.peak(x - 5..=x + 5, y + 13..=y + 26, 3);
+        let mouth = crop.peak(x - 8..=x + 8, y + 24..=(y + 42).min(88), 7);
+        if mouth.contrast < threshold || x.abs_diff(mouth.x) > 8 {
             return None;
         }
 
@@ -153,7 +148,10 @@ impl Landmarks {
                 add(brow, 15.0, 6.0, 0.7);
             }
         }
-        add(nose, 10.0, 9.0, 0.6);
+        // Front lighting can erase the shadow under the nose.
+        if nose.contrast >= threshold * 0.6 && nose.y + 6 <= mouth.y {
+            add(nose, 10.0, 9.0, 0.6);
+        }
         add(mouth, 19.0, 8.0, 0.9);
         Some(Self { regions })
     }

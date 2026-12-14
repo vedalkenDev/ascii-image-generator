@@ -1,0 +1,44 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>ASCII · Blind review</title>
+<style>
+body{margin:0;background:#151515;color:#eee;font:16px system-ui;text-align:center}
+header,footer{padding:1rem}main{display:flex;gap:1rem;justify-content:center}
+img{max-width:48vw;max-height:76vh;object-fit:contain}button{padding:.7rem 1.3rem;font:inherit;margin:.25rem}
+a{color:inherit}a:focus-visible,button:focus-visible{outline:3px solid orange}
+</style>
+<header></header>
+<main><a target="_blank"><img alt="Left artwork"></a><a target="_blank"><img alt="Right artwork"></a></main>
+<footer><button>Prefer left</button><button>Tie</button><button>Prefer right</button></footer>
+<script>
+const header=document.querySelector('header'),buttons=[...document.querySelectorAll('button')];
+const order=Array.from({length:50},(_,i)=>String(i+1).padStart(3,'0'));
+const votes=[];
+let pair;
+function next(){
+  if(!order.length){
+    document.querySelector('main').hidden=true;
+    document.querySelector('main').replaceChildren();
+    const counts=['before','tie','after'].map(label=>label+' '+votes.filter(v=>v.choice===label).length);
+    header.textContent=counts.join(' · ');
+    const link=document.createElement('a');
+    link.href=URL.createObjectURL(new Blob([JSON.stringify(votes,null,2)],{type:'application/json'}));
+    link.download='ratings.json';link.textContent='Save ratings';
+    document.querySelector('footer').replaceChildren(link);
+    return;
+  }
+  header.textContent=(votes.length+1)+' / 50 · Which artwork reads more clearly? Open either image to inspect it.';
+  const index=Math.floor(Math.random()*order.length);
+  const [id]=order.splice(index,1);
+  pair=Math.random()<.5?['before','after']:['after','before'];
+  buttons.forEach(b=>b.disabled=true);
+  Promise.all([...document.images].map((img,i)=>{
+    img.src=img.parentNode.href=pair[i]+'/render-'+id+'.png';
+    return img.decode();
+  })).then(()=>buttons.forEach((b,i)=>{
+    b.disabled=false;
+    b.onclick=()=>{votes.push({id,choice:[pair[0],'tie',pair[1]][i]});next()};
+  })).catch(()=>header.textContent='Place this file beside the before and after folders.');
+}
+next();
+</script>

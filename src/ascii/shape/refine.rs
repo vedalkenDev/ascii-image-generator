@@ -49,21 +49,6 @@ pub(super) fn run(
     tones: &[Tone],
     patch: impl Fn(usize) -> [u8; 16],
 ) {
-    // Bound both scratch memory and template comparisons on large web exports.
-    if cells.len() > 65_536 {
-        return;
-    }
-    let targets: Vec<_> = cells
-        .iter()
-        .enumerate()
-        .map(|(i, c)| {
-            if c.ch.is_ascii_graphic() {
-                target(c.ch, patch(i))
-            } else {
-                None
-            }
-        })
-        .collect();
     let glyphs: Vec<_> = GLYPHS
         .iter()
         .map(|&(ink, weights)| {
@@ -76,14 +61,47 @@ pub(super) fn run(
         })
         .collect();
 
+    // Hold whole rows plus one neighbouring row on either side. Keep the
+    // original coverage across both sweeps even when a glyph is replaced.
+    let original: Vec<_> = cells.iter().map(|c| c.ch).collect();
+    let band = (32_768 / cols).max(1) * cols;
+    let bands = cells.len().div_ceil(band);
     for pass in 0..2 {
         let mut changed = false;
-        for n in 0..cells.len() {
-            let i = if pass == 0 { n } else { cells.len() - 1 - n };
-            let Some(t) = &targets[i] else { continue };
-            let ch = best_glyph(i, t, cells, cols, tones, &targets, &glyphs);
-            changed |= cells[i].ch != ch;
-            cells[i].ch = ch;
+        for n in 0..bands {
+            let start = if pass == 0 { n } else { bands - 1 - n } * band;
+            let end = (start + band).min(cells.len());
+            let lo = start.saturating_sub(cols);
+            let hi = (end + cols).min(cells.len());
+            let targets: Vec<_> = (lo..hi)
+                .map(|i| {
+                    let ch = original[i];
+                    if ch.is_ascii_graphic() {
+                        target(ch, patch(i))
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            for offset in 0..end - start {
+                let i = if pass == 0 {
+                    start + offset
+                } else {
+                    end - 1 - offset
+                };
+                let Some(t) = &targets[i - lo] else { continue };
+                let ch = best_glyph(
+                    i - lo,
+                    t,
+                    &cells[lo..hi],
+                    cols,
+                    &tones[lo..hi],
+                    &targets,
+                    &glyphs,
+                );
+                changed |= cells[i].ch != ch;
+                cells[i].ch = ch;
+            }
         }
         if !changed {
             break;
@@ -198,6 +216,20 @@ mod tests {
         refine(&mut cells, 5, &[([0.; 3], 0.5); 5], |i| patches[i]);
         assert_eq!(cells.map(|c| c.ch), ['/', '\\', '(', ' ', '@']);
         assert!(cells.iter().all(|c| c.color == CELL.color));
+    }
+
+    #[test]
+    fn high_detail_keeps_contours_across_bands() {
+        let mut cells = vec![CELL; 65540];
+        let tones = vec![([0.; 3], 0.5); cells.len()];
+        refine(&mut cells, 4, &tones, |i| {
+            if (32764..32772).contains(&i) {
+                stroke('|')
+            } else {
+                [0; 16]
+            }
+        });
+        assert!(cells[32764..32772].iter().all(|c| c.ch == '|'));
     }
 
     const CROSS: [u8; 16] = [

@@ -1,0 +1,252 @@
+[
+  {
+    "file": "stills/01-portrait-dark-skin.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Girl_of_the_Welayta_people.jpg",
+    "sha256": "53cd59ca965c0fffc0d9697e5edc9c72688a98866308d769011aef55f3af46d9"
+  },
+  {
+    "file": "stills/02-portrait-brown-skin.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Portrait_Nepalese_hindu_priest_in_Kathmandu-070A2930.jpg",
+    "sha256": "bee6c5f779fa7a290168140a5493097deb0853f0d77a337e091488e1d4f9383b"
+  },
+  {
+    "file": "stills/03-portrait-light-skin.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Bearded_man_smoking_pipe-3013924.jpg",
+    "sha256": "f99dcdc2a9b0552484facdc31f4383403e3487091cd2c3ba517ef0a7311997d1"
+  },
+  {
+    "file": "stills/04-portrait-smile-street.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Fishmonger_smiling,_Maracaibo_street_market,_Venezuela.jpg",
+    "sha256": "2e406bfd38e2163b096e1508c8a92af1dd831bd4d3c2d790785ee7506f73ba30"
+  },
+  {
+    "file": "stills/05-portrait-bw.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Elderly_man_in_Rhodes,_Greece_(black_and_white).jpg",
+    "sha256": "5dcc96d5d0f0e8d74471bcae371984559a9708f7bc439f0f0ed4dda1a5aa5979"
+  },
+  {
+    "file": "stills/06-landscape-rainbow.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:2013_Rainbow_over_Washfold.jpg",
+    "sha256": "8570382088c1c4cdc1787c07aa0c30dac76da21622db86ff156d10a528d3f618"
+  },
+  {
+    "file": "stills/07-landscape-dawn-river.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Ahuriri_River_before_sunrise,_Canterbury,_New_Zealand.jpg",
+    "sha256": "f30fbe98138efd520b58be8504b71728cd6f046b1411f557dcedb018fe386b5c"
+  },
+  {
+    "file": "stills/08-landscape-wilderness.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Alone_in_the_unspoilt_wilderness_(Unsplash).jpg",
+    "sha256": "feaf9c784a109e91dbaaa7dc83a0157de1db910ae09bdb71d465d9e954b1181a"
+  },
+  {
+    "file": "stills/09-arch-station-hall.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Antwerp_Central_Station_full_size.jpg",
+    "sha256": "ee243dcc6231a23046d80a81d661f3db51c03d6943c57e7d2f3c44274f253947"
+  },
+  {
+    "file": "stills/10-arch-blue-street.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:2018_01_(Blue)_-_Chaouen.jpg",
+    "sha256": "5b1a3b87ae5891fe502cd2952b6538536978c7247bfb74a496f1dedaf29ba981"
+  },
+  {
+    "file": "stills/11-arch-colonnade.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Portico_gallery_perspective_%C3%89cole_Militaire_Cour_d%27Honneur_Paris.jpg",
+    "sha256": "ab7e89e81a9a711c23f3c19b9e1762c8bcc480d5024a325f340dc4a484bc3434"
+  },
+  {
+    "file": "stills/12-animal-lion.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Lion_waiting_in_Namibia.jpg",
+    "sha256": "564e2b276db9c097c0b1496fa2c60e092b971094f9c9de1dfa489f90add1686f"
+  },
+  {
+    "file": "stills/13-animal-cat-snow.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Felis_catus-cat_on_snow.jpg",
+    "sha256": "3b8baa1d9137d83e49e596b5825b9ffa77dd052584575df131c1c2a800a785e5"
+  },
+  {
+    "file": "stills/14-animal-zebra.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Plains_Zebra_Equus_quagga.jpg",
+    "sha256": "a1dc3de63f10a8c2ccccf925eb1c2e872128ac2d9d5293e74ae5ba25f66c816c"
+  },
+  {
+    "file": "stills/15-animal-rhea.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Erfurt_-_Th%C3%BCringer_Zoopark_-_Rhea_americana_01.jpg",
+    "sha256": "e4a68d73994d4750149fdfa3749cead8a69b0a97c561043f235eda390c7c3a88"
+  },
+  {
+    "file": "stills/16-object-wrenches.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Gedore_No._7_combination_wrenches_6%E2%80%9319_mm.jpg",
+    "sha256": "6c568c5447f8b266f78edd6c833fe7d47c5d9b7b31c5258fc3fa257e45f7f5f2"
+  },
+  {
+    "file": "stills/17-object-bottle.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Colorful_bottle.jpg",
+    "sha256": "cad25dabb504eddf985af939a968854e7f8a3f4a2d3dbdaeb54fb11ee8fe5354"
+  },
+  {
+    "file": "stills/18-food-display.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Good_Food_Display_-_NCI_Visuals_Online.jpg",
+    "sha256": "64b81080addc9897ded8dbc499b5954bce456f1e2e9b24b3827ac44c34c64427"
+  },
+  {
+    "file": "stills/19-food-table.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Christmas_table_(Serbian_cuisine).jpg",
+    "sha256": "3dfc0771de6f468491e5e42660df5f7db6a7342caff2aa1a4c0f7b049fcace5e"
+  },
+  {
+    "file": "stills/20-night-kimono.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Kimono_Forest_at_night,_Arashiyama_Station,_Arashiyama,_Kyoto,_Japan.jpg",
+    "sha256": "7ad974338e8eb67f9935a32eefefe18cfb6b50d8b87d1bd7b34ea1934bab4b83"
+  },
+  {
+    "file": "stills/21-dark-candle.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Candle_at_the_Trinity_College_Chapel,_Oxford-L1002981.jpg",
+    "sha256": "a7aa1aeccbe34e28198e06b81c7913fc02cfe785f1381f973171d58cffba11cb"
+  },
+  {
+    "file": "stills/22-night-fire.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Fire_breathing_2_Luc_Viatour.jpg",
+    "sha256": "a260fe4463286247ca7136f0db848b40aecba82e6fd8fb5ffa4a1a6f75a38960"
+  },
+  {
+    "file": "stills/23-texture-craft-card.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Coloured,_textured_craft_card_edit.jpg",
+    "sha256": "099ed20de712d0d0e9f18d8ee0bdf0ef8bfebda03e826a6578998f6453a15c5a"
+  },
+  {
+    "file": "stills/24-graphic-rubik.svg",
+    "source": "https://commons.wikimedia.org/wiki/File:Rubik%27s_cube.svg",
+    "sha256": "df89eee43b72909967e0f38b6c56d9cb856a30da68a63068b9c9f127795ada33"
+  },
+  {
+    "file": "stills/25-transparent-dice.png",
+    "source": "https://commons.wikimedia.org/wiki/File:PNG_transparency_demonstration_1.png",
+    "sha256": "c4e870d358d64ce677e958c156d0e3fba466993d8e915fc81c5dc64937a9b696"
+  },
+  {
+    "file": "stills2/26-portrait-backlit.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Portrait_of_a_young_woman_wearing_a_gray_balaclava.jpg",
+    "sha256": "f2ecb1adada8062252a4a893e9cf2a782bb0950d9ba3aedc9a4a22e6a50e1b8e"
+  },
+  {
+    "file": "stills2/27-portrait-child.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Boy_Face_from_Venezuela.jpg",
+    "sha256": "c7c13f08c40850a1158c851588ccbc9520e4e3785314ccd754a030036b9ee0e4"
+  },
+  {
+    "file": "stills2/28-portrait-elderly.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Portrait_of_an_old_woman_-_Peter_Paul_Rubens.jpg",
+    "sha256": "65df7b604410ee1942daf964b02a45283de14e7f574a4cb9d2aba7569ff52340"
+  },
+  {
+    "file": "stills2/29-group-crowd.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Hatfield_Heath_Festival_2017_-_people_by_the_arena.jpg",
+    "sha256": "48a1a1cc74386e2dbb87415d7b06d5f3b6bb4f3156bfc099cae9db163fe395fe"
+  },
+  {
+    "file": "stills2/30-silhouette-sunset.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Silhouette_of_a_fisherman_standing_on_his_pirogue_at_sunset_with_orange_clouds_in_Don_Det_Si_Phan_Don_Laos.jpg",
+    "sha256": "2a8d2f038f9595612052a9e331e9defee726b9f606e85475f2c82b932ad4c307"
+  },
+  {
+    "file": "stills2/31-fog-forest.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Forested_hills_in_Lysekil_in_fog_-_B%26W.jpg",
+    "sha256": "0143d9b4b41140dd410a8c8d204ff99002bbec5896d7487a7d33c80be02b555b"
+  },
+  {
+    "file": "stills2/32-highkey-snow.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Snow-covered_Saint-Charles_Cemetery_6.jpg",
+    "sha256": "f33198cc21edd03cd979538ab627db47e3858e2d639bcb3dc146d8bbbf6e4fea"
+  },
+  {
+    "file": "stills2/33-night-milkyway.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:036_Milky_Way_during_Perseids_seen_from_Oeschinensee_with_water_reflections_Photo_by_Giles_Laurent.jpg",
+    "sha256": "f2def2efe33a85b0b477317b1594cea66ce30c4bb0d1ab108e3fb6fd89d04dec"
+  },
+  {
+    "file": "stills2/34-neon-city.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Colorful_neon_street_signs_in_Kabukich%C5%8D,_Shinjuku,_Tokyo.jpg",
+    "sha256": "a2a1ba5b8ca100d2e318ed7ead5c2cc7969feebeaddb70ff066daa0ed62b7f02"
+  },
+  {
+    "file": "stills2/35-underwater-reef.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Coral_oreja_de_elefante_(Amplexidiscus_fenestrafer),_Nosy_Kalakajoro,_Madagascar,_2025-09-14,_DD_90.jpg",
+    "sha256": "4f0bfd9f56ae0000dad6ab13466c5e7b24175d8ca81c9be8fa3a8c006e86d879"
+  },
+  {
+    "file": "stills2/36-macro-insect.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Attacus_taprobanis-Kadavoor-2018-07-07-001.jpg",
+    "sha256": "c8b0093f6e6f98d0f7ff1895279ce42ff601689d6b0305700b071cb082a0cc43"
+  },
+  {
+    "file": "stills2/37-macro-flower.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Chrysantheme_rot_tautropfen_-20191024-RM-102058.jpg",
+    "sha256": "85624b848bf112ad7888b5fe0f42e6601d6ab2620a04b5b7fe81f80c6b61a400"
+  },
+  {
+    "file": "stills2/38-aerial-city.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:2013-Aerial-Mount_of_Olives.jpg",
+    "sha256": "e47b0dcd0b2ea16ba195a6c83bf5ae70f698b077c5e54f2b06dfb85427785b73"
+  },
+  {
+    "file": "stills2/39-interior-church.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Interior_Nave_Roof_Antonys_Church_Kollam_Kerala_Mar22_A7C_01679.jpg",
+    "sha256": "ce10c24810280905dc11c63175e8ae2ab765ddeccc20eeaff26f434f01aebf5b"
+  },
+  {
+    "file": "stills2/40-lowlight.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Candle_light_projected_through_a_glass_orb.jpg",
+    "sha256": "46a9fa36e10b242859266c254b34b5f04f6f0cdc830ffc6a9085edeadbd2a9bc"
+  },
+  {
+    "file": "stills2/41-moon.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:042_Full_Moon_rising_behind_Chasseral_during_sunset_Photo_by_Giles_Laurent.jpg",
+    "sha256": "c0745523dda6fd6cf677a4c05a4c2c44f1831bfc99e8de8b5b3cd6e78ac3ea56"
+  },
+  {
+    "file": "stills2/42-car-red.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:VW_Golf_R,_Berlin_(1X7A3939).jpg",
+    "sha256": "a5c0034fb334a5f45dcc16b005897881629e6e6e3dde5c4e82a4cbc3924c5a28"
+  },
+  {
+    "file": "stills2/43-bird-flight.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Steppe_Eagle_2.jpg",
+    "sha256": "1cfe70db3d62fd35c3584e426d69816b146b27633a9ec89c58fe41a1f7f7859f"
+  },
+  {
+    "file": "stills2/44-dog-black.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Labrador_Retriever_-_Yellow.JPG",
+    "sha256": "08ae0c71413ada5f7abc956dc5df302eae29cd9369c1dbf931300318b873d47f"
+  },
+  {
+    "file": "stills2/45-sign-text.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Espolla_street-sign_Carrer_Esgl%C3%A9sia.jpg",
+    "sha256": "98cc89dad91675ce7dfd2e81f878e3eb156ceaefef55d4a6a8310e164b5ce9fe"
+  },
+  {
+    "file": "stills2/46-painting.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Pierre-Augustin_Caron_de_Beaumarchais_par_Jean-Marc_Nattier.jpg",
+    "sha256": "fe9ea11a6b393814447c13f75df8019de10f62488dc69bda6050f8efa8587a8a"
+  },
+  {
+    "file": "stills2/47-drawing-lineart.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Tupinamb%C3%A1_cannibals_(de_Bry,_1593).jpg",
+    "sha256": "7d7c5b92a4708b00aa1b6bab61bd0a321eb5decd714b0fcbd7eab7a18c708d25"
+  },
+  {
+    "file": "stills2/48-desert-dunes.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Sossusvlei_sand_dunes.jpg",
+    "sha256": "ba075b9c933030e64093d702a3e9a6cf31932b1a7a964b0357cb333abadd988a"
+  },
+  {
+    "file": "stills2/49-waterfall-long.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Klonglan_waterfall_03.jpg",
+    "sha256": "5c7451faccae22e4f0e4cdfafa33b7c6440ef773011910d0f398a1aa19fab6a2"
+  },
+  {
+    "file": "stills2/50-market-fruit.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Child_working_selling_vegetables_in_downtown_Maracaibo.jpg",
+    "sha256": "f021604e02652a5a44fa9469322a8797e6ed30cb2beaaff20cce839a663b15e1"
+  }
+]

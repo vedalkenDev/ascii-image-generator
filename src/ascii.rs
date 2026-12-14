@@ -1,6 +1,7 @@
 use image::RgbaImage;
 
 mod adaptive;
+mod landmarks;
 mod person;
 mod shape;
 mod face;
@@ -456,6 +457,10 @@ impl Samples {
             if s.adaptive && s.focus.strength == 0.0 {
                 if let Some(map) = &self.map {
                     map.distribute(&mut values, self.cols, self.rows, s.invert);
+                    if s.auto_levels && !s.invert && s.grain == 0.0 && s.custom_ramp.is_none()
+                        && s.mark == Mark::Chars && s.dither == Dither::Default {
+                        map.quiet_background(&self.rgb, &mut values, self.cols as usize);
+                    }
                 }
             }
             if s.focus.strength > 0.0 {
@@ -730,6 +735,11 @@ pub fn convert_samples(samples: &Samples, s: &Settings) -> (u32, u32, Vec<Cell>)
                 .unwrap_or(ch)
         } else { ch };
         out.push(Cell { ch, color: shaded_color(s, rgb, yv, ch) });
+    }
+    if let Some(map) = shapes.filter(|m| m.has_contours(samples.cols, samples.rows)) {
+        shape::refine(&mut out, cols, &prepared, |i| {
+            map.patch((i % cols) as u32, (i / cols) as u32, samples.cols, samples.rows, s.invert)
+        });
     }
     (samples.cols, samples.rows, out)
 }

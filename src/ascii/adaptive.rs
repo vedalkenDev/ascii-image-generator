@@ -1,5 +1,6 @@
 //! Per-picture data, shared by detail levels and never written to a recipe.
 use super::{
+    landmarks::Landmarks,
     luma, person, shape,
     subject::{self, Exposure, Subject},
     RgbaImage, Settings, Tone,
@@ -7,6 +8,7 @@ use super::{
 
 pub(super) struct Map {
     exposure: Exposure,
+    landmarks: Option<Landmarks>,
     width: usize,
     height: usize,
     gray: Vec<u8>,
@@ -43,7 +45,7 @@ impl Map {
         let mut opaque = true;
         let mut low = 255;
         let mut high = 0;
-        let gray = img
+        let gray: Vec<u8> = img
             .pixels()
             .map(|p| {
                 opaque &= p[3] == 255;
@@ -63,7 +65,12 @@ impl Map {
         } else {
             None
         };
+        let landmarks = match exposure.subject {
+            Subject::Face(_, face) => Landmarks::detect(&gray, width, height, face),
+            _ => None,
+        };
         Self {
+            landmarks,
             exposure,
             width,
             height,
@@ -110,7 +117,55 @@ impl Map {
         Some(weight.max(face) + face * 0.35)
     }
 
+    // Measure the unadjusted neighbourhood. Exposure recovery can otherwise
+    // turn a few levels of sensor noise into a field of visible marks.
+    pub(super) fn quiet_background(&self, raw: &[[f32; 3]], values: &mut [Tone], cols: usize) {
+        let rows = raw.len() / cols;
+        for (i, (_, tone)) in values.iter_mut().enumerate() {
+            let peak = raw[i].into_iter().fold(0.0, f32::max);
+            if peak >= 0.12 || *tone > 0.48 {
+                continue;
+            }
+            let x = i % cols;
+            let y = i / cols;
+            let u = (x as f32 + 0.5) / cols as f32;
+            let v = (y as f32 + 0.5) / rows as f32;
+            if self.weight(u, v).is_some_and(|w| w > 0.5) {
+                continue;
+            }
+            let mut contrast = 0.0_f32;
+            for row in y.saturating_sub(1)..=(y + 1).min(rows - 1) {
+                for col in x.saturating_sub(1)..=(x + 1).min(cols - 1) {
+                    let other = raw[row * cols + col];
+                    for k in 0..3 {
+                        contrast = contrast.max((raw[i][k] - other[k]).abs());
+                    }
+                }
+            }
+            let quiet = ((0.035 - contrast) / 0.025).clamp(0.0, 1.0);
+            *tone *= 1.0 - quiet * ((0.12 - peak) / 0.08).min(1.0);
+        }
+    }
+
     pub(super) fn distribute(&self, values: &mut [Tone], cols: u32, rows: u32, invert: bool) {
+        // Use the same unmodified neighbours for both sides of each feature.
+        if let Some(features) = &self.landmarks {
+            let original = values.to_vec();
+            for (i, (rgb, tone)) in values.iter_mut().enumerate() {
+                let u = ((i as u32 % cols) as f32 + 0.5) / cols as f32;
+                let v = ((i as u32 / cols) as f32 + 0.5) / rows as f32;
+                let w = features.weight(u, v);
+                if w == 0.0 {
+                    continue;
+                }
+                let mean = super::neighbours(&original, i, cols as usize)
+                    .iter()
+                    .sum::<f32>()
+                    * 0.25;
+                let delta = (*tone - mean).clamp(-0.16, 0.16) * w * 0.65;
+                *rgb = rgb.map(|c| (c + if invert { -delta } else { delta }).clamp(0.0, 1.0));
+            }
+        }
         // Keep the grid aligned with the original. Shift ink coverage, not cell positions.
         for (i, (rgb, tone)) in values.iter_mut().enumerate() {
             let u = ((i as u32 % cols) as f32 + 0.5) / cols as f32;
@@ -126,6 +181,10 @@ impl Map {
         }
     }
 
+    pub(super) fn has_contours(&self, cols: u32, rows: u32) -> bool {
+        self.width >= cols as usize * 2 && self.height >= rows as usize * 2
+    }
+
     pub(super) fn glyph(
         &self,
         x: u32,
@@ -136,12 +195,13 @@ impl Map {
         invert: bool,
     ) -> char {
         // Subpixel cells have no internal contour to match.
-        if !tonal.is_ascii_graphic()
-            || self.width < cols as usize * 2
-            || self.height < rows as usize * 2
-        {
+        if !tonal.is_ascii_graphic() || !self.has_contours(cols, rows) {
             return tonal;
         }
+        shape::matched(&self.patch(x, y, cols, rows, invert), tonal)
+    }
+
+    pub(super) fn patch(&self, x: u32, y: u32, cols: u32, rows: u32, invert: bool) -> [u8; 16] {
         let coord = |i: u32, n: u32, side: usize| {
             std::array::from_fn::<_, 4, _>(|j| {
                 ((8 * i as u64 + 2 * j as u64 + 1) * side as u64 / (8 * n as u64)) as usize
@@ -149,15 +209,14 @@ impl Map {
         };
         let xs = coord(x, cols, self.width);
         let ys = coord(y, rows, self.height);
-        let patch = std::array::from_fn(|i| {
+        std::array::from_fn(|i| {
             let b = self.gray[ys[i / 4] * self.width + xs[i % 4]];
             if invert {
                 255 - b
             } else {
                 b
             }
-        });
-        shape::matched(&patch, tonal)
+        })
     }
 }
 
@@ -166,6 +225,16 @@ mod tests {
     use super::*;
     use crate::ascii::{automatic_style, convert_samples, SampleCache};
     use image::Rgba;
+
+    #[test]
+    fn quiet_shadows_preserve_the_border_of_a_bright_stroke() {
+        let map = Map::new(&RgbaImage::from_pixel(7, 1, Rgba([8, 8, 8, 255])));
+        let mut raw = [[0.03; 3]; 7];
+        raw[3] = [0.8; 3];
+        let mut values = [([0.3; 3], 0.3); 7];
+        map.quiet_background(&raw, &mut values, 7);
+        assert_eq!(values.map(|v| v.1), [0., 0., 0.3, 0.3, 0.3, 0., 0.]);
+    }
 
     #[test]
     fn moves_ink_toward_the_person_without_moving_cells() {

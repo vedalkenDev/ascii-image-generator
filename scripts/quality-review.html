@@ -1,44 +1,153 @@
 <!doctype html>
+<html lang="en">
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
 <title>ASCII · Blind review</title>
 <style>
-body{margin:0;background:#151515;color:#eee;font:16px system-ui;text-align:center}
-header,footer{padding:1rem}main{display:flex;gap:1rem;justify-content:center}
-img{max-width:48vw;max-height:76vh;object-fit:contain}button{padding:.7rem 1.3rem;font:inherit;margin:.25rem}
-a{color:inherit}a:focus-visible,button:focus-visible{outline:3px solid orange}
+  * { box-sizing: border-box }
+  body { margin: auto; padding: 1rem; background: #151515; color: #eee; font: 16px system-ui; text-align: center }
+  h1 { font-size: 1.2rem; margin: 0 }
+  p { margin: .7rem auto }
+  button, select { background: #282828; color: inherit; border: 1px solid #666; border-radius: .4rem; font: inherit; padding: .55rem; margin: .2rem }
+  button:enabled:hover, button[aria-pressed=true] { background: #eee; color: #151515 }
+  button:disabled { opacity: .5 }
+  :focus-visible { outline: 3px solid orange; outline-offset: 2px }
+  kbd { font-size: .9rem; opacity: .8 }
+  #pair { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); place-items: center; gap: .75rem; height: 55vh }
+  img { width: 100%; height: 55vh; object-fit: contain; user-select: none; pointer-events: none }
+  footer { margin-top: 1rem; color: #ccc }
+  #setup { margin-top: 20vh }
 </style>
-<header></header>
-<main><a target="_blank"><img alt="Left artwork"></a><a target="_blank"><img alt="Right artwork"></a></main>
-<footer><button>Prefer left</button><button>Tie</button><button>Prefer right</button></footer>
+<h1>Which artwork looks better?</h1>
+<p id="status" role="status">Choose a round. Each pair appears once.</p>
+<section id="setup">
+  <button data-round="10">Start 10 pairs</button>
+  <button data-round="50">Review all 50</button>
+</section>
+<main hidden>
+  <label>View
+    <select id="scale">
+      <option value="fit">Fit</option>
+      <option value="96">96 px</option>
+      <option value="32">32 px</option>
+    </select>
+  </label>
+  <kbd>V</kbd> to cycle
+  <div id="pair">
+    <img draggable="false" alt="Left artwork">
+    <img draggable="false" alt="Right artwork">
+  </div>
+  <div id="reasons" role="group" aria-label="Reason"></div>
+  <div>
+    <button data-vote="left"><kbd>←</kbd> Left</button>
+    <button data-vote="tie"><kbd>T</kbd> Tie</button>
+    <button data-vote="right">Right <kbd>→</kbd></button>
+  </div>
+</main>
+<footer>
+  <button id="save" hidden>Save ratings</button>
+  <p>Ratings stay on this device. Save before closing the page.</p>
+</footer>
 <script>
-const header=document.querySelector('header'),buttons=[...document.querySelectorAll('button')];
-const order=Array.from({length:50},(_,i)=>String(i+1).padStart(3,'0'));
-const votes=[];
-let pair;
-function next(){
-  if(!order.length){
-    document.querySelector('main').hidden=true;
-    document.querySelector('main').replaceChildren();
-    const counts=['before','tie','after'].map(label=>label+' '+votes.filter(v=>v.choice===label).length);
-    header.textContent=counts.join(' · ');
-    const link=document.createElement('a');
-    link.href=URL.createObjectURL(new Blob([JSON.stringify(votes,null,2)],{type:'application/json'}));
-    link.download='ratings.json';link.textContent='Save ratings';
-    document.querySelector('footer').replaceChildren(link);
+const get = selector => document.querySelector(selector);
+const statusLine = get('#status');
+const embedded = '__REPORT_ID__';
+const hash = location.hash.slice(1);
+const reportId = embedded.startsWith('__') ? (new URLSearchParams(hash).get('reportId') ?? hash) : embedded;
+const session = { version: 1, reportId, sessionId: crypto.randomUUID(), roundSize: 0, votes: [] };
+const remaining = Array.from({length: 50}, (_, i) => String(i + 1).padStart(3, '0'));
+const images = [...document.images];
+const choices = [...document.querySelectorAll('[data-vote]')];
+const reasons = ['Overall', 'Silhouette', 'Tone', 'Texture', 'Recognisability'];
+const scale = get('#scale');
+
+for (const [index, label] of reasons.entries()) {
+  const button = document.createElement('button');
+  button.dataset.criterion = label.toLowerCase();
+  button.textContent = (index + 1) + ' ' + label;
+  button.onclick = () => {
+    for (const option of get('#reasons').children) {
+      option.setAttribute('aria-pressed', String(option === button));
+    }
+  };
+  get('#reasons').append(button);
+}
+
+scale.onchange = () => {
+  for (const image of images) image.style.maxWidth = scale.value === 'fit' ? '' : scale.value + 'px';
+};
+
+async function next() {
+  const { votes, roundSize } = session;
+  get('#save').hidden = !votes.length;
+  if (votes.length === roundSize) {
+    get('main').hidden = true;
+    statusLine.textContent = 'Round complete. Save your ' + roundSize + ' ratings.';
+    get('#save').focus();
     return;
   }
-  header.textContent=(votes.length+1)+' / 50 · Which artwork reads more clearly? Open either image to inspect it.';
-  const index=Math.floor(Math.random()*order.length);
-  const [id]=order.splice(index,1);
-  pair=Math.random()<.5?['before','after']:['after','before'];
-  buttons.forEach(b=>b.disabled=true);
-  Promise.all([...document.images].map((img,i)=>{
-    img.src=img.parentNode.href=pair[i]+'/render-'+id+'.png';
-    return img.decode();
-  })).then(()=>buttons.forEach((b,i)=>{
-    b.disabled=false;
-    b.onclick=()=>{votes.push({id,choice:[pair[0],'tie',pair[1]][i]});next()};
-  })).catch(()=>header.textContent='Place this file beside the before and after folders.');
+  statusLine.textContent = 'Pair ' + (votes.length + 1) + ' of ' + roundSize + ' · Pick a reason, then vote.';
+  get('#reasons').firstElementChild.click();
+  for (const button of choices) button.disabled = true;
+  get('#pair').style.visibility = 'hidden';
+  const [id] = remaining.splice(Math.floor(Math.random() * remaining.length), 1);
+  const sides = Math.random() < .5 ? ['before', 'after'] : ['after', 'before'];
+  try {
+    await Promise.all(images.map((image, i) => {
+      image.src = sides[i] + '/render-' + id + '.png';
+      return image.decode();
+    }));
+  } catch {
+    statusLine.textContent = 'Could not load both artworks. Check the report folders and reload.';
+    return;
+  }
+  get('#pair').style.visibility = 'visible';
+  const outcomes = { left: sides[0], tie: 'tie', right: sides[1] };
+  for (const button of choices) {
+    button.disabled = false;
+    button.onclick = () => {
+      const criterion = get('[aria-pressed=true]').dataset.criterion;
+      votes.push({ id, choice: outcomes[button.dataset.vote], criterion, scale: scale.value });
+      next();
+    };
+  }
 }
-next();
+
+if (!/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$/.test(reportId)) {
+  get('#setup').hidden = true;
+  statusLine.textContent = 'Missing or invalid report ID. Open the review link from the organiser.';
+}
+for (const button of document.querySelectorAll('[data-round]')) {
+  button.onclick = () => {
+    session.roundSize = Number(button.dataset.round);
+    get('#setup').hidden = true;
+    get('main').hidden = false;
+    next();
+  };
+}
+
+document.addEventListener('keydown', event => {
+  if (get('main').hidden || event.ctrlKey || event.metaKey || event.altKey) return;
+  const key = event.key.toLowerCase();
+  if (event.target === scale && key.startsWith('arrow')) return;
+  const vote = { arrowleft: 'left', t: 'tie', arrowright: 'right' }[key];
+  if (vote) {
+    event.preventDefault();
+    if (!event.repeat) get('[data-vote=' + vote + ']').click();
+  } else if (/^[1-5]$/.test(key)) {
+    get('#reasons').children[Number(key) - 1].click();
+  } else if (key === 'v') {
+    scale.selectedIndex = (scale.selectedIndex + 1) % scale.length;
+    scale.onchange();
+  }
+});
+
+get('#save').onclick = () => {
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([JSON.stringify(session, null, 2)], {type: 'application/json'}));
+  link.download = 'ratings-' + session.sessionId + '-' + session.votes.length + '.json';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+};
 </script>
+</html>

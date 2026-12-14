@@ -959,6 +959,8 @@ impl eframe::App for App {
                 }
 
                 let img = self.source.as_ref().unwrap();
+                #[cfg(target_arch = "wasm32")]
+                let avail = panel::web::interaction_area(avail);
                 let fit = fit_rect(avail, img.width() as f32, img.height() as f32);
                 #[cfg(target_arch = "wasm32")]
                 {

@@ -46,6 +46,9 @@ impl Inspection {
 
 impl App {
     pub fn inspect(&mut self, ui: &mut egui::Ui, fit: Rect, avail: Rect) {
+        let clip = ui.clip_rect().intersect(avail);
+        #[cfg(target_arch = "wasm32")]
+        let clip = if crate::panel::web::interacting() { ui.ctx().screen_rect() } else { clip };
         let response = ui.allocate_rect(avail, egui::Sense::click_and_drag());
         let view = &mut self.inspection;
         view.center = fit.center().to_vec2();
@@ -89,7 +92,7 @@ impl App {
         let bound = ((size - avail.size()) * 0.5).max(Vec2::ZERO);
         view.offset = view.offset.clamp(-bound, bound);
         let rect = Rect::from_center_size(fit.center() + view.offset, size);
-        ui.set_clip_rect(ui.clip_rect().intersect(avail));
+        ui.set_clip_rect(clip);
         #[cfg(target_arch = "wasm32")]
         {
             // Publish both the whole image and the visible portion in backing pixels.

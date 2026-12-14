@@ -43,7 +43,7 @@ async function run(browser) {
   await page.locator("#ca-undo").click();
   await page.waitForFunction(() => document.querySelector("#ca-columns-number").value === "120");
 
-  const original = on => page.waitForSelector('#ca-original[aria-pressed="' + on + '"]');
+  const original = on => page.waitForSelector('#ca-original[aria-pressed="' + on + '"]',{state:"attached"});
   await page.mouse.move(600, 360);
   await page.mouse.down();
   await original(true);

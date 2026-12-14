@@ -189,7 +189,7 @@ async function test(browser) {
   assert(await p.getByLabel("Video file").isVisible());
   assert(await p.locator(".studio-scroll").evaluate(el=>el.clientHeight>0 && el.scrollWidth<=el.clientWidth+1));
   await shot("motion-mobile");
-  await p.getByLabel("Movement").selectOption({label:"Source only"});
+  await click("Source only");
   await click("Play");
   await p.getByText("Playing locally",{exact:true}).waitFor();
   await p.locator("#motion-preview").evaluate(async c=>{
@@ -208,6 +208,7 @@ async function test(browser) {
   await click("Stop");
   await p.setViewportSize({width:1280,height:800});
   console.log("Mobile Motion controls and playback passed. Riso grain stayed fixed during Source only playback.");
+  await p.click("#ca-studio");
   await click("Effects"); await click("Teletext");
   await p.waitForSelector('#stage canvas[data-process="Teletext"]');
   await click("Motion");
@@ -238,6 +239,7 @@ async function test(browser) {
           video.onloadedmetadata=resolve;
           video.onerror=()=>reject(Error("Cannot decode exported video"));
         });
+        if (Math.abs(video.duration-3)>.001) throw Error(format+" duration "+video.duration);
         return [video.videoWidth,video.videoHeight];
       } finally { URL.revokeObjectURL(video.src); }
     },format);
@@ -247,7 +249,7 @@ async function test(browser) {
   }
   await p.locator('#studio input[type=file]').setInputFiles(path.join(out,"clip.webm"));
   await p.getByText(/Video ready/).waitFor();
-  await p.getByLabel("Movement").selectOption({label:"Source only"});
+  await click("Source only");
   assert.equal(await p.locator("#stage canvas[data-process]").getAttribute("data-process"),"Teletext");
   await click("Play");
   await p.getByText("Playing locally",{exact:true}).waitFor();
@@ -277,9 +279,10 @@ async function test(browser) {
   await p.waitForFunction(()=>window.cameraStream.getTracks().every(track=>track.readyState==="ended"));
   await click("Start camera");
   await p.getByText(/Camera on/).waitFor();
+  await p.click("#ca-studio");
   await click("Layout");
   await p.waitForFunction(()=>window.cameraStream.getTracks().every(track=>track.readyState==="ended"));
-  await p.getByText("Still selected. Camera off.",{exact:true}).waitFor();
+  assert.equal(await p.locator("#motion-preview").count(),0);
   await p.setViewportSize({width:360,height:740});
   await shot("layout-mobile");
   assert(await p.locator("#studio").evaluate(el=>el.scrollWidth<=el.clientWidth));

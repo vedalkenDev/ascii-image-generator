@@ -1242,7 +1242,6 @@ pub fn panel_markup() -> String {
                inputmode=\"numeric\" aria-label=\"Detail value\" aria-describedby=\"ca-columns-hint\">\
              <p class=\"ca-hint\" id=\"ca-columns-hint\" aria-live=\"polite\"></p>\
            </div>\
-           <button type=\"button\" id=\"ca-motion\" aria-controls=\"studio\" title=\"Play a loop from this image\" disabled>Motion</button>\
            <button type=\"button\" class=\"ca-more\" popovertarget=\"ca-options\">\
              <span id=\"ca-options-label\">Options</span><span class=\"ca-chev\" aria-hidden=\"true\"></span></button>\
          </div>\

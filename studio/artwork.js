@@ -13,6 +13,47 @@ function available() {
     !document.activeElement.matches('textarea, select, [contenteditable], input:not([type=range],[type=radio],[type=checkbox])');
 }
 
+// Keep the original fit and pan limits while revealing more of a zoomed image.
+const app=document.getElementById("ca-app");
+const pointers=new Set();
+let wheelEnd;
+function reveal() {
+  if (app.hasAttribute("data-interacting")) return;
+  const extra=canvas.parentElement.clientHeight-canvas.clientHeight;
+  app.style.setProperty("--extra-room",-Math.max(0,extra)+"px");
+  app.dataset.interacting=extra>0 ? String(canvas.height/devicePixelRatio) : "";
+}
+function restore() {
+  if (pointers.size || wheelEnd) return;
+  app.removeAttribute("data-interacting");
+  app.style.removeProperty("--extra-room");
+}
+function endInteraction() {
+  pointers.clear();
+  clearTimeout(wheelEnd);
+  wheelEnd=null;
+  restore();
+}
+window.addEventListener("pointerdown",event=>{
+  if (event.target!==canvas || event.button!==0 || !available() || app.hasAttribute("data-immersive")) return;
+  pointers.add(event.pointerId);
+  reveal();
+},true);
+for (const type of ["pointerup","pointercancel","lostpointercapture"]) {
+  window.addEventListener(type,event=>{
+    if (pointers.delete(event.pointerId)) restore();
+  },true);
+}
+canvas.addEventListener("wheel",event=>{
+  if (!event.deltaY || event.altKey || !available() || app.hasAttribute("data-immersive")) return;
+  reveal();
+  clearTimeout(wheelEnd);
+  wheelEnd=setTimeout(()=>{ wheelEnd=null; restore(); },300);
+},{capture:true,passive:true});
+for (const type of ["blur","pagehide","resize"]) window.addEventListener(type,endInteraction);
+document.addEventListener("visibilitychange",endInteraction);
+new MutationObserver(endInteraction).observe(canvas,{attributeFilter:["inert"]});
+
 let wheelTimer, hideTimer, detail;
 function gesture(on) {
   const field = document.getElementById("ca-gesture");

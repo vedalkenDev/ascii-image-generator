@@ -12,7 +12,7 @@ async function check(page) {
   const send = (type, ...positions) => cdp.send("Input.dispatchTouchEvent", {
     type, touchPoints:positions.map((offset, id) => ({id, x:x + offset, y, radiusX:4, radiusY:4, force:0.7}))
   });
-  const original = on => page.waitForSelector(`#ca-original[aria-pressed="${on}"]`);
+  const original = on => page.waitForSelector(`#ca-original[aria-pressed="${on}"]`,{state:"attached"});
   const zoom = value => page.waitForFunction(percent =>
     document.querySelector("#ca-fit").textContent === percent, value);
   const frame = async () => {
@@ -23,6 +23,9 @@ async function check(page) {
 
   await send("touchStart", 0);
   await original(true);
+  assert(await page.locator(".ca-tools").isHidden());
+  const expanded=await canvas.boundingBox();
+  assert(expanded.height>box.height && expanded.y===box.y);
   await send("touchEnd");
   await original(false);
   await send("touchStart", 0);
@@ -33,10 +36,13 @@ async function check(page) {
   await send("touchStart", 0);
   await original(true);
   await send("touchCancel");
+  await page.locator(".ca-tools").waitFor();
+  assert.deepEqual(await canvas.boundingBox(),box);
   await original(false);
   await send("touchStart", 0);
   await original(true);
   await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await page.locator(".ca-dock").waitFor();
   await original(false);
   await send("touchEnd");
 

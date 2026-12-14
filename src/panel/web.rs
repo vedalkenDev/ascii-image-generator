@@ -241,11 +241,11 @@ pub fn insets() -> egui::Margin {
     let side = 16;
     let none = egui::Margin { left: side, right: side, top: side, bottom: side };
     let Some(doc) = document() else { return none };
-    if doc.get_element_by_id("ca-app").is_some_and(|a| a.has_attribute("data-immersive")) {
+    if doc.get_element_by_id("ca-app").is_some_and(|a| a.has_attribute("data-immersive") || a.get_attribute("data-interacting").is_some_and(|v| !v.is_empty())) {
         return none;
     }
     let get = |selector: &str| doc.query_selector(selector).ok().flatten()?.dyn_into::<HtmlElement>().ok();
-    let (Some(canvas), Some(tune), Some(dock)) = (get("canvas"), get(".ca-tune"), get(".ca-dock")) else {
+    let (Some(canvas), Some(tune), Some(dock)) = (get("#the_canvas_id"), get(".ca-tune"), get(".ca-dock")) else {
         return none;
     };
     let (top, bottom) = (canvas.offset_top(), canvas.offset_top() + canvas.offset_height());
@@ -259,8 +259,23 @@ pub fn insets() -> egui::Margin {
     }
 }
 
+/// The canvas can grow under the phone controls during a pan or pinch.
+pub fn interaction_area(mut avail: egui::Rect) -> egui::Rect {
+    if let Some(height) = document().and_then(|doc| doc.get_element_by_id("ca-app"))
+        .and_then(|app| app.get_attribute("data-interacting"))
+        .and_then(|value| value.parse::<f32>().ok())
+    {
+        avail.max.y = avail.max.y.min(height - avail.min.y);
+    }
+    avail
+}
+
+pub fn interacting() -> bool {
+    document().and_then(|doc| doc.get_element_by_id("ca-app")).is_some_and(|app| app.has_attribute("data-interacting"))
+}
+
 pub fn adjusting() -> bool {
-    document().and_then(|doc| doc.query_selector("#ca-options:popover-open, #studio:not([hidden])").ok().flatten()).is_some()
+    document().and_then(|doc| doc.query_selector("#ca-options:popover-open, #studio:not([hidden]), #ca-app[data-interacting]").ok().flatten()).is_some()
 }
 
 pub fn artwork_bounds(image: egui::Rect, visible: egui::Rect) {
@@ -454,7 +469,7 @@ fn write(doc: &Document, old: Option<&View>, view: &View, edited: &[String]) {
     }
     let options = format!("Adjust · {}", view.style.name());
     if let Some(el) = by_id("ca-options-label") {
-        set_text(&el, if view.custom { "Adjust •" } else { "Adjust" });
+        set_text(&el, if view.custom { "Options •" } else { "Options" });
     }
     if let Some(el) = by_id("ca-options-title") { set_text(&el, &options); }
     if let Some(el) = by_id("ca-style-note") {

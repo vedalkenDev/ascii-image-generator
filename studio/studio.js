@@ -229,19 +229,24 @@ function projectFiles() {
   panel.append(input);
   line("Projects include your image. Styles save only the treatment and mask.","p");
 }
+const modes = document.getElementById("ca-modes");
+const adjust = document.getElementById("ca-adjust");
+const animate = document.getElementById("ca-motion");
+function selectMode(active) {
+  for (const mode of modes.children) mode.setAttribute("aria-pressed",String(mode===active));
+  button.setAttribute("aria-expanded",String(active===button));
+  box.setAttribute("aria-label",active===animate ? "Motion controls" : "Finishing controls");
+  $("nav").hidden = active===animate;
+}
 function updateTitle() {
-  button.textContent = box.hidden ? "Finish" : "Back";
-  button.title = !box.hidden ? "Close finishing controls (Esc)" :
-    button.hasAttribute("data-print") ? "Resume print layout" : "Print layout, motion and saved editions";
+  button.title = button.hasAttribute("data-print") ? "Resume print layout" : "Print layout and saved editions";
 }
 function enterStudio() {
   document.getElementById("inbox").close();
   if (document.querySelector("#ca-app[data-immersive]")) document.getElementById("ca-exit").click();
   box.hidden = stage.hidden = false;
   artwork.inert = true;
-  button.setAttribute("aria-expanded","true");
-  updateTitle();
-  document.querySelector("#ca-export-menu:popover-open")?.hidePopover();
+  for (const menu of document.querySelectorAll(":popover-open")) menu.hidePopover();
   window.dispatchEvent(new Event("resize"));
 }
 
@@ -624,12 +629,13 @@ sizeButton($("#save"), size => {
   if (size && !box.hidden) guard(refresh)();
 });
 let exitMotion;
-async function show(name, restart=false, autoplay=false) {
+async function show(name, restart=false) {
   if (name==="Motion" && exitMotion && !restart) return;
   exitMotion?.();
   exitMotion = null;
   const expanded = tab===name ? [...panel.querySelectorAll("details[open][id]")].map(el=>el.id) : [];
   tab = name;
+  selectMode(name==="Motion" ? animate : button);
   print.hidden = name === "Motion";
   for (const b of box.querySelectorAll("nav button")) b.setAttribute("aria-pressed",String(b.textContent===tab));
   const scroll = panel.parentElement;
@@ -643,7 +649,7 @@ async function show(name, restart=false, autoplay=false) {
     const section = document.getElementById(id);
     if (section) section.open = true;
   }
-  if (name==="Motion") exitMotion = motion({panel,canvas,project,report,download,action,guard,autoplay});
+  if (name==="Motion") exitMotion = motion({panel,canvas,project,report,download,action,guard});
   scroll.scrollTop = position;
 }
 function download(blob,name) {
@@ -706,7 +712,6 @@ $("#save").onclick = guard(async () => {
 });
 const controls = document.getElementById("ca-panel");
 controls.addEventListener("click",event => {
-  if (event.target.id==="ca-motion") openStudio(true);
   const group = event.target.closest("#ca-adjust-groups button");
   if (!group) return;
   for (const item of group.parentElement.children) {
@@ -715,19 +720,23 @@ controls.addEventListener("click",event => {
   }
   document.getElementById("ca-options").scrollTop=0;
 });
+adjust.onclick = () => {
+  if (!box.hidden) closeStudio();
+  else document.getElementById("ca-options")?.togglePopover();
+};
 button.onclick = () => openStudio(false);
-const openStudio = guard(async autoplay => {
-  if (!box.hidden) return closeStudio();
+animate.onclick = () => openStudio(true);
+const openStudio = guard(async moving => {
+  if (!box.hidden && moving === (tab==="Motion")) return closeStudio();
   sync();
   enterStudio();
-  report(exportSize() ? "Local only" : "Check the export size.");
   variations = [];
   const resume = button.hasAttribute("data-print") && ["Layout","Effects"].includes(tab);
-  await show(autoplay ? "Motion" : resume ? tab : "Styles",false,autoplay);
-  $(autoplay ? "#transport button" : "nav [aria-pressed=true]").focus({preventScroll:true});
+  await show(moving ? "Motion" : resume ? tab : "Styles");
+  report(exportSize() ? "Local only" : "Check the export size.");
   await refresh();
 });
-for (const name of ["Styles","Effects","Layout","Motion","Files"]) action(name,()=>show(name),$("nav"));
+for (const name of ["Styles","Effects","Layout","Files"]) action(name,()=>show(name),$("nav"));
 
 function press() {
   line("Print effects","h2");
@@ -763,9 +772,8 @@ function closeStudio() {
   document.activeElement?.blur();
   box.hidden = stage.hidden = print.hidden = true;
   artwork.inert = false;
-  button.setAttribute("aria-expanded","false");
-  updateTitle();
-  button.focus({preventScroll:true});
+  selectMode(adjust);
+  adjust.focus({preventScroll:true});
   exitMotion?.();
   exitMotion = null;
   version++;

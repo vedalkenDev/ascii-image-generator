@@ -85,6 +85,14 @@ impl Map {
         resolve(s, &self.exposure)
     }
 
+    pub(super) fn has_face(&self) -> bool {
+        matches!(self.exposure.subject, Subject::Face(..))
+    }
+
+    pub(super) fn feature(&self, u: f32, v: f32) -> f32 {
+        self.landmarks.as_ref().map_or(0., |features| features.weight(u, v))
+    }
+
     pub(super) fn weight(&self, u: f32, v: f32) -> Option<f32> {
         let face = if let Subject::Face(_, [cx, cy, size]) = self.exposure.subject {
             let x = (u - cx) * self.width as f32 / size;
@@ -182,28 +190,6 @@ impl Map {
             *tone = (if invert { 1.0 - luma(*rgb) } else { luma(*rgb) } + shift).clamp(0., 1.);
         }
     }
-}
-
-#[cfg(all(target_arch = "wasm32", feature = "typeset-proof"))]
-#[wasm_bindgen::prelude::wasm_bindgen]
-pub fn type_map(data: Vec<u8>, w: u32, h: u32) -> Vec<u8> {
-    if w.min(h) == 0 || w.max(h) > super::WORKING_EDGE || data.len() != (w * h * 4) as usize {
-        return vec![];
-    }
-    let img = RgbaImage::from_raw(w, h, data).unwrap();
-    let map = Map::new(&img);
-    let mut out = Vec::with_capacity((w * h * 2 + 2) as usize);
-    out.push(map.people.is_some() as u8);
-    out.push(matches!(map.exposure.subject, Subject::Face(..)) as u8);
-    for y in 0..h {
-        for x in 0..w {
-            let u = (x as f32 + 0.5) / w as f32;
-            let v = (y as f32 + 0.5) / h as f32;
-            out.push((map.weight(u, v).unwrap_or(1.) * 180.) as u8);
-            out.push((map.landmarks.as_ref().map_or(0., |p| p.weight(u, v)) * 255.) as u8);
-        }
-    }
-    out
 }
 
 #[cfg(test)]

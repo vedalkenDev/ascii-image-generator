@@ -293,7 +293,12 @@ impl App {
             return;
         }
         // Keep a legible silhouette on phones and larger letterforms on wide screens.
-        let glyph_width = (4.0 + width / 360.0).clamp(5.0, 7.5);
+        let glyph_width = if self.settings.adaptive && self.settings.mark == Mark::Chars {
+            // Quiet regions can span two columns. Reserve fine cells for contours.
+            (width / 330.0).clamp(1.95, 5.0)
+        } else {
+            (4.0 + width / 360.0).clamp(5.0, 7.5)
+        };
         let cols = ((width / glyph_width).round() as u32)
             .clamp(*ascii::COLUMNS.start(), *ascii::COLUMNS.end());
         if self.settings.cols != cols {
@@ -1586,13 +1591,14 @@ fn paint_preview(ui: &egui::Ui, rect: Rect, app: &mut App) {
     if grid.cols == 0 || grid.rows == 0 {
         return;
     }
-    if draft || grid.settings.mark == Mark::Cells || rect.width() * ui.ctx().pixels_per_point() < 2.5 * grid.cols as f32 {
+    let placed = grid.cells.first().is_some_and(|cell| cell.placement.is_some());
+    if placed || draft || grid.settings.mark == Mark::Cells || rect.width() * ui.ctx().pixels_per_point() < 2.5 * grid.cols as f32 {
         // During a drag the GPU scales one texel per cell. On release the
         // area filter draws at device resolution again.
         let ppp = ui.ctx().pixels_per_point();
         let snap = |p: Pos2| Pos2::new((p.x * ppp).round() / ppp, (p.y * ppp).round() / ppp);
         let rect = Rect::from_min_max(snap(rect.min), snap(rect.max));
-        let size = if draft {
+        let size = if draft && !placed {
             [grid.cols as usize, grid.rows as usize]
         } else {
             [(rect.width() * ppp).round().max(1.0) as usize, (rect.height() * ppp).round().max(1.0) as usize]

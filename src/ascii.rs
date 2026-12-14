@@ -10,6 +10,7 @@ mod shape;
 mod face;
 mod photo;
 mod subject;
+mod typeset;
 
 pub const CHAR_ASPECT: f32 = 0.5;
 /// Noto Sans Mono advance / em. Glyphs sized to cell height are wider than
@@ -693,10 +694,15 @@ fn tangent([left, right, up, down]: [f32; 4]) -> Option<char> {
 
 pub fn convert_samples(samples: &Samples, s: &Settings) -> (u32, u32, Vec<Cell>) {
     let map = samples.map.as_deref().filter(|_| s.adaptive);
+    let requested = s;
     let manual_direction = s.directional;
     let feedback = composition::uses_feedback(samples, s);
     let resolved = map.map(|m| m.settings(*s));
     let s = resolved.as_ref().unwrap_or(s);
+    if typeset::enabled(samples, requested) {
+        let cells = typeset::compose(samples, requested, &samples.tones(s));
+        return (samples.cols, samples.rows, cells);
+    }
     let custom = s.custom_ramp.as_ref().map(|r| r.text().chars().collect::<Vec<_>>());
     let ramp = custom.as_deref().unwrap_or_else(|| {
         if samples.web && s.auto_levels && s.mark == Mark::Chars && s.dither == Dither::Default {
@@ -818,6 +824,9 @@ fn shaded_color(s: &Settings, rgb: [f32; 3], yv: f32, ch: char) -> [u8; 3] {
 /// Reuse glyphs for palette-only edits. `cells` must be the conversion of
 /// `samples` under `previous`. Return None when glyph reuse is uncertain.
 pub fn recolour(samples: &Samples, previous: &Settings, next: &Settings, cells: &[Cell]) -> Option<Vec<Cell>> {
+    if typeset::enabled(samples, previous) || typeset::enabled(samples, next) {
+        return None;
+    }
     let mut comparable = *next;
     comparable.color_kind = previous.color_kind;
     comparable.color = previous.color;

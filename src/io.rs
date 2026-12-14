@@ -508,6 +508,14 @@ pub fn cells_rgba_at(cols: u32, rows: u32, grid: &[Cell], w: u32, h: u32) -> Rgb
 /// A subpixel character cannot carry a legible outline. Measure each glyph
 /// once using the export font, then filter its average ink over the viewport.
 pub fn small_chars(cols: u32, rows: u32, grid: &[Cell], w: u32, h: u32) -> RgbaImage {
+    // Whole glyphs can extend past their base cell. Composite them before
+    // filtering so the preview keeps the same edges and paper as the file.
+    if grid.first().is_some_and(|cell| cell.placement.is_some()) {
+        let size = cell_px_at(cols, rows, Mark::Chars, w.max(h).clamp(720, 2560));
+        if let Ok(art) = stamp_glyphs_at(cols, rows, grid, size, false) {
+            return image::imageops::resize(&art, w, h, image::imageops::FilterType::Triangle);
+        }
+    }
     static COVER: std::sync::OnceLock<[f32; 133]> = std::sync::OnceLock::new();
     let cover = COVER.get_or_init(|| {
         let glyphs = (0..128).map(|i| if i < 32 || i == 127 { ' ' } else { i as u8 as char })
@@ -752,6 +760,11 @@ fn stamp_glyphs_at(cols: u32, rows: u32, grid: &[Cell], (cw, ch): (u32, u32), tr
         (cw, ch)
     };
     let (group, _, baseline) = glyph_group(mask_size.0, mask_size.1);
+    let stroke = if grid.first().is_some_and(|c| c.placement.is_some()) {
+        format!("stroke=\"white\" stroke-width=\"{}\" stroke-linejoin=\"round\"", placed::stroke(mask_size.1))
+    } else {
+        String::new()
+    };
     let mut stamps: Vec<(char, Vec<f32>)> = Vec::new();
     let ground = placed::paper(grid);
     let mut img = RgbaImage::from_pixel(cols * cw, rows * ch, image::Rgba(if transparent { [0; 4] } else { [ground[0], ground[1], ground[2], 255] }));
@@ -764,7 +777,7 @@ fn stamp_glyphs_at(cols: u32, rows: u32, grid: &[Cell], (cw, ch): (u32, u32), tr
             None => {
                 let (cw, ch) = mask_size;
                 let svg = format!(
-                    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{cw}\" height=\"{ch}\" viewBox=\"0 0 {cw} {ch}\">\n{group}<text x=\"0\" y=\"{baseline:.3}\" fill=\"#ffffff\" xml:space=\"preserve\">{}</text>\n</g>\n</svg>\n",
+                    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{cw}\" height=\"{ch}\" viewBox=\"0 0 {cw} {ch}\">\n{group}<text {stroke} x=\"0\" y=\"{baseline:.3}\" fill=\"#ffffff\" xml:space=\"preserve\">{}</text>\n</g>\n</svg>\n",
                     xml_escape(cell.ch)
                 );
                 let tree = usvg::Tree::from_data(svg.as_bytes(), &opt)

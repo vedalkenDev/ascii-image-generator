@@ -18,6 +18,20 @@ fn center(p: Placement, origin: (u32, u32), cell: (u32, u32)) -> (f32, f32) {
     )
 }
 
+pub(super) fn stroke(height: u32) -> f32 {
+    height as f32 * 0.052
+}
+
+// A block already fills its box. Letters need room for the font's bearings.
+fn scale(ch: char, span: u8) -> (f32, f32) {
+    let s = f32::from(span);
+    if ch == '█' {
+        (s, s)
+    } else {
+        (s * 1.10, s * 1.30)
+    }
+}
+
 pub(super) fn svg(cols: u32, grid: &[Cell], (cw, ch): (u32, u32), out: &mut String) {
     let (fs, stretch, baseline) = glyph_metrics(cw, ch);
     let left = -0.5 * cw as f32 / stretch;
@@ -34,9 +48,12 @@ pub(super) fn svg(cols: u32, grid: &[Cell], (cw, ch): (u32, u32), out: &mut Stri
         let p = cell.placement.unwrap();
         let origin = (i as u32 % cols * cw, i as u32 / cols * ch);
         let (x, y) = center(p, origin, (cw, ch));
-        let sx = stretch * p.span as f32;
-        writeln!(out, r#"<text transform="translate({x} {y}) rotate({}) scale({sx} {})" x="{left}" y="{top}" fill="{}">{}</text>"#,
-            p.angle, p.span, fill_attr(cell.color), xml_escape(cell.ch)).unwrap();
+        let (sx, sy) = scale(cell.ch, p.span);
+        let sx = stretch * sx;
+        let color = fill_attr(cell.color);
+        let width = stroke(ch);
+        writeln!(out, r#"<text transform="translate({x} {y}) rotate({}) scale({sx} {})" x="{left}" y="{top}" fill="{color}" stroke="{color}" stroke-width="{width}" stroke-linejoin="round">{}</text>"#,
+            p.angle, sy, xml_escape(cell.ch)).unwrap();
     }
     out.push_str("</g>\n");
 }
@@ -53,8 +70,9 @@ pub(super) fn stamp(
     use image::Pixel;
     let (cx, cy) = center(p, origin, size);
     let (sin, cos) = (p.angle as f32).to_radians().sin_cos();
-    let w = size.0 as f32 * p.span as f32;
-    let h = size.1 as f32 * p.span as f32;
+    let (sx, sy) = scale(cell.ch, p.span);
+    let w = size.0 as f32 * sx;
+    let h = size.1 as f32 * sy;
     let rx = (w * cos.abs() + h * sin.abs()) * 0.5;
     let ry = (h * cos.abs() + w * sin.abs()) * 0.5;
     let [r, g, b] = cell.color;

@@ -1,9 +1,9 @@
-import {render, encodeGif} from "./render.js";
+import {render, encodeGifFrame} from "./render.js";
 import {compose} from "./print.js";
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 const mediaTypes = {"WebM":"video/webm","MP4":"video/mp4"};
-export function motion({panel,canvas,project,report,download,action,guard}) {
+export function motion({panel,canvas,project,report,download,action,guard,autoplay}) {
   const preview = document.createElement("canvas");
   preview.id = "motion-preview";
   canvas.after(preview);
@@ -17,24 +17,33 @@ export function motion({panel,canvas,project,report,download,action,guard}) {
       <div id="transport">
         <label>Movement<select><option>Exposure wave</option><option>Print flicker</option><option>Source only</option></select></label>
       </div>
-      <details id="motion-source">
-        <summary>Source <span>Still image</span></summary>
+      <p id="movement-help"></p>
+      <section id="motion-export">
+        <label>Long edge<select id="motion-size">
+          <option value="1920">1920 px</option><option value="1280">1280 px</option><option value="960">960 px</option>
+        </select></label>
+        <p>Download · 3 seconds · 10 fps · Silent</p>
+        <div id="record"></div>
+      </section>
+      <section id="motion-source">
+        <h3>Source · <span>Still image</span></h3>
         <label>Video file<input type="file" accept="video/*"></label>
         <div id="live"></div>
         <p>Video and camera stay on this device and out of saved editions.</p>
-      </details>
-      <details id="motion-export">
-        <summary>Export clip <span>3 s · Silent</span></summary>
-        <div id="record"></div>
-        <p>10 fps · up to 640 px on the long edge</p>
-      </details>
+      </section>
     </section>`;
   const input = panel.querySelector("input"), mode = panel.querySelector("select");
-  const source = panel.querySelector("#motion-source"), output = panel.querySelector("#motion-export");
-  const sourceName = source.querySelector("span");
-  const compact = matchMedia("(max-width:840px)");
-  if (compact.matches) source.name = output.name = "motion-options";
-  else source.open = output.open = true;
+  const size = panel.querySelector("#motion-size");
+  const sourceName = panel.querySelector("#motion-source span");
+  function describe() {
+    panel.querySelector("#movement-help").textContent = [
+      "A band of light travels down the image.",
+      "Brightness and grain flicker like an old print.",
+      "Only movement from a video or camera plays."
+    ][mode.selectedIndex];
+  }
+  describe();
+  mode.onchange = describe;
   function release() {
     camera?.getTracks().forEach(t=>t.stop());
     camera = null;
@@ -49,6 +58,7 @@ export function motion({panel,canvas,project,report,download,action,guard}) {
   function stop() {
     token++;
     transport.textContent = "Play";
+    transport.setAttribute("aria-pressed","false");
     if (recorder?.state==="recording") recorder.stop();
     stream?.getTracks().forEach(t=>t.stop());
     video.pause();
@@ -60,6 +70,7 @@ export function motion({panel,canvas,project,report,download,action,guard}) {
     stop();
     release();
     input.value="";
+    if (mode.value==="Source only") { mode.selectedIndex=0; describe(); }
     report("Still selected. Camera off.");
   }
   function hidden() {
@@ -74,35 +85,47 @@ export function motion({panel,canvas,project,report,download,action,guard}) {
   if (navigator.mediaDevices?.getUserMedia) action("Start camera",async()=>{
     reset();
     const id=token;
-    const capture = await navigator.mediaDevices.getUserMedia({video:{width:{ideal:640}},audio:false});
+    const capture = await navigator.mediaDevices.getUserMedia({video:{width:{ideal:1920}},audio:false});
     if (disposed || document.hidden || token!==id) { capture.getTracks().forEach(t=>t.stop()); return; }
     camera = capture;
     sourceName.textContent = "Camera";
     video.srcObject = camera;
     try {
       await video.play();
-      mode.value="Source only";
-      await run("Play");
-    } catch(error) { reset(); throw error; }
+    } catch(error) {
+      if (token!==id) return;
+      reset();
+      throw error;
+    }
+    if (token!==id) return;
+    mode.value="Source only";
+    describe();
+    await run("Play");
   },live);
   input.onchange = guard(async()=>{
     const file=input.files[0];
     if (!file) return;
     stop(); release();
+    const id=token;
     url=URL.createObjectURL(file);
     video.src=url;
     mode.value="Source only";
+    describe();
     try {
       await video.play();
+      if (token!==id) return;
       video.pause();
       sourceName.textContent = file.name;
       still.hidden = false;
-      if (compact.matches) source.open=false;
-      report("Video ready. Choose Play or Export clip.");
-    } catch(error) { release(); throw error; }
+      report("Video ready. Choose Play or a download format.");
+    } catch(error) {
+      if (token!==id) return;
+      release();
+      throw error;
+    }
   });
 
-  async function frame(n,id,settings) {
+  async function frame(n,id,settings,side) {
     const angle = n/30*Math.PI*2;
     if (url && Number.isFinite(video.duration) && video.duration>0) {
       const t=(n/10)%video.duration;
@@ -127,97 +150,135 @@ export function motion({panel,canvas,project,report,download,action,guard}) {
         }
       }
     }
-    const recipe=settings.recipe.split("|");
-    recipe[2]=Math.min(128,+recipe[2]);
     const layout=mode.value==="Source only" ? settings.layout : {...settings.layout,seed:n+1};
-    const image=await render({data:new Uint8Array(data.buffer),w,h},recipe.join("|"),layout,640);
-    if (id===token) compose(preview,image,layout,640,buffer);
+    const image=await render({data:new Uint8Array(data.buffer),w,h},settings.recipe,layout,side);
+    if (id===token) compose(preview,image,layout,side,buffer);
     image.close();
+  }
+
+  function previewSide() {
+    const stage=canvas.parentElement;
+    const pixels=Math.max(stage.clientWidth,stage.clientHeight)*devicePixelRatio;
+    return Math.min(1920,Math.max(960,Math.ceil(pixels),+project.recipe.split("|")[2]*3));
+  }
+
+  // MediaRecorder timestamps frames by wall time. Finish rendering before
+  // recording so a slow conversion cannot stretch the three-second clip.
+  async function record(frames,format,id) {
+    const screen=document.createElement("canvas");
+    screen.width=preview.width;
+    screen.height=preview.height;
+    const context=screen.getContext("2d");
+    stream=screen.captureStream(0);
+    let track=stream.getVideoTracks()[0];
+    if (!track.requestFrame) {
+      track.stop();
+      stream=screen.captureStream(10);
+      track=null;
+    }
+    const mimeType=mediaTypes[format];
+    recorder=new MediaRecorder(stream,{mimeType,videoBitsPerSecond:12000000});
+    const chunks=[];
+    const finished=new Promise(resolve=>{
+      recorder.ondataavailable=e=>{if(e.data.size) chunks.push(e.data)};
+      recorder.onstop=()=>resolve(new Blob(chunks,{type:mimeType}));
+      recorder.onerror=()=>resolve(null);
+    });
+    report("Recording "+format+"…");
+    let start;
+    for (let i=0;i<frames.length;i++) {
+      const bitmap=await createImageBitmap(frames[i]);
+      frames[i]=null;
+      if (i) await wait(Math.max(0,start+i*100-performance.now()));
+      if (id!==token) { bitmap.close(); return; }
+      if (!i) {
+        recorder.start();
+        start=performance.now();
+      }
+      context.drawImage(bitmap,0,0);
+      bitmap.close();
+      track?.requestFrame();
+      await new Promise(resolve=>requestAnimationFrame(resolve));
+      if (id!==token) return;
+    }
+    // Manual capture needs no new frames while the encoder drains its last sample.
+    await wait(Math.max(0,start+frames.length*100-performance.now())+(track ? 100 : 0));
+    if (id!==token) return;
+    if (recorder.state==="recording") recorder.stop();
+    return finished;
   }
 
   async function run(format) {
     stop();
     const id=token, play=format==="Play";
-    if (compact.matches) source.open=false;
+    panel.parentElement.scrollTop=0;
+    report(play ? "Preparing preview…" : "Preparing "+format+"…");
     transport.textContent = "Stop";
+    transport.setAttribute("aria-pressed","true");
     // Playback follows history. An export keeps the settings it started with.
     const settings=play ? project : {recipe:project.recipe,layout:{...project.layout}};
     const photo=project.source;
     const w=video.videoWidth||photo.w, h=video.videoHeight||photo.h;
-    const scale=Math.min(1,640/Math.max(w,h));
+    const side=+size.value;
+    const scale=Math.min(1,(play ? 1920 : side)/Math.max(w,h));
     buffer.width=Math.max(1,Math.round(w*scale));
     buffer.height=Math.max(1,Math.round(h*scale));
     for (const el of panel.querySelectorAll("button,input,select")) {
-      el.disabled = el!==transport && !(play && el.closest("#record"));
+      el.disabled = play ? !!camera && !!el.closest("#motion-source") : el!==transport;
     }
-    let frames, finished, capture;
+    const frames=[];
     try {
       const realtime = camera || (url && !(Number.isFinite(video.duration) && video.duration>0));
       if (realtime) await video.play();
       if (id!==token) return;
       if(!camera && !url) {
         const img=await createImageBitmap(new ImageData(new Uint8ClampedArray(await photo.pixels.arrayBuffer()),w,h));
+        if (id!==token) { img.close(); return; }
         ctx.drawImage(img,0,0,buffer.width,buffer.height);
         img.close();
       }
       const startName=photo.name.replace(/\.[^.]+$/,"");
+      const start=performance.now();
       for(let n=0;play || n<30;n++) {
         if(id!==token) return;
-        const begin=performance.now();
-        await frame(n,id,settings);
+        const tick=play || realtime ? Math.floor((performance.now()-start)/100) : n;
+        await frame(tick,id,settings,play ? previewSide() : side);
         if(id!==token) return;
-        if(!n) {
-          canvas.hidden=true; preview.hidden=false;
-          if(format==="GIF") frames=new Uint8Array(preview.width*preview.height*30);
-          if(mediaTypes[format]) {
-            stream=preview.captureStream(0);
-            capture=stream.getVideoTracks()[0];
-            if (!capture.requestFrame) {
-              capture.stop();
-              capture=null;
-              stream=preview.captureStream(10);
-            }
-            recorder=new MediaRecorder(stream,{mimeType:mediaTypes[format]});
-            const chunks=[];
-            finished=new Promise((resolve,reject)=>{
-              recorder.ondataavailable=e=>{if(e.data.size) chunks.push(e.data)};
-              recorder.onstop=()=>resolve(new Blob(chunks,{type:mediaTypes[format]}));
-              recorder.onerror=()=>reject(Error("Video encoder failed"));
-            });
-            recorder.start();
-          }
-        }
-        if (capture) {
-          // The track samples on the next paint. Present every completed
-          // frame even when conversion and the display run at different rates.
-          capture.requestFrame();
-          await new Promise(resolve=>requestAnimationFrame(resolve));
-          if(id!==token) return;
-        }
-        if(frames) {
+        canvas.hidden=true; preview.hidden=false;
+        if(format==="GIF") {
           const {width,height}=preview;
           const rgb=preview.getContext("2d").getImageData(0,0,width,height).data;
-          for(let i=0,j=n*width*height;i<rgb.length;i+=4,j++)
-            frames[j]=(rgb[i]&224)|((rgb[i+1]>>3)&28)|(rgb[i+2]>>6);
+          const pixels=new Uint8Array(width*height);
+          for(let i=0,j=0;i<rgb.length;i+=4,j++)
+            pixels[j]=(rgb[i]&224)|((rgb[i+1]>>3)&28)|(rgb[i+2]>>6);
+          const bytes=await encodeGifFrame(width,height,pixels,n===0,n===29);
+          frames.push(new Blob([bytes]));
+        } else if (!play) {
+          const png=await new Promise(resolve=>preview.toBlob(resolve));
+          if (!png) throw Error("Could not prepare the video frame.");
+          frames.push(png);
         }
+        if(id!==token) return;
         report(play ? (camera?"Camera on · Stop to disconnect":"Playing locally") : format+" · "+(n+1)+" / 30");
-        if (!frames || realtime) await wait(Math.max(0,100-(performance.now()-begin)));
+        if (play || realtime) await wait(Math.max(0,start+(tick+1)*100-performance.now()));
       }
       if(id!==token) return;
-      let blob;
-      if(frames) blob=new Blob([await encodeGif(preview.width,preview.height,frames)],{type:"image/gif"});
-      else { recorder.stop(); blob=await finished; }
-      if(id===token && blob.size) download(blob,startName+"-motion."+format.toLowerCase());
+      const blob=format==="GIF" ? new Blob(frames,{type:"image/gif"}) : await record(frames,format,id);
+      if (id!==token) return;
+      if (!blob?.size) throw Error("Could not encode the clip.");
+      download(blob,startName+"-motion."+format.toLowerCase());
     } finally {
       if(id===token) { stop(); if(camera) release(); }
     }
   }
-  const transport=action("Play",()=>mode.disabled ? reset() : run("Play"),panel.querySelector("#transport"));
+  const transport=action("Play",()=>transport.getAttribute("aria-pressed")==="true" ? reset() : run("Play"),
+    panel.querySelector("#transport"));
   transport.removeAttribute("aria-label");
   for(const format of ["GIF","WebM","MP4"]) {
     if(mediaTypes[format] && !window.MediaRecorder?.isTypeSupported(mediaTypes[format])) continue;
     action(format,()=>run(format),panel.querySelector("#record"));
   }
+  if (autoplay) transport.click();
   return () => {
     disposed = true;
     document.removeEventListener("visibilitychange",hidden);

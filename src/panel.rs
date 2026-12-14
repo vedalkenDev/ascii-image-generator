@@ -1242,6 +1242,7 @@ pub fn panel_markup() -> String {
                inputmode=\"numeric\" aria-label=\"Detail value\" aria-describedby=\"ca-columns-hint\">\
              <p class=\"ca-hint\" id=\"ca-columns-hint\" aria-live=\"polite\"></p>\
            </div>\
+           <button type=\"button\" id=\"ca-motion\" aria-controls=\"studio\" title=\"Play a loop from this image\" disabled>Motion</button>\
            <button type=\"button\" class=\"ca-more\" popovertarget=\"ca-options\">\
              <span id=\"ca-options-label\">Options</span><span class=\"ca-chev\" aria-hidden=\"true\"></span></button>\
          </div>\
@@ -1268,7 +1269,21 @@ pub fn panel_markup() -> String {
            <div class=\"ca-edited\" id=\"ca-edited\"><span class=\"ca-dot\" aria-hidden=\"true\"></span>\
              <span id=\"ca-style-state\"></span>\
              <button type=\"button\" class=\"ca-link\" id=\"ca-reset\" name=\"reset\" aria-disabled=\"true\">Reset</button></div>\
-           <h3>Shape</h3>\
+           <div id=\"ca-adjust-groups\" role=\"group\" aria-label=\"Adjustments\">\
+             <button type=\"button\" aria-pressed=\"true\" aria-controls=\"adjust-light\">Basics</button>\
+             <button type=\"button\" aria-pressed=\"false\" aria-controls=\"adjust-shape\">Shape</button>\
+             <button type=\"button\" aria-pressed=\"false\" aria-controls=\"adjust-colour\">Colour</button>\
+             <button type=\"button\" aria-pressed=\"false\" aria-controls=\"adjust-texture\">Texture</button>\
+           </div>\
+           <section id=\"adjust-light\">\
+           {brightness}{contrast}\
+           <details class=\"ca-advanced\" id=\"ca-advanced\"><summary>Levels, gamma &amp; inversion<span id=\"ca-advanced-changed\"></span></summary>\
+             <div>{light}</div></details>\
+           <details class=\"ca-advanced\" id=\"ca-focus-controls\"><summary>Focus<span id=\"ca-focus-state\"></span></summary>\
+             <div><div class=\"ca-focus-actions\"><button type=\"button\" class=\"ca-link\" id=\"ca-pick-focus\" aria-haspopup=\"dialog\">Pick on image</button> \
+             <button type=\"button\" class=\"ca-link\" id=\"ca-brush-focus\" aria-haspopup=\"dialog\">Paint focus</button></div>{focus}</div></details>\
+           </section>\
+           <section id=\"adjust-shape\" hidden>\
            <fieldset class=\"ca-group\"><legend>Medium</legend>\
              <div class=\"ca-seg ca-wrap\">{media}</div></fieldset>\
            <fieldset class=\"ca-group\"><legend>Mark</legend>\
@@ -1290,22 +1305,18 @@ pub fn panel_markup() -> String {
                  <p class=\"ca-help\" id=\"ca-direction-help\"></p></div>\
              </div></details>\
            {knob}{edge}\
-           <details class=\"ca-advanced\" id=\"ca-focus-controls\"><summary>Focus<span id=\"ca-focus-state\"></span></summary>\
-             <div><div class=\"ca-focus-actions\"><button type=\"button\" class=\"ca-link\" id=\"ca-pick-focus\" aria-haspopup=\"dialog\">Pick on image</button> \
-             <button type=\"button\" class=\"ca-link\" id=\"ca-brush-focus\" aria-haspopup=\"dialog\">Paint focus</button></div>{focus}</div></details>\
-           <h3>Colour</h3>\
+           </section>\
+           <section id=\"adjust-colour\" hidden>\
            <fieldset class=\"ca-group\"><legend>Palette</legend>\
              <div class=\"ca-seg ca-wrap\">{colours}</div></fieldset>\
            <div id=\"ca-gradient\" hidden><div class=\"ca-samples\" role=\"group\" aria-label=\"Gradient swatches\">{gradients}</div><div id=\"ca-gradient-strip\" aria-hidden=\"true\"></div>{stops}</div>\
            {palette}\
-           <h3>Light</h3>\
-           {brightness}{contrast}\
-           <details class=\"ca-advanced\" id=\"ca-advanced\"><summary>Levels, gamma &amp; inversion<span id=\"ca-advanced-changed\"></span></summary>\
-             <div>{light}</div></details>\
-           <h3>Texture</h3>\
+           </section>\
+           <section id=\"adjust-texture\" hidden>\
            {grain}{texture}\
            <fieldset class=\"ca-group\"><legend>Dithering</legend><div class=\"ca-seg ca-wrap\">{dithers}</div>\
              <p class=\"ca-help\" id=\"ca-dither-help\">Use the texture of the selected medium.</p></fieldset>\
+           </section>\
            <div id=\"ca-looks\"></div>\
          </div>\
          <fieldset class=\"ca-dock\"><legend class=\"ca-sr\">Style</legend>{styles}</fieldset>\

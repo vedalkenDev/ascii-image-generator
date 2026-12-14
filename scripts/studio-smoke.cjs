@@ -29,12 +29,12 @@ async function test(browser) {
   await proofs();
   await shot("explore");
   const sheet = await p.locator(".proofs canvas").elementHandles();
-  await click("Press"); await click("Editor");
-  await click("Explore"); await proofs();
+  await click("Effects"); await click("Editor");
+  await click("Styles"); await proofs();
   assert(await p.locator("#ca-undo").isDisabled(),"active press must not consume history");
   const detail = (await p.locator("#ca-studio").getAttribute("data-recipe")).split("|")[2];
   for (const proof of sheet) assert(await proof.evaluate(el=>el.isConnected),"unchanged proofs should be reused");
-  console.log("All eight proofs reused after returning from Press.");
+  console.log("All eight proofs reused after returning from Effects.");
   await p.locator("#studio-variations summary").click();
   await click("Detail");
   await click("Generate variations");
@@ -80,7 +80,7 @@ async function test(browser) {
   assert.equal(await p.locator("#studio [name=margin]").inputValue(),"0");
   assert(await p.locator("#studio [name=marks]").isChecked());
   console.log("Editor undo reverted one complete print drag.");
-  await click("Press");
+  await click("Effects");
   const prints=new Set();
   for(const style of ["Photocopy","Riso","Dot matrix","Thermal","Teletext"]) {
     await click(style);
@@ -151,9 +151,9 @@ async function test(browser) {
   await click("Transit / 01");
   await p.locator("#studio-type summary").click();
   await p.locator("#studio [name=caption]").waitFor();
-  await click("Explore");
+  await click("Styles");
   await proofs();
-  await p.getByRole("heading",{name:"Contact sheet"}).waitFor();
+  await p.getByRole("heading",{name:"Compare styles"}).waitFor();
   console.log("Restoring an edition cleared the previous studies.");
   await p.reload();
   await ready(); await p.click("#ca-studio"); await p.click("#ca-inbox");
@@ -179,21 +179,15 @@ async function test(browser) {
   await p.getByText(/Restored. Save an edition/).waitFor();
   assert.equal(await fingerprint(),saved);
   console.log("Portable print matched exactly. Truncated input preserved the open print.");
-  await click("Press"); await verifyMask(); await click("Riso");
+  await click("Effects"); await verifyMask(); await click("Riso");
   await p.waitForSelector('#stage canvas[data-process="Riso"]');
   await p.setViewportSize({width:360,height:640});
   await click("Motion");
-  const sourceMenu=p.locator("#motion-source summary"), exportMenu=p.locator("#motion-export summary");
   assert(await p.getByRole("button",{name:"Play",exact:true}).isVisible());
   assert(await p.locator("#print").isHidden());
-  assert(await p.locator("#record").isHidden());
-  assert(await p.locator(".studio-scroll").evaluate(el=>el.clientHeight>0 && el.scrollWidth<=el.clientWidth+1));
-  await sourceMenu.click();
-  assert(await p.getByLabel("Video file").isVisible());
-  await exportMenu.click();
-  assert(await p.getByLabel("Video file").isHidden());
   assert(await p.locator("#record").isVisible());
-  await exportMenu.click();
+  assert(await p.getByLabel("Video file").isVisible());
+  assert(await p.locator(".studio-scroll").evaluate(el=>el.clientHeight>0 && el.scrollWidth<=el.clientWidth+1));
   await shot("motion-mobile");
   await p.getByLabel("Movement").selectOption({label:"Source only"});
   await click("Play");
@@ -213,8 +207,8 @@ async function test(browser) {
   });
   await click("Stop");
   await p.setViewportSize({width:1280,height:800});
-  console.log("Mobile Motion menus and playback passed. Riso grain stayed fixed during Source only playback.");
-  await click("Press"); await click("Teletext");
+  console.log("Mobile Motion controls and playback passed. Riso grain stayed fixed during Source only playback.");
+  await click("Effects"); await click("Teletext");
   await p.waitForSelector('#stage canvas[data-process="Teletext"]');
   await click("Motion");
   for(const format of ["GIF","WebM","MP4"]) {
@@ -222,7 +216,34 @@ async function test(browser) {
     if (!await control.count()) continue;
     const [clip]=await Promise.all([p.waitForEvent("download",{timeout:45000}),control.click()]);
     await clip.saveAs(path.join(out,"clip."+format.toLowerCase()));
-    console.log(format,"downloaded");
+    const file = await p.evaluateHandle(() => document.createElement("input"));
+    await file.evaluate(el=>el.type="file");
+    await file.setInputFiles(path.join(out,"clip."+format.toLowerCase()));
+    const dimensions=await file.evaluate(async (el,format)=>{
+      if (format==="GIF") {
+        const decoder=new ImageDecoder({data:await el.files[0].arrayBuffer(),type:"image/gif"});
+        await decoder.tracks.ready;
+        const {image}=await decoder.decode({frameIndex:29});
+        const result=[image.displayWidth,image.displayHeight];
+        if (decoder.tracks.selectedTrack.frameCount!==30 || image.duration!==100000)
+          throw Error("Expected 30 GIF frames at 10 fps");
+        image.close();
+        decoder.close();
+        return result;
+      }
+      const video=document.createElement("video");
+      video.src=URL.createObjectURL(el.files[0]);
+      try {
+        await new Promise((resolve,reject)=>{
+          video.onloadedmetadata=resolve;
+          video.onerror=()=>reject(Error("Cannot decode exported video"));
+        });
+        return [video.videoWidth,video.videoHeight];
+      } finally { URL.revokeObjectURL(video.src); }
+    },format);
+    await file.dispose();
+    assert.equal(Math.max(...dimensions),1920);
+    console.log(format,"decoded at 1920 px");
   }
   await p.locator('#studio input[type=file]').setInputFiles(path.join(out,"clip.webm"));
   await p.getByText(/Video ready/).waitFor();
@@ -239,8 +260,11 @@ async function test(browser) {
   console.log("Undo and redo retained the playing clip.");
   const first = await p.locator("#motion-preview").evaluate(canvas=>canvas.toDataURL());
   await p.waitForFunction(first=>document.querySelector("#motion-preview").toDataURL()!==first,first);
+  await p.selectOption("#motion-size","960");
   const [converted]=await Promise.all([p.waitForEvent("download",{timeout:45000}),click("GIF")]);
   await converted.saveAs(path.join(out,"source-only.gif"));
+  const convertedGif=fs.readFileSync(await converted.path());
+  assert.equal(Math.max(convertedGif.readUInt16LE(6),convertedGif.readUInt16LE(8)),960);
   console.log("Uploaded WebM advanced in Source only with deterministic Teletext and exported to GIF.");
   await click("Use still");
   await click("Start camera");

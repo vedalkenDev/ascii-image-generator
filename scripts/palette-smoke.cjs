@@ -30,6 +30,7 @@ async function run(browser, dist) {
   const leave = () => page.mouse.move(900, 370);
   const open = async () => {
     await page.click(".ca-more");
+    await page.click('[aria-controls="adjust-colour"]');
     await colour(8).scrollIntoViewIfNeeded();
     await leave();
     await page.evaluate(() => Promise.all(document.getElementById("ca-options")

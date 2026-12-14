@@ -86,6 +86,8 @@ async function run(browser) {
   const recipe=()=>p.locator("#ca-studio").getAttribute("data-recipe");
   const initial=await recipe();
   for(const [key,changed] of Object.entries({brightness:0.22,contrast:1.65,grain:0.36,knob:0.48})) {
+    if (key==="grain") await click('[aria-controls="adjust-texture"]');
+    if (key==="knob") await click('[aria-controls="adjust-shape"]');
     const id="#ca-"+key;
     const field=p.locator(id+"-number");
     const original=Number(await field.inputValue());

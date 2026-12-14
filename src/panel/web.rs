@@ -260,7 +260,7 @@ pub fn insets() -> egui::Margin {
 }
 
 pub fn adjusting() -> bool {
-    document().and_then(|doc| doc.query_selector("#ca-options:popover-open").ok().flatten()).is_some()
+    document().and_then(|doc| doc.query_selector("#ca-options:popover-open, #studio:not([hidden])").ok().flatten()).is_some()
 }
 
 pub fn artwork_bounds(image: egui::Rect, visible: egui::Rect) {
@@ -344,8 +344,10 @@ pub fn sync(app: &App) {
             set_flag(&button, "disabled", app.busy.is_some());
             set_flag(&button, "data-active", app.edits.crop.is_some());
         }
-        if let Some(button) = doc.get_element_by_id("ca-history") {
-            set_flag(&button, "disabled", app.busy.is_some());
+        for id in ["ca-history", "ca-motion"] {
+            if let Some(button) = doc.get_element_by_id(id) {
+                set_flag(&button, "disabled", app.busy.is_some());
+            }
         }
         set_attr(&el, "data-layout", &view.layout);
         set_attr(&el, "data-source", &view.source_gen.to_string());

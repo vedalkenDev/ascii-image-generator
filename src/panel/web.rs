@@ -506,6 +506,16 @@ fn write(doc: &Document, old: Option<&View>, view: &View, edited: &[String]) {
             radio.set_checked(chosen.is_some_and(|c| radio.value() == c.to_string()));
         }
     }
+    for (label, kind) in all("input[name=colour] + span").into_iter().zip(super::web_colours()) {
+        let stops = [0.0, 0.25, 0.5, 0.65, 0.75, 1.0].map(|t| {
+            let rgb = crate::ascii::palette_swatch(true, &view.settings, kind, t);
+            format!("{} {}%", super::hex(rgb), (t * 100.0).round())
+        });
+        set_attr(&label, "style", &format!(
+            "background:linear-gradient(to right,{}) center bottom / 100% 3px no-repeat;padding:4px 0",
+            stops.join(",")
+        ));
+    }
     let characters = view.settings.mark == crate::Mark::Chars
         && matches!(view.settings.look, crate::ascii::Look::Ansi | crate::ascii::Look::Crt);
     if let Some(section) = by_id("ca-placement") {

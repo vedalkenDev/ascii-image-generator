@@ -118,6 +118,13 @@ async function run(browser, dist) {
   await colour(8).tap();
   await applied("|Gradient|");
   await undo(original);
+  await page.keyboard.press("8");
+  await applied("|stipple|");
+  await open();
+  const inks = await page.locator("input[name=colour] + span").evaluateAll(labels =>
+    labels.slice(1, 7).map(label => getComputedStyle(label).backgroundImage));
+  assert.equal(new Set(inks).size, 6, "Stipple must show six distinct built-in inks");
+  assert(!inks.includes("none"), "every built-in ink needs a visible swatch");
   assert.deepEqual(errors, []);
   console.log("Palette and gradient canvas previews, cancellation, keyboard, touch and undo passed.");
 }

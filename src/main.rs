@@ -1785,7 +1785,7 @@ fn swatch(ui: &mut egui::Ui, width: f32, s: &Settings, kind: ColorKind, on: bool
     let band_w = inner.width() / bands as f32;
     for i in 0..bands {
         let t = (i as f32 + 0.5) / bands as f32;
-        let [cr, cg, cb] = ascii::palette_swatch(s, kind, 0.1 + 0.9 * t);
+        let [cr, cg, cb] = ascii::palette_swatch(cfg!(target_arch = "wasm32"), s, kind, 0.1 + 0.9 * t);
         let x0 = inner.min.x + band_w * i as f32;
         ui.painter().rect_filled(
             Rect::from_min_max(Pos2::new(x0, inner.min.y), Pos2::new(x0 + band_w + 0.5, inner.max.y)),

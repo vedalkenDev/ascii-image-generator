@@ -99,8 +99,13 @@ impl Style {
             Self::Terminal => {
                 s.mark = Mark::Chars;
                 s.color_kind = ColorKind::Duo;
-                s.duo_ink = [0x0a, 0x3a, 0x1a];
-                s.duo_paper = [0x8c, 0xff, 0xa6];
+                if cfg!(target_arch = "wasm32") {
+                    s.duo_ink = [2, 12, 7];
+                    s.duo_paper = [50, 255, 111];
+                } else {
+                    s.duo_ink = [0x0a, 0x3a, 0x1a];
+                    s.duo_paper = [0x8c, 0xff, 0xa6];
+                }
             }
             Self::AmberCrt => s.mark = Mark::Chars,
             // Undrawn cells show the dark ground, which reads as the ink, so

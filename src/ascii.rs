@@ -779,7 +779,7 @@ pub fn convert_samples(samples: &Samples, s: &Settings) -> (u32, u32, Vec<Cell>)
             None if match_shapes && !s.directional => shape::ridge(&prepared, i, cols, ch),
             None => ch,
         };
-        out.push(Cell { placement: None, ch, color: shaded_color(s, rgb, yv, ch) });
+        out.push(Cell { placement: None, ch, color: shaded_color(samples.web, s, rgb, yv, ch) });
     }
     if let Some(patches) = contours.filter(|_| s.charset == Charset::Alphanumeric) {
         shape::refine(&mut out, cols, &prepared, |i| patches[i]);
@@ -808,9 +808,8 @@ fn sample_tone(sampled: [f32; 3], s: &Settings, levels: Option<(f32, f32)>, inde
     (rgb, if s.invert { 1.0 - y } else { y })
 }
 
-fn shaded_color(s: &Settings, rgb: [f32; 3], yv: f32, ch: char) -> [u8; 3] {
-    // Stipple leaves tone to dot density and paints every dot in full ink.
-    let mut color = cell_color(s, rgb, if s.look == Look::Stipple && s.color_kind != ColorKind::Gradient { 1.0 } else { yv });
+fn shaded_color(web: bool, s: &Settings, rgb: [f32; 3], yv: f32, ch: char) -> [u8; 3] {
+    let mut color = render_color(web, s, rgb, yv);
     if s.mark == Mark::Cells && s.shade_cells && ch != ' ' {
         let ramp = s.charset.ramp();
         let coverage = ramp.iter().position(|&value| value == ch)
@@ -853,7 +852,7 @@ pub fn recolour(samples: &Samples, previous: &Settings, next: &Settings, cells: 
     let resolved = samples.map.as_deref().filter(|_| next.adaptive).map(|m| m.settings(*next));
     let next = resolved.as_ref().unwrap_or(next);
     let mut out: Vec<_> = samples.tones(next).iter().zip(cells).map(|(&(rgb, yv), cell)| {
-        Cell { placement: None, ch: cell.ch, color: shaded_color(next, rgb, yv, cell.ch) }
+        Cell { placement: None, ch: cell.ch, color: shaded_color(samples.web, next, rgb, yv, cell.ch) }
     }).collect();
     composition::balance(samples, next, &mut out);
     Some(out)
@@ -1131,16 +1130,64 @@ fn to_u8(rgb: [f32; 3]) -> [u8; 3] {
     rgb.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8)
 }
 
+fn spectrum_position(s: &Settings, tone: f32) -> f32 {
+    if s.spectrum_shift == 0.0 && s.spectrum_range == 1.0 {
+        tone
+    } else {
+        ((tone - 0.5) * s.spectrum_range.clamp(0.0, 2.0) + 0.5 + s.spectrum_shift).clamp(0.0, 1.0)
+    }
+}
+
+fn render_color(web: bool, s: &Settings, rgb: [f32; 3], tone: f32) -> [u8; 3] {
+    let dots = s.look == Look::Stipple;
+    let full_ink_tone = if dots && s.color_kind != ColorKind::Gradient { 1.0 } else { tone };
+    if web {
+        // Dots carry tone through density. Use the ink stop instead of washing
+        // every palette out to its highlight.
+        let [dark, ink, bright] = match s.color_kind {
+            ColorKind::Visor => [[15, 7, 60], [30, 89, 255], [255, 255, 255]],
+            ColorKind::Amber => [[39, 12, 2], [255, 115, 9], [255, 239, 193]],
+            ColorKind::Teal => [[2, 27, 35], [4, 210, 179], [193, 255, 228]],
+            ColorKind::Coral => [[45, 4, 15], [255, 62, 39], [255, 217, 191]],
+            ColorKind::Sage => [[9, 28, 17], [126, 191, 94], [249, 248, 217]],
+            ColorKind::Cream => [[24, 23, 25], [196, 184, 159], [255, 248, 228]],
+            ColorKind::Source | ColorKind::Duo | ColorKind::Gradient => {
+                return cell_color(s, rgb, full_ink_tone);
+            }
+        };
+        const INK: f32 = 0.65;
+        let mut y = if dots && s.color_kind != ColorKind::Cream { INK } else { full_ink_tone };
+        let strength = s.filter_strength.clamp(0.0, 1.0);
+        match s.color_kind {
+            ColorKind::Visor => {
+                // Sparse blue dots need a lighter ink against the dark canvas.
+                y = spectrum_position(s, if dots { 0.79 } else { y });
+            }
+            ColorKind::Cream => y += (y.sqrt() - y) * strength,
+            ColorKind::Teal | ColorKind::Coral => {
+                if dots {
+                    return lerp_u8(ink, bright, 0.18 * (1.0 - strength));
+                }
+                y *= 1.0 - strength * (1.0 - INK);
+            }
+            _ => {}
+        }
+        let color = if y <= INK {
+            lerp_u8(dark, ink, y / INK)
+        } else {
+            lerp_u8(ink, bright, (y - INK) / (1.0 - INK))
+        };
+        return if s.color_kind == ColorKind::Visor && s.spectrum_mix != 0.0 {
+            lerp_u8(color, to_u8(rgb), s.spectrum_mix)
+        } else { color };
+    }
+    cell_color(s, rgb, full_ink_tone)
+}
+
 fn cell_color(s: &Settings, rgb: [f32; 3], yv: f32) -> [u8; 3] {
     let base = match s.color_kind {
         ColorKind::Visor => {
-            let position = if s.spectrum_shift == 0.0 && s.spectrum_range == 1.0 {
-                yv
-            } else {
-                ((yv - 0.5) * s.spectrum_range.clamp(0.0, 2.0) + 0.5 + s.spectrum_shift)
-                    .clamp(0.0, 1.0)
-            };
-            let spectrum = visor_rgb(position);
+            let spectrum = visor_rgb(spectrum_position(s, yv));
             if s.spectrum_mix == 0.0 { spectrum } else {
                 lerp_u8(spectrum, to_u8(rgb), s.spectrum_mix)
             }
@@ -1183,7 +1230,7 @@ fn cell_color(s: &Settings, rgb: [f32; 3], yv: f32) -> [u8; 3] {
 
 /// Colour a palette gives tone `t` (0 dark, 1 light) under the current settings.
 /// Source has no fixed ramp, so it previews as a hue sweep at that tone.
-pub fn palette_swatch(s: &Settings, kind: ColorKind, t: f32) -> [u8; 3] {
+pub fn palette_swatch(web: bool, s: &Settings, kind: ColorKind, t: f32) -> [u8; 3] {
     let mut s = *s;
     s.color_kind = kind;
     s.color = true;
@@ -1198,7 +1245,7 @@ pub fn palette_swatch(s: &Settings, kind: ColorKind, t: f32) -> [u8; 3] {
         _ => [x, 0.0, 1.0],
     };
     let rgb = hue.map(|v| 0.25 + 0.6 * v);
-    cell_color(&s, rgb, t)
+    if web { render_color(true, &s, rgb, t) } else { cell_color(&s, rgb, t) }
 }
 
 fn visor_rgb(y: f32) -> [u8; 3] {
@@ -1441,6 +1488,61 @@ mod tests {
             let retained: usize = cache.grids.iter().flatten().map(|g| g.rgb.len()).sum();
             assert!(retained <= MAX_CELLS as usize);
         }
+    }
+
+    #[test]
+    fn web_palettes_keep_tone_order_and_give_stipple_distinct_inks() {
+        let img = RgbaImage::from_fn(32, 32, |x, _| {
+            let v = (x * 8) as u8;
+            image::Rgba([v, v, v, 255])
+        });
+        let mut s = crate::style::Style::Spectrum.settings(16);
+        s.auto_levels = false;
+        let samples = sample_grid(&img, &s, true);
+        let mut inks = std::collections::HashSet::new();
+        for kind in [ColorKind::Visor, ColorKind::Amber, ColorKind::Teal,
+            ColorKind::Coral, ColorKind::Sage, ColorKind::Cream] {
+            s.color_kind = kind;
+            let swatch = |i| palette_swatch(true, &s, kind, i as f32 / 255.0);
+            let tones: Vec<_> = (0..=255).map(|i| luma(swatch(i).map(f32::from))).collect();
+            assert!(tones.windows(2).all(|pair| pair[0] <= pair[1]), "{kind:?}");
+            assert!(tones[0] < 32.0 && tones[255] > 210.0);
+            let cells = convert_samples(&samples, &s).2;
+            for (cell, &(_, tone)) in cells.iter().zip(samples.tones(&s).iter()) {
+                assert_eq!(cell.color, palette_swatch(true, &s, kind, tone));
+            }
+
+            let mut dots = crate::style::Style::Stipple.settings(16);
+            dots.auto_levels = false;
+            let original = convert_samples(&samples, &dots).2;
+            let next = Settings { color_kind: kind, ..dots };
+            let cached = recolour(&samples, &dots, &next, &original).unwrap();
+            assert_same_cells(&cached, &convert_samples(&samples, &next).2);
+            let ink = palette_swatch(true, &next, kind, 0.5);
+            assert!(inks.insert(ink), "{kind:?} duplicates another ink");
+            assert!(luma(ink.map(f32::from)) > 110.0, "{kind:?} ink too dark on black");
+            assert!(cached.iter().any(|cell| cell.ch == STIPPLE_DOT));
+            assert!(cached.iter().filter(|cell| cell.ch == STIPPLE_DOT).all(|cell| cell.color == ink));
+        }
+    }
+
+    #[test]
+    fn web_stipple_responds_to_palette_controls_and_preserves_custom_colours() {
+        let mut s = crate::style::Style::Stipple.settings(16);
+        let ink = |s: &Settings, kind| palette_swatch(true, s, kind, 0.5);
+        for kind in [ColorKind::Teal, ColorKind::Coral] {
+            let strong = Settings { filter_strength: 1.0, ..s };
+            assert_ne!(ink(&s, kind), ink(&strong, kind));
+        }
+        for changed in [Settings { spectrum_shift: 0.2, ..s },
+            Settings { spectrum_range: 0.0, ..s }, Settings { spectrum_mix: 1.0, ..s }] {
+            assert_ne!(ink(&s, ColorKind::Visor), ink(&changed, ColorKind::Visor));
+        }
+        s.duo_paper = [17, 110, 193];
+        s.gradient = [[11; 3], [77; 3], [145; 3]];
+        assert_eq!(ink(&s, ColorKind::Duo), s.duo_paper);
+        assert_eq!(ink(&s, ColorKind::Gradient), s.gradient[1]);
+        assert_eq!(ink(&s, ColorKind::Source), palette_swatch(false, &s, ColorKind::Source, 0.5));
     }
 
     #[test]

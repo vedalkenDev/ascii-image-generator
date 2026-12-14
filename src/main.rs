@@ -163,6 +163,16 @@ impl Thumb {
     }
 }
 
+// Later commands in the same frame may replace the grid before encoding.
+#[cfg(any(target_arch = "wasm32", test))]
+struct PendingExport {
+    kind: io::ExportKind,
+    name: String,
+    grid: (u32, u32, Arc<Vec<Cell>>, Mark),
+    size: io::ExportSize,
+    transparent: bool,
+}
+
 struct App {
     recipes: [Option<Settings>; Style::ALL.len()],
     edits: edits::Edits,
@@ -179,7 +189,8 @@ struct App {
     sizing: panel::Sizing,
     transparent: bool,
     /// Web export encodes on the frame after the click, so Exporting… shows.
-    pending_export: bool,
+    #[cfg(target_arch = "wasm32")]
+    pending_export: Option<PendingExport>,
     original: Option<Arc<RgbaImage>>,
     picture_gen: u64,
     source: Option<Arc<RgbaImage>>,
@@ -251,7 +262,8 @@ impl App {
             format: io::ExportKind::Png,
             sizing: panel::Sizing::default(),
             transparent: false,
-            pending_export: false,
+            #[cfg(target_arch = "wasm32")]
+            pending_export: None,
             original: None,
             picture_gen: 0,
             source: None,
@@ -597,7 +609,7 @@ impl App {
         self.busy = Some("Exporting…");
         #[cfg(target_arch = "wasm32")]
         {
-            self.pending_export = true;
+            self.pending_export = Some(self.export_request());
             _ctx.request_repaint();
         }
         #[cfg(not(target_arch = "wasm32"))]
@@ -617,19 +629,25 @@ impl App {
         format!("{stem}.{}", kind.ext())
     }
 
-    /// Encodes and hands the browser a pending web export. Native saves on
-    /// its own thread, so there is nothing to finish here.
-    fn finish_export(&mut self) {
-        if !std::mem::take(&mut self.pending_export) {
-            return;
+    #[cfg(any(target_arch = "wasm32", test))]
+    fn export_request(&self) -> PendingExport {
+        PendingExport {
+            kind: self.format,
+            name: self.export_name(self.format),
+            grid: self.export_grid(self.format),
+            size: self.sizing.size(),
+            transparent: self.transparent,
         }
-        self.busy = None;
+    }
+
+    /// Native saves run on their own thread.
+    fn finish_export(&mut self) {
         #[cfg(target_arch = "wasm32")]
         {
-            let kind = self.format;
-            let name = self.export_name(kind);
-            let (cols, rows, grid, mark) = self.export_grid(kind);
-            let written = io::encode_at(kind, cols, rows, &grid, mark, self.sizing.size(), self.transparent)
+            let Some(PendingExport { kind, name, grid: (cols, rows, grid, mark), size, transparent }) =
+                self.pending_export.take() else { return };
+            self.busy = None;
+            let written = io::encode_at(kind, cols, rows, &grid, mark, size, transparent)
                 .and_then(|bytes| web_download(&name, kind.mime(), &bytes).map(|url| (bytes, url)));
             match written {
                 Ok((bytes, url)) => {
@@ -2469,6 +2487,34 @@ mod glyph_mesh_tests {
         assert_eq!((cols, rows), (w, h));
         assert_eq!(cells.len(), fresh.len());
         assert!(cells.iter().zip(fresh).all(|(a, b)| a.ch == b.ch && a.color == b.color));
+    }
+
+    #[test]
+    fn queued_export_keeps_the_clicked_pixels_and_options_across_undo() {
+        let ctx = egui::Context::default();
+        let mut app = App::blank(true);
+        let still = RgbaImage::from_pixel(80, 40, image::Rgba([120, 90, 60, 255]));
+        app.set_source(still.clone(), "frame.png".into(), &ctx);
+        app.select(Style::Colour, Style::Colour.settings(700));
+        app.web_preview(None);
+        app.run(panel::parse("brightness", "0.2").unwrap(), &ctx);
+        app.web_preview(None);
+        app.sizing.side = 256;
+        let edited = app.settings;
+        let request = app.export_request();
+        app.run(Command::Undo, &ctx);
+        app.web_preview(None);
+        app.format = io::ExportKind::Txt;
+        app.transparent = true;
+        app.sizing.side = 512;
+        let PendingExport { kind, name, grid: (w, h, cells, mark), size, transparent } = request;
+        assert_eq!(name, "frame.png");
+        assert!(!Arc::ptr_eq(&cells, &app.grid.cells));
+        let (cols, rows, fresh) = ascii::convert(&still, &edited);
+        assert_eq!(
+            io::encode_at(kind, w, h, &cells, mark, size, transparent).unwrap(),
+            io::encode_at(io::ExportKind::Png, cols, rows, &fresh, edited.mark, 256, false).unwrap()
+        );
     }
 
     #[test]

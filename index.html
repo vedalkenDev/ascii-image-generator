@@ -1872,32 +1872,28 @@
             {color:"var(--amber)", borderColor:"transparent"}
           ], 320);
         }, true);
-        // Discard superseded drag positions. On release, commit immediately
-        // so the last change and the undo boundary reach Rust in order.
-        let pendingRange;
-        let tick;
-        function flushRange() {
-          clearTimeout(tick);
-          tick = null;
-          const range = pendingRange;
-          pendingRange = null;
-          if (range) {
-            range.field.value = range.value;
-            range.field.dispatchEvent(new Event("input", {bubbles:true}));
-          }
-        }
+        // Rust drains all input before drawing once per frame. Send values in
+        // event order so a shortcut or export never overtakes a delayed input.
+        let drag = null;
         panel.addEventListener("input", event => {
           const field = event.target;
-          if (!event.isTrusted || drag === null || field.type !== "range") return;
-          event.stopPropagation();
-          pendingRange = {field, value:field.value};
+          if (field !== drag?.field) return;
           const number = panel.querySelector('input[type="number"][name="' + field.name + '"]');
           if (number) number.value = field.value;
           const value = (field.valueAsNumber - Number(field.min)) / (Number(field.max) - Number(field.min));
           field.style.setProperty("--fill", (100 * value) + "%");
-          if (!tick) tick = setTimeout(flushRange, 40);
         }, true);
-        let drag = null;
+        const finishDrag = () => {
+          if (!drag) return;
+          drag = null;
+          sendFlag("ca-gesture", false);
+        };
+        window.addEventListener("pointerdown", finishDrag, true);
+        document.addEventListener("visibilitychange", finishDrag);
+        window.addEventListener("pagehide", finishDrag);
+        panel.addEventListener("beforetoggle", event => {
+          if (drag && event.newState === "closed" && event.target.contains(drag.field)) finishDrag();
+        }, true);
         let original = false;
         const showSource = (on) => {
           if (original === on) return;
@@ -1910,19 +1906,18 @@
             event.target.setPointerCapture(event.pointerId);
             showSource(true);
           } else if (event.target.matches('input[type="range"]')) {
-            drag = event.pointerId;
+            drag = {id:event.pointerId, field:event.target};
             sendFlag("ca-gesture", true);
           }
         });
         const release = (event) => {
-          if (drag !== null && (event.type === "blur" || event.pointerId === drag)) {
-            flushRange();
-            sendFlag("ca-gesture", false);
-            drag = null;
-          }
+          if (event.type === "blur" || event.pointerId === drag?.id) finishDrag();
           showSource(false);
         };
         for (const type of ["pointerup", "pointercancel"]) window.addEventListener(type, release, true);
+        window.addEventListener("lostpointercapture", event => {
+          if (event.pointerId === drag?.id) finishDrag();
+        }, true);
         // A canvas losing focus to a slider is the start of a drag.
         window.addEventListener("blur", release);
         panel.addEventListener("focusout", event => {
@@ -1937,6 +1932,8 @@
         }, true);
         window.addEventListener("keydown", (event) => {
           if (typing(event.target) || document.querySelector("dialog[open]")) return;
+          if (event.key === "Escape" || event.key === "Tab" || /^[1-8hH]$/.test(event.key)
+              || ((event.metaKey || event.ctrlKey) && /^[zZyY]$/.test(event.key))) finishDrag();
           if (holdsOriginal(event)) {
             event.preventDefault();
             showSource(true);

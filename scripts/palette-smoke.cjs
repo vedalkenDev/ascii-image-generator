@@ -95,7 +95,13 @@ async function run(browser, dist) {
   assert(before.equals(await art()));
   await page.keyboard.press("Enter");
   await applied("|Gradient|");
-  await undo(original);
+  await page.keyboard.press("ArrowLeft");
+  await page.waitForSelector("#ca-panel[data-colour-preview]");
+  await page.keyboard.press("Control+z");
+  await applied(original);
+  assert.equal(await page.getAttribute("#ca-panel", "data-colour-preview"), null);
+  assert(before.equals(await art()), "undo must dismiss a focused preview");
+  await page.keyboard.press("Escape");
 
   await open();
   const cdp = await page.context().newCDPSession(page);

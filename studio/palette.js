@@ -47,6 +47,8 @@ window.addEventListener("keydown", event => {
     cancel();
     return;
   }
+  // History can change without moving focus away from a previewed swatch.
+  if ((event.metaKey || event.ctrlKey) && /^[zZyY]$/.test(event.key)) cancel();
   suppressClick = null;
   const control = event.target;
   if (!control.matches?.(radios) || event.altKey || event.ctrlKey || event.metaKey) return;

@@ -20,7 +20,9 @@ function cancel() {
   preview(null);
 }
 
-panel.addEventListener("pointerover", event => {
+// Revealing gradient controls can scroll a different swatch under a still
+// pointer. Only start a new preview when the user actually moves it.
+panel.addEventListener("pointermove", event => {
   if (event.pointerType === "touch" || event.buttons) return;
   const control = swatch(event.target);
   if (control) preview(control);

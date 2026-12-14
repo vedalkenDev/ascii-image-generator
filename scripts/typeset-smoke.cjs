@@ -26,7 +26,10 @@ smoke(async page => {
   if (!await page.isVisible("#ca-export-menu")) await page.click(".ca-caret");
   await page.click('#ca-export-menu input[name=format][value=svg]');
   const svg = (await download("#ca-download")).toString();
-  assert.match(svg, /<text transform="translate\(.*?\) rotate\(/);
+  assert.doesNotMatch(svg, /rotate\(/);
+  const letters = [...svg.matchAll(/<tspan [^>]*>(.*?)<\/tspan>/g)].map(m=>m[1].replace("&amp;", "&"));
+  assert(letters.length > 0);
+  assert(letters.every(ch=>".:~!?7JY5PGB#&".includes(ch)), "unexpected glyph in automatic type");
   assert.doesNotMatch(svg,/NaN|Infinity/);
-  console.log("Automatic typesetting, PNG proof and placed SVG passed",path.basename(input));
+  console.log("Aligned ASCII, PNG proof and fixed ramp SVG passed",path.basename(input));
 }).catch(error => { console.error(error); process.exitCode = 1; });

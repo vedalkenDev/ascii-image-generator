@@ -7,7 +7,9 @@ use resvg::{tiny_skia, usvg};
 
 use crate::ascii::{inked_px, Cell, Mark};
 
-mod placed;
+pub fn paper(grid: &[Cell]) -> [u8; 3] {
+    grid.first().and_then(|c| c.paper).unwrap_or([5, 5, 8])
+}
 
 /// Longest side kept in memory and on the GPU. Bigger stills are downscaled.
 pub const MAX_SIDE: u32 = 2048;
@@ -313,7 +315,7 @@ fn svg_with_background(cols: u32, rows: u32, grid: &[Cell], mark: Mark, layout: 
     let (w, h) = layout.canvas;
     let (cw, ch) = layout.cell;
     let (sw, sh) = (cols * cw, rows * ch);
-    let mut out = svg_open_at(w, h, transparent, placed::paper(grid));
+    let mut out = svg_open_at(w, h, transparent, paper(grid));
     if (w, h) != (sw, sh) {
         let scale = (w as f64 / sw as f64).min(h as f64 / sh as f64);
         let x = (w as f64 - sw as f64 * scale) / 2.0;
@@ -321,12 +323,6 @@ fn svg_with_background(cols: u32, rows: u32, grid: &[Cell], mark: Mark, layout: 
         out.push_str(&format!("<g transform=\"translate({x} {y}) scale({scale})\">\n"));
     }
     match mark {
-        _ if grid.first().is_some_and(|c| c.placement.is_some()) => {
-            // Rotated edge glyphs must stop at the artwork boundary, before any canvas padding.
-            out.push_str(&format!(r#"<svg width="{sw}" height="{sh}" overflow="hidden">"#));
-            placed::svg(cols, grid, layout.cell, &mut out);
-            out.push_str("</svg>\n");
-        }
         Mark::Cells => svg_rects(cols, rows, grid, cw, ch, &mut out),
         Mark::Chars => svg_text_rows(cols, rows, grid, cw, ch, &mut out),
     }
@@ -406,8 +402,14 @@ fn glyph_metrics(cw: u32, ch: u32) -> (f32, f32, f32) {
 
 /// `<g>` that sizes and stretches glyphs to fill `cw` x `ch` cells, and the
 /// horizontal stretch its tspan x positions must divide out.
-fn glyph_group(cw: u32, ch: u32) -> (String, f32, f32) {
-    let (fs, stretch, baseline) = glyph_metrics(cw, ch);
+fn glyph_group(cw: u32, ch: u32, grid: &[Cell]) -> (String, f32, f32) {
+    // The fixed uppercase ramp can use the space normally reserved for descenders.
+    let (fs, stretch, baseline) = if grid.first().is_some_and(|c| c.compact) {
+        let height = ch as f32 * 1.05;
+        (height, cw as f32 / (height * crate::ascii::MONO_ADVANCE), ch as f32 * 0.82)
+    } else {
+        glyph_metrics(cw, ch)
+    };
     let open = format!(
         "<g font-family=\"Noto Sans Mono, ui-monospace, monospace\" font-size=\"{fs:.3}\" transform=\"scale({stretch:.5} 1)\">\n"
     );
@@ -415,7 +417,7 @@ fn glyph_group(cw: u32, ch: u32) -> (String, f32, f32) {
 }
 
 fn svg_text_rows(cols: u32, rows: u32, grid: &[Cell], cw: u32, ch: u32, out: &mut String) {
-    let (group, stretch, baseline) = glyph_group(cw, ch);
+    let (group, stretch, baseline) = glyph_group(cw, ch, grid);
     out.push_str(&group);
     for y in 0..rows {
         let row = (y * cols) as usize;
@@ -444,9 +446,10 @@ fn svg_text_rows(cols: u32, rows: u32, grid: &[Cell], cw: u32, ch: u32, out: &mu
 }
 
 pub fn to_html(cols: u32, rows: u32, grid: &[Cell]) -> String {
-    let mut out = String::from(
+    let mut out = format!(
         "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Cosmic Archive ASCII</title>\n\
-         <style>body{background:#050508;margin:0;padding:1rem}pre{font:16px/1 monospace;letter-spacing:0}</style></head><body><pre>",
+         <style>body{{background:{};margin:0;padding:1rem}}pre{{font:16px/1 monospace;letter-spacing:0}}</style></head><body><pre>",
+        fill_attr(paper(grid))
     );
     for y in 0..rows {
         let row = (y * cols) as usize;
@@ -468,6 +471,9 @@ pub fn to_ansi(cols: u32, rows: u32, grid: &[Cell]) -> String {
     let mut out = String::new();
     for y in 0..rows {
         let row = (y * cols) as usize;
+        if let Some([r,g,b]) = grid.first().and_then(|c| c.paper) {
+            out.push_str(&format!("\x1b[48;2;{r};{g};{b}m"));
+        }
         let mut last = [255u8, 255, 255];
         let mut first = true;
         for x in 0..cols {
@@ -508,10 +514,8 @@ pub fn cells_rgba_at(cols: u32, rows: u32, grid: &[Cell], w: u32, h: u32) -> Rgb
 /// A subpixel character cannot carry a legible outline. Measure each glyph
 /// once using the export font, then filter its average ink over the viewport.
 pub fn small_chars(cols: u32, rows: u32, grid: &[Cell], w: u32, h: u32) -> RgbaImage {
-    // Whole glyphs can extend past their base cell. Composite them before
-    // filtering so the preview keeps the same edges and paper as the file.
-    if grid.first().is_some_and(|cell| cell.placement.is_some()) {
-        let size = cell_px_at(cols, rows, Mark::Chars, w.max(h).clamp(720, 2560));
+    if grid.first().is_some_and(|c| c.compact) && w > cols && h > rows {
+        let size = cell_px_at(cols, rows, Mark::Chars, w.max(h).clamp(1024, 2560));
         if let Ok(art) = stamp_glyphs_at(cols, rows, grid, size, false) {
             return image::imageops::resize(&art, w, h, image::imageops::FilterType::Triangle);
         }
@@ -520,7 +524,7 @@ pub fn small_chars(cols: u32, rows: u32, grid: &[Cell], w: u32, h: u32) -> RgbaI
     let cover = COVER.get_or_init(|| {
         let glyphs = (0..128).map(|i| if i < 32 || i == 127 { ' ' } else { i as u8 as char })
             .chain(['░','▒','▓','█',crate::ascii::STIPPLE_DOT])
-            .map(|ch| Cell { placement: None, ch, color: [255;3] }).collect::<Vec<_>>();
+            .map(|ch| Cell { compact: false, paper: None, ch, color: [255;3] }).collect::<Vec<_>>();
         let mut areas = [0.0; 133];
         if let Ok(atlas) = stamp_glyphs_at(133, 1, &glyphs, (8,16), true) {
             for (x, _, pixel) in atlas.enumerate_pixels() {
@@ -544,7 +548,7 @@ fn area_preview(cols: u32, rows: u32, grid: &[Cell], w: u32, h: u32, glyphs: Opt
     let linear = LINEAR.get_or_init(|| std::array::from_fn(|i| linear_f32_from_gamma_u8(i as u8)));
     let srgb = SRGB.get_or_init(|| std::array::from_fn(|i| gamma_u8_from_linear_f32(i as f32 / 4096.0)));
     let decode = |v: u8| if glyphs.is_some() { linear[v as usize] } else { v as f32 };
-    let ground = [0x05, 0x05, 0x08].map(decode);
+    let ground = paper(grid).map(decode);
     let mut img = RgbaImage::new(w, h);
     let stride = w as usize * 4;
     // Coverage is separable: blend each pixel row's cell rows per column, once
@@ -629,7 +633,8 @@ pub(crate) fn mosaic_cells(cols: u32, rows: u32, grid: &[Cell], mark: Mark) -> R
 }
 
 fn mosaic_cells_at(cols: u32, rows: u32, grid: &[Cell], (cw, ch): (u32, u32), transparent: bool) -> RgbaImage {
-    let background = if transparent { [0; 4] } else { [0x05, 0x05, 0x08, 255] };
+    let [r, g, b] = paper(grid);
+    let background = if transparent { [0; 4] } else { [r, g, b, 255] };
     let mut img = RgbaImage::from_pixel(cols * cw, rows * ch, image::Rgba(background));
     for y in 0..rows {
         for x in 0..cols {
@@ -753,20 +758,9 @@ fn stamp_glyphs(cols: u32, rows: u32, grid: &[Cell]) -> Result<RgbaImage, String
 
 fn stamp_glyphs_at(cols: u32, rows: u32, grid: &[Cell], (cw, ch): (u32, u32), transparent: bool) -> Result<RgbaImage, String> {
     let opt = svg_options();
-    // Cache one mask per character, independent of the number of angles and offsets.
-    let mask_size = if grid.first().is_some_and(|c| c.placement.is_some()) {
-        ((2 * cw).clamp(8, 512), (2 * ch).clamp(16, 1024))
-    } else {
-        (cw, ch)
-    };
-    let (group, _, baseline) = glyph_group(mask_size.0, mask_size.1);
-    let stroke = if grid.first().is_some_and(|c| c.placement.is_some()) {
-        format!("stroke=\"white\" stroke-width=\"{}\" stroke-linejoin=\"round\"", placed::stroke(mask_size.1))
-    } else {
-        String::new()
-    };
+    let (group, _, baseline) = glyph_group(cw, ch, grid);
     let mut stamps: Vec<(char, Vec<f32>)> = Vec::new();
-    let ground = placed::paper(grid);
+    let ground = paper(grid);
     let mut img = RgbaImage::from_pixel(cols * cw, rows * ch, image::Rgba(if transparent { [0; 4] } else { [ground[0], ground[1], ground[2], 255] }));
     for (i, cell) in grid.iter().enumerate() {
         if cell.ch == ' ' {
@@ -775,9 +769,8 @@ fn stamp_glyphs_at(cols: u32, rows: u32, grid: &[Cell], (cw, ch): (u32, u32), tr
         let k = match stamps.iter().position(|(c, _)| *c == cell.ch) {
             Some(k) => k,
             None => {
-                let (cw, ch) = mask_size;
                 let svg = format!(
-                    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{cw}\" height=\"{ch}\" viewBox=\"0 0 {cw} {ch}\">\n{group}<text {stroke} x=\"0\" y=\"{baseline:.3}\" fill=\"#ffffff\" xml:space=\"preserve\">{}</text>\n</g>\n</svg>\n",
+                    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{cw}\" height=\"{ch}\" viewBox=\"0 0 {cw} {ch}\">\n{group}<text x=\"0\" y=\"{baseline:.3}\" fill=\"#ffffff\" xml:space=\"preserve\">{}</text>\n</g>\n</svg>\n",
                     xml_escape(cell.ch)
                 );
                 let tree = usvg::Tree::from_data(svg.as_bytes(), &opt)
@@ -798,10 +791,6 @@ fn stamp_glyphs_at(cols: u32, rows: u32, grid: &[Cell], (cw, ch): (u32, u32), tr
         };
         let alpha = &stamps[k].1;
         let (x0, y0) = ((i as u32 % cols) * cw, (i as u32 / cols) * ch);
-        if let Some(p) = cell.placement {
-            placed::stamp(&mut img, cell, p, (x0, y0), (cw, ch), alpha, mask_size);
-            continue;
-        }
         for dy in 0..ch {
             for dx in 0..cw {
                 let a = alpha[(dy * cw + dx) as usize];
@@ -967,7 +956,7 @@ pub fn encode_at(
     }
     let transparent = transparent && kind != ExportKind::Jpeg;
     let img = match mark {
-        Mark::Cells if grid[0].placement.is_none() => mosaic_cells_at(cols, rows, grid, cell, transparent),
+        Mark::Cells => mosaic_cells_at(cols, rows, grid, cell, transparent),
         _ => stamp_glyphs_at(cols, rows, grid, cell, transparent)?,
     };
     let format = match kind {
@@ -976,7 +965,7 @@ pub fn encode_at(
         ExportKind::Webp => ImageFormat::WebP,
         _ => unreachable!(),
     };
-    encode_image(fit_canvas(img, &layout, transparent, placed::paper(grid)), format, matches!(size, ExportSize::Print(..)))
+    encode_image(fit_canvas(img, &layout, transparent, paper(grid)), format, matches!(size, ExportSize::Print(..)))
 }
 
 fn xml_escape(ch: char) -> String {
@@ -1005,7 +994,25 @@ mod tests {
     use image::Rgba;
 
     fn export_cell(ch: char) -> Cell {
-        Cell { placement: None, ch, color: [210, 80, 40] }
+        Cell { compact: false, paper: None, ch, color: [210, 80, 40] }
+    }
+
+    #[test]
+    fn print_paper_matches_preview_and_exports_and_can_be_removed() {
+        let mut grid = [export_cell(' '), export_cell('█')];
+        for cell in &mut grid {
+            cell.paper = Some([32, 45, 208]);
+        }
+        assert_eq!(cells_rgba_at(2, 1, &grid, 20, 10).get_pixel(0, 0).0, [32,45,208,255]);
+        for transparent in [false, true] {
+            let bytes = encode_at(ExportKind::Png, 2, 1, &grid, Mark::Cells, 32, transparent).unwrap();
+            let image = image::load_from_memory(&bytes).unwrap().to_rgba8();
+            let blank = if transparent { [0; 4] } else { [32,45,208,255] };
+            assert_eq!(image.get_pixel(0, 0).0, blank);
+            let svg = encode_at(ExportKind::Svg, 2, 1, &grid, Mark::Cells, 32, transparent).unwrap();
+            assert_eq!(String::from_utf8(svg).unwrap().contains("#202dd0"), !transparent);
+        }
+        assert!(to_html(2, 1, &grid).contains("background:#202dd0"));
     }
 
     #[test]
@@ -1073,7 +1080,7 @@ mod tests {
 
     #[test]
     fn exact_canvas_centers_the_entire_grid_and_preserves_alpha() {
-        let grid = [export_cell('█'), Cell { placement: None, ch: '█', color: [10, 20, 30] }];
+        let grid = [export_cell('█'), Cell { compact: false, paper: None, ch: '█', color: [10, 20, 30] }];
         for kind in [ExportKind::Png, ExportKind::Webp, ExportKind::Svg, ExportKind::Jpeg] {
             let bytes = encode_at(kind, 2, 1, &grid, Mark::Cells, ExportSize::Exact(62, 71), true).unwrap();
             let img = if kind == ExportKind::Svg {
@@ -1209,7 +1216,7 @@ mod tests {
     #[test]
     fn svg_merges_same_fill_runs() {
         let cell = Cell {
-            placement: None,
+            compact: false, paper: None,
             ch: '█',
             color: [0x59, 0x2a, 0xa4],
         };
@@ -1723,7 +1730,7 @@ mod tests {
     #[test]
     fn svg_keeps_exact_rgb_not_4bit() {
         let cell = Cell {
-            placement: None,
+            compact: false, paper: None,
             ch: '█',
             color: [0x59, 0x2a, 0xa4],
         };

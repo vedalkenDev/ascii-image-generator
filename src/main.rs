@@ -292,12 +292,12 @@ impl App {
         if !self.auto_detail || width <= 0.0 {
             return;
         }
-        // Keep a legible silhouette on phones and larger letterforms on wide screens.
-        let glyph_width = if self.settings.adaptive && self.settings.mark == Mark::Chars {
-            // Quiet regions can span two columns. Reserve fine cells for contours.
-            (width / 330.0).clamp(1.95, 5.0)
-        } else {
-            (4.0 + width / 360.0).clamp(5.0, 7.5)
+        // A letter needs more room than a single dot or part of a scanline.
+        let glyph_width = match (self.settings.look, self.settings.mark) {
+            (ascii::Look::Ansi, Mark::Chars) if self.settings.adaptive => (width / 208.0).clamp(2.8, 6.0),
+            (ascii::Look::Dither, Mark::Cells) => (width / 304.0).clamp(1.25, 4.0),
+            (ascii::Look::Scan, Mark::Cells) => (width / 240.0).clamp(1.5, 4.0),
+            _ => (4.0 + width / 360.0).clamp(5.0, 7.5),
         };
         let cols = ((width / glyph_width).round() as u32)
             .clamp(*ascii::COLUMNS.start(), *ascii::COLUMNS.end());
@@ -1591,14 +1591,14 @@ fn paint_preview(ui: &egui::Ui, rect: Rect, app: &mut App) {
     if grid.cols == 0 || grid.rows == 0 {
         return;
     }
-    let placed = grid.cells.first().is_some_and(|cell| cell.placement.is_some());
-    if placed || draft || grid.settings.mark == Mark::Cells || rect.width() * ui.ctx().pixels_per_point() < 2.5 * grid.cols as f32 {
+    let compact = grid.cells.first().is_some_and(|cell| cell.compact);
+    if compact || draft || grid.settings.mark == Mark::Cells || rect.width() * ui.ctx().pixels_per_point() < 2.5 * grid.cols as f32 {
         // During a drag the GPU scales one texel per cell. On release the
         // area filter draws at device resolution again.
         let ppp = ui.ctx().pixels_per_point();
         let snap = |p: Pos2| Pos2::new((p.x * ppp).round() / ppp, (p.y * ppp).round() / ppp);
         let rect = Rect::from_min_max(snap(rect.min), snap(rect.max));
-        let size = if draft && !placed {
+        let size = if draft {
             [grid.cols as usize, grid.rows as usize]
         } else {
             [(rect.width() * ppp).round().max(1.0) as usize, (rect.height() * ppp).round().max(1.0) as usize]
@@ -1655,7 +1655,8 @@ fn mosaic_texture(ctx: &egui::Context, name: &str, cols: u32, rows: u32, grid: &
     let (cols, rows) = (cols.max(1) as usize, rows.max(1) as usize);
     let k = if dotted && cols.max(rows) * 3 <= max_side { 3 } else { 1 };
     let (w, h) = (cols * k, rows * k);
-    let mut pixels = vec![GROUND; w * h];
+    let [r, g, b] = io::paper(grid);
+    let mut pixels = vec![Color32::from_rgb(r, g, b); w * h];
     for (i, cell) in grid.iter().enumerate() {
         if cell.ch == ' ' {
             continue;
@@ -2580,7 +2581,7 @@ mod glyph_mesh_tests {
     #[test]
     fn stipple_preview_keeps_dot_gutters() {
         let ctx = egui::Context::default();
-        let grid = [Cell { placement: None, ch: ascii::STIPPLE_DOT, color: [240, 230, 210] }];
+        let grid = [Cell { compact: false, paper: None, ch: ascii::STIPPLE_DOT, color: [240, 230, 210] }];
         let mut texture = None;
         let frame = ctx.run(egui::RawInput::default(), |ctx| {
             texture = Some(mosaic_texture(ctx, "stipple", 1, 1, &grid, usize::MAX));
@@ -2599,7 +2600,7 @@ mod glyph_mesh_tests {
         let ctx = egui::Context::default();
         install_fonts(&ctx);
         let grid: Vec<Cell> = (0..12)
-            .map(|i| Cell { placement: None, ch: if i % 3 == 0 { ' ' } else { '█' }, color: [200, 10, 10] })
+            .map(|i| Cell { compact: false, paper: None, ch: if i % 3 == 0 { ' ' } else { '█' }, color: [200, 10, 10] })
             .collect();
         let mut info = None;
         let _ = ctx.run(egui::RawInput::default(), |ctx| {

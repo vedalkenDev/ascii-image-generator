@@ -207,19 +207,21 @@ mod tests {
     use image::{Rgba, RgbaImage};
 
     #[test]
-    fn newsprint_clusters_dots_and_manual_bayer_disperses_them() {
-        let img = RgbaImage::from_pixel(16, 16, Rgba([64, 64, 64, 255]));
+    fn newsprint_uses_a_dispersed_eight_cell_screen_and_respects_manual_bayer() {
         let mut s = Style::Newsprint.settings(16);
-        let grid = sample_grid(&img, &s, true);
-        let cells = convert_samples(&grid, &s).2;
-        for y in 0..4 {
-            for x in 0..4 {
-                assert_eq!(
-                    cells[y * 16 + x].ch == '█',
-                    (1..=2).contains(&x) && (1..=2).contains(&y)
-                );
-            }
+        let swatch = |value| {
+            let img = RgbaImage::from_pixel(16, 16, Rgba([value, value, value, 255]));
+            sample_grid(&img, &s, true)
+        };
+        let dark = convert_samples(&swatch(40), &s).2;
+        assert!(dark.iter().all(|cell| cell.ch == ' '));
+        let bright = convert_samples(&swatch(225), &s).2;
+        assert!(bright.iter().all(|cell| cell.ch == '█' && cell.color == [255, 248, 228]));
+        let sparse = convert_samples(&swatch(49), &s).2;
+        for (i, cell) in sparse.iter().enumerate() {
+            assert_eq!(cell.ch == '█', i % 8 == 0 && (i / 16) % 8 == 0);
         }
+        let grid = swatch(64);
         s.dither = Dither::Bayer;
         let manual = convert_samples(&grid, &s).2;
         assert_eq!(manual[0].ch, '█');
@@ -259,6 +261,22 @@ mod tests {
             let settings = style.settings(40);
             let (cols, _, cells) = convert_samples(&sample_grid(&img, &settings, true), &settings);
             assert!(cells.chunks_exact(cols as usize).all(|row| row[20].ch == '█'));
+        }
+    }
+
+    #[test]
+    fn scan_joins_bright_dashes_and_leaves_shadows_blank() {
+        let mut s = Style::Scan.settings(16);
+        s.color_kind = super::super::ColorKind::Cream;
+        let img = RgbaImage::from_fn(16, 16, |x, _| {
+            let v = if x < 8 { 12 } else { 255 };
+            Rgba([v, v, v, 255])
+        });
+        let cells = convert_samples(&sample_grid(&img, &s, true), &s).2;
+        for (y, row) in cells.chunks_exact(16).enumerate() {
+            let expected = if y % 2 == 0 { "        ████████" } else { "                " };
+            assert_eq!(row.iter().map(|c| c.ch).collect::<String>(), expected);
+            assert!(row.iter().filter(|c| c.ch != ' ').all(|c| c.color == [255; 3]));
         }
     }
 

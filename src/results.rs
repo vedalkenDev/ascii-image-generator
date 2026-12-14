@@ -144,7 +144,7 @@ mod tests {
     use super::*;
 
     fn result(source_gen: u64, cols: u32, cells: usize) -> Converted {
-        let cell = Cell { placement: None, ch: '#', color: [1, 2, 3] };
+        let cell = Cell { compact: false, paper: None, ch: '#', color: [1, 2, 3] };
         Converted {
             source_gen,
             settings: Settings { cols, ..Settings::default() },

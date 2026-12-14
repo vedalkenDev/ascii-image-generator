@@ -68,6 +68,7 @@ impl Style {
             Self::AmberCrt => "Amber punctuation with phosphor glow",
             Self::Newsprint => "Ordered dither in paper tones",
             Self::Hatch => "Pen hatching in sage",
+            Self::Scan if cfg!(target_arch = "wasm32") => "White dashes on black",
             Self::Scan => "Scanlines in teal",
             Self::Stipple => "Cream dots sized by tone",
         }
@@ -107,6 +108,7 @@ impl Style {
                     s.duo_paper = [0x8c, 0xff, 0xa6];
                 }
             }
+            Self::Scan if cfg!(target_arch = "wasm32") => s.color_kind = ColorKind::Cream,
             Self::AmberCrt => s.mark = Mark::Chars,
             // Undrawn cells show the dark ground, which reads as the ink, so
             // drawn cells all take one paper tone and the Bayer screen sets

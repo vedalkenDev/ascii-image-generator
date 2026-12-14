@@ -150,7 +150,7 @@ mod tests {
     }
 
     #[test]
-    fn selected_character_presets_follow_equal_tone_diagonals() {
+    fn terminal_uses_tone_and_amber_follows_equal_tone_diagonals() {
         let image = RgbaImage::from_fn(64, 64, |x, y| {
             let col = if x < 32 { 3 - x % 4 } else { x % 4 };
             grey(if col == (y / 2) % 4 { 255 } else { 0 })
@@ -160,7 +160,12 @@ mod tests {
             let grid = sample_grid(&image, &s, true);
             let cells = convert_samples(&grid, &s).2;
             assert_eq!(grid.rgb[3], grid.rgb[12]);
-            assert_eq!((cells[3].ch, cells[12].ch), ('/', '\\'));
+            if style == Style::Terminal {
+                assert_eq!(cells[3].ch, cells[12].ch);
+                assert_ne!(cells[3].ch, ' ');
+            } else {
+                assert_eq!((cells[3].ch, cells[12].ch), ('/', '\\'));
+            }
             s.custom_ramp = GlyphRamp::parse("AB");
             assert!(convert_samples(&grid, &s).2.iter().all(|c| c.ch == 'A'));
             s.custom_ramp = None;
@@ -208,7 +213,10 @@ mod tests {
 
     #[test]
     fn adaptive_metering_separates_highlights_and_keeps_dark_scenes_dark() {
-        let (_, s) = crate::ascii::automatic_style(64);
+        let (_, mut s) = crate::ascii::automatic_style(64);
+        // Read metering through a linear palette, independent of the default fixed ink.
+        s.color_kind = ColorKind::Gradient;
+        s.gradient = [[0; 3], [128; 3], [255; 3]];
         let image = |levels: [u8; 4]| RgbaImage::from_fn(256,128, |x,_| grey(levels[(x/64) as usize]));
         let bright = web(&image([20,110,218,250]), &s);
         assert!(bright[40].color[0] < bright[56].color[0]);
@@ -263,8 +271,7 @@ mod tests {
             assert_eq!(row[24].color, row[31].color);
             assert_ne!(row[14].ch, ' ');
             assert_ne!(row[14].ch, row[20].ch);
-            // The unadjusted green channel spans 22 levels across this feature.
-            assert!(row[20].color[1] as i32 - row[14].color[1] as i32 > 32);
+            assert_eq!(row[20].color, row[14].color);
         }
     }
 

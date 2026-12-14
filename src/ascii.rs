@@ -11,6 +11,7 @@ mod face;
 mod photo;
 mod subject;
 mod typeset;
+use typeset::Screen;
 
 pub const CHAR_ASPECT: f32 = 0.5;
 /// Noto Sans Mono advance / em. Glyphs sized to cell height are wider than
@@ -392,17 +393,8 @@ impl Default for Settings {
 pub struct Cell {
     pub ch: char,
     pub color: [u8; 3],
-    pub placement: Option<Placement>,
-}
-
-/// Span in grid cells, clockwise angle in degrees and offsets in hundredths of a base cell.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Placement {
-    pub span: u8,
-    pub angle: i8,
-    pub dx: i8,
-    pub dy: i8,
-    pub light_paper: bool,
+    pub paper: Option<[u8; 3]>,
+    pub compact: bool,
 }
 
 fn grain_random(index: usize, salt: u32) -> f32 {
@@ -435,6 +427,7 @@ type Tone = ([f32; 3], f32);
 
 #[derive(PartialEq)]
 struct ToneKey {
+    print_screen: bool,
     automatic_ink: bool,
     adaptive: bool,
     focus: Focus,
@@ -456,6 +449,7 @@ impl Samples {
         let automatic_ink = s.auto_levels && !s.invert && s.grain == 0.0 && s.custom_ramp.is_none()
             && s.mark == Mark::Chars && s.dither == Dither::Default && s.charset == Charset::Alphanumeric;
         let key = ToneKey {
+            print_screen: Screen::select(self, s).is_some(),
             automatic_ink,
             adaptive: s.adaptive,
             focus: s.focus,
@@ -469,7 +463,12 @@ impl Samples {
             let mut cache = self.prepared.borrow_mut();
             let mut values = cache.take().map(|(_, v)| v).unwrap_or_default();
             values.clear();
-            if let Some(range) = levels.filter(|_| self.web) {
+            if key.print_screen {
+                // A strong ink already brightens the print. Keep the darkest and
+                // lightest stops anchored when metering a low-key photograph.
+                let range = levels.map(|(lo, hi)| (lo.min(0.10), hi.max(0.86)));
+                values.extend(self.rgb.iter().enumerate().map(|(i, &rgb)| sample_tone(rgb, s, range, i)));
+            } else if let Some(range) = levels.filter(|_| self.web) {
                 photo::prepare(self, s, range, &mut values);
             } else {
                 values.extend(self.rgb.iter().enumerate().map(|(i, &rgb)| sample_tone(rgb, s, levels, i)));
@@ -694,15 +693,13 @@ fn tangent([left, right, up, down]: [f32; 4]) -> Option<char> {
 
 pub fn convert_samples(samples: &Samples, s: &Settings) -> (u32, u32, Vec<Cell>) {
     let map = samples.map.as_deref().filter(|_| s.adaptive);
-    let requested = s;
+    let screen = Screen::select(samples, s);
+    let ink = screen.and_then(|screen| screen.ink(s));
+    let shade_type = screen == Some(Screen::Type) && s.adaptive && ink.is_some();
+    let paper = screen.and_then(|screen| screen.paper(s));
     let manual_direction = s.directional;
-    let feedback = composition::uses_feedback(samples, s);
-    let resolved = map.map(|m| m.settings(*s));
+    let resolved = map.filter(|_| screen.is_none()).map(|m| m.settings(*s));
     let s = resolved.as_ref().unwrap_or(s);
-    if typeset::enabled(samples, requested) {
-        let cells = typeset::compose(samples, requested, &samples.tones(s));
-        return (samples.cols, samples.rows, cells);
-    }
     let custom = s.custom_ramp.as_ref().map(|r| r.text().chars().collect::<Vec<_>>());
     let ramp = custom.as_deref().unwrap_or_else(|| {
         if samples.web && s.auto_levels && s.mark == Mark::Chars && s.dither == Dither::Default {
@@ -724,7 +721,10 @@ pub fn convert_samples(samples: &Samples, s: &Settings) -> (u32, u32, Vec<Cell>)
     let prepared = samples.tones(s);
     let cols = samples.cols as usize;
     let source_steps = s.mark == Mark::Cells && s.shade_cells && s.color_kind == ColorKind::Source && s.color && !s.invert;
-    let direction = direction::Direction::new(samples, s);
+    let direction = match screen {
+        Some(Screen::Type | Screen::Scan) => None,
+        _ => direction::Direction::new(samples, s),
+    };
     let match_shapes = direction.is_some() && !manual_direction && s.mark == Mark::Chars
         && s.charset != Charset::Blocks;
     let contours = samples.contours.as_deref().filter(|_| match_shapes);
@@ -755,6 +755,32 @@ pub fn convert_samples(samples: &Samples, s: &Settings) -> (u32, u32, Vec<Cell>)
         let x = i as u32 % samples.cols;
         let y = i as u32 / samples.cols;
         let step = levels.as_ref().map_or_else(|| tone(i), |v| v[i]);
+        if let Some(screen) = screen {
+            // Pair each visible scanline with its skipped row to retain fine highlights.
+            let (step, (rgb, yv)) = if screen == Screen::Scan && y % 2 == 0 && i + cols < prepared.len() {
+                let below = tone(i + cols);
+                if below > step { (below, prepared[i + cols]) } else { (step, (rgb, yv)) }
+            } else { (step, (rgb, yv)) };
+            let ch = screen.glyph(x, y, step);
+            let color = match (screen, ink) {
+                (Screen::Type, Some(_)) if shade_type => {
+                    // Adjacent letters can cover nearly identical areas. Preserve the
+                    // light within each band, especially at eyes and fine outlines.
+                    let detail = edge_detail(step, neighbours(&prepared, i, cols));
+                    let light = (step + (0.65 * detail).clamp(-0.12, 0.12) - 0.09) / 0.76;
+                    let light = light.clamp(0.0, 1.0);
+                    [(255.0 * light * light * (3.0 - 2.0 * light)).round() as u8; 3]
+                }
+                (Screen::Scan, Some(_)) => {
+                    let light = ((step - 0.19) / 0.61).clamp(0.0, 1.0);
+                    [(255.0 * light).round() as u8; 3]
+                }
+                (_, Some(color)) => color,
+                _ => render_color(true, s, rgb, yv),
+            };
+            out.push(Cell { compact: shade_type, paper, ch, color });
+            continue;
+        }
         let ch = if s.look == Look::Scan && y % 2 == 1 {
             ' '
         } else if explicit || dots {
@@ -779,7 +805,7 @@ pub fn convert_samples(samples: &Samples, s: &Settings) -> (u32, u32, Vec<Cell>)
             None if match_shapes && !s.directional => shape::ridge(&prepared, i, cols, ch),
             None => ch,
         };
-        out.push(Cell { placement: None, ch, color: shaded_color(samples.web, s, rgb, yv, ch) });
+        out.push(Cell { compact: false, paper: None, ch, color: shaded_color(samples.web, s, rgb, yv, ch) });
     }
     if let Some(patches) = contours.filter(|_| s.charset == Charset::Alphanumeric) {
         shape::refine(&mut out, cols, &prepared, |i| patches[i]);
@@ -788,9 +814,8 @@ pub fn convert_samples(samples: &Samples, s: &Settings) -> (u32, u32, Vec<Cell>)
         && matches!(s.charset, Charset::Alphanumeric | Charset::Punctuation) {
         rhythm::compose(&mut out, cols, &prepared, glyph_ramp);
     }
-    composition::balance(samples, s, &mut out);
-    if let Some(patches) = contours.filter(|_| feedback) {
-        composition::fit_edges(&mut out, cols, patches, glyph_ramp, s);
+    if screen.is_none() {
+        composition::balance(samples, s, &mut out);
     }
     (samples.cols, samples.rows, out)
 }
@@ -823,7 +848,7 @@ fn shaded_color(web: bool, s: &Settings, rgb: [f32; 3], yv: f32, ch: char) -> [u
 /// Reuse glyphs for palette-only edits. `cells` must be the conversion of
 /// `samples` under `previous`. Return None when glyph reuse is uncertain.
 pub fn recolour(samples: &Samples, previous: &Settings, next: &Settings, cells: &[Cell]) -> Option<Vec<Cell>> {
-    if typeset::enabled(samples, previous) || typeset::enabled(samples, next) {
+    if Screen::select(samples, previous).is_some() || Screen::select(samples, next).is_some() {
         return None;
     }
     let mut comparable = *next;
@@ -838,11 +863,7 @@ pub fn recolour(samples: &Samples, previous: &Settings, next: &Settings, cells: 
     comparable.gradient = previous.gradient;
     let source_steps = |s: &Settings| s.mark == Mark::Cells && s.shade_cells
         && s.color_kind == ColorKind::Source && s.color && !s.invert;
-    // The final glyph depends on the light its palette actually prints.
-    if composition::uses_feedback(samples, previous) || composition::uses_feedback(samples, next) {
-        return None;
-    }
-    if cells.first()?.placement.is_some() || comparable != *previous
+    if comparable != *previous
         || source_steps(previous) != source_steps(next)
         || samples.cols != sampling_cols(next) || samples.rows == 0
         || samples.cols as usize * samples.rows as usize != samples.rgb.len()
@@ -852,7 +873,7 @@ pub fn recolour(samples: &Samples, previous: &Settings, next: &Settings, cells: 
     let resolved = samples.map.as_deref().filter(|_| next.adaptive).map(|m| m.settings(*next));
     let next = resolved.as_ref().unwrap_or(next);
     let mut out: Vec<_> = samples.tones(next).iter().zip(cells).map(|(&(rgb, yv), cell)| {
-        Cell { placement: None, ch: cell.ch, color: shaded_color(samples.web, next, rgb, yv, cell.ch) }
+        Cell { compact: false, paper: None, ch: cell.ch, color: shaded_color(samples.web, next, rgb, yv, cell.ch) }
     }).collect();
     composition::balance(samples, next, &mut out);
     Some(out)

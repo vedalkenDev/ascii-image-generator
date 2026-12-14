@@ -85,14 +85,6 @@ impl Map {
         resolve(s, &self.exposure)
     }
 
-    pub(super) fn has_face(&self) -> bool {
-        matches!(self.exposure.subject, Subject::Face(..))
-    }
-
-    pub(super) fn feature(&self, u: f32, v: f32) -> f32 {
-        self.landmarks.as_ref().map_or(0., |features| features.weight(u, v))
-    }
-
     pub(super) fn weight(&self, u: f32, v: f32) -> Option<f32> {
         let face = if let Subject::Face(_, [cx, cy, size]) = self.exposure.subject {
             let x = (u - cx) * self.width as f32 / size;

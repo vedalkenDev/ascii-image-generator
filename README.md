@@ -39,16 +39,16 @@ A paid Apple Developer ID and notarization would remove that dialog. This repo d
 | **Amber CRT** | Amber punctuation with phosphor glow |
 | **Newsprint** | Ordered dither in paper tones |
 | **Hatch** | Pen hatching in sage |
-| **Scan** | Scanlines in teal |
+| **Scan** | Horizontal dashes that join in bright areas |
 | **Stipple** | Cream dots sized by tone |
 
 ## Working in the web editor
 
-Drop in a photo to start. The automatic treatment uses fine lettering near edges and facial features, larger characters in quiet areas and a light or dark background chosen from the picture. It varies neighbouring letters and keeps a trace of the source colour in the ink. Choose **Colour** for a full-colour mosaic.
+Drop in a photo to start. The web editor maps each brightness band to one character on a regular grid. Similar tones repeat the same letter. The letters brighten gradually within each band so that you can still see small differences in the light. The deepest shadows stay blank. **Terminal** uses the same sequence in green. Choose **Colour** for a full-colour mosaic.
 
-The canvas, image downloads and SVG use the same character positions, sizes and angles. Plain text and terminal output use a fixed grid, so they cannot show rotation or enlarged characters. Choosing a custom character set, another palette or an explicit dither returns to regular grid placement.
+**Newsprint** uses a repeating 8×8 dot pattern in cream on black. For white marks on cobalt, choose **Adjust → Colour → Spectrum** with the default spectrum settings. **Scan** draws white horizontal dashes on black. It samples the gaps between lines to keep narrow highlights visible.
 
-The web styles vary the density of marks without changing the number of columns. Colour and Spectrum use different contrast curves, Terminal and Amber CRT can pair adjacent strokes and vary long runs, Newsprint and Hatch emphasise edges before screening, Scan carries detail from skipped rows and Stipple opens up shadows. A recurring dark border can leave more empty space around a contrasting subject. Manual Focus, custom ramps, explicit dithering, grain, inversion and switching off auto levels bypass this pass.
+Choose a custom character sequence or an explicit dithering method to override the default mapping. Transparent PNG, WebP and SVG exports omit the paper.
 
 Save an automatic look to reuse your adjustments across pictures. The editor recalculates the treatment for each picture, including Library previews and batch exports. Manual Focus takes priority. Choosing a fixed style keeps that treatment for subsequent imports.
 

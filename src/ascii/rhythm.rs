@@ -128,7 +128,7 @@ mod tests {
             .chars()
             .enumerate()
             .map(|(i, ch)| Cell {
-                placement: None,
+                compact: false, paper: None,
                 ch,
                 color: [i as u8, 12, 34],
             })

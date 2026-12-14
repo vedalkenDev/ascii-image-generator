@@ -212,6 +212,28 @@ async function test(browser) {
   await click("Effects"); await click("Teletext");
   await p.waitForSelector('#stage canvas[data-process="Teletext"]');
   await click("Motion");
+  await p.evaluate(async()=>{
+    const api=window.wasmBindings;
+    const recipe=api.studio_recipe(0,64);
+    // Horizontal strips cannot scatter a white stripe into the dark rows above it.
+    const pixels=new Uint8Array(64*64*4);
+    for(let i=3;i<pixels.length;i+=4) pixels[i]=255;
+    pixels.fill(255,28*64*4,36*64*4);
+    const render=progress=>api.studio_render(pixels,64,64,recipe,256,progress);
+    const still=render(), held=render(1), scattered=render(0);
+    if (held.length!==still.length || held.some((v,i)=>v!==still[i]))
+      throw Error("Reconstruct hold differs from the Editor still");
+    const canvas=new OffscreenCanvas(256,256);
+    const ctx=canvas.getContext("2d",{willReadFrequently:true});
+    async function topBand(png) {
+      const image=await createImageBitmap(new Blob([png],{type:"image/png"}));
+      ctx.drawImage(image,0,0,256,256);
+      image.close();
+      return ctx.getImageData(0,40,256,24).data.filter((v,i)=>i%4===0 && v>128).length;
+    }
+    if (await topBand(still) || !await topBand(scattered))
+      throw Error("Reconstruct did not move individual marks across rows");
+  });
   await click("Reconstruct");
   for(const format of ["GIF","WebM","MP4"]) {
     const control=p.getByRole("button",{name:format,exact:true});

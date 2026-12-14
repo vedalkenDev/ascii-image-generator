@@ -109,7 +109,7 @@ pub fn studio_render(
     h: u32,
     recipe: &str,
     size: u32,
-    row_shifts: Option<Vec<f32>>,
+    reconstruct: Option<f32>,
 ) -> Result<Vec<u8>, JsValue> {
     let (_, mut s) = parse(recipe)?;
     let img = pixels(data, w, h)?;
@@ -121,7 +121,7 @@ pub fn studio_render(
         s,
         size.clamp(128, *panel::SIDES.last().unwrap()).into(),
         false,
-        row_shifts.as_deref().unwrap_or_default(),
+        reconstruct,
     )
 }
 
@@ -145,7 +145,7 @@ pub fn studio_export(
         _ => return Err("Invalid export size".into()),
     };
     let (_, settings) = parse(recipe)?;
-    render_png(pixels(data, w, h)?, settings, size, transparent, &[])
+    render_png(pixels(data, w, h)?, settings, size, transparent, None)
 }
 
 fn render_png(
@@ -153,16 +153,31 @@ fn render_png(
     s: Settings,
     size: io::ExportSize,
     transparent: bool,
-    row_shifts: &[f32],
+    reconstruct: Option<f32>,
 ) -> Result<Vec<u8>, JsValue> {
     let samples = ascii::sample_image(&img, &s);
     let (cols, rows, mut cells) = ascii::convert_samples(&samples, &s);
-    if !row_shifts.is_empty() {
-        for (y, row) in cells.chunks_exact_mut(cols as usize).enumerate() {
-            let band = (2 * y + 1) * row_shifts.len() / (2 * rows as usize);
-            let shift = (row_shifts[band] * cols as f32).round() as i32;
-            row.rotate_right(shift.rem_euclid(cols as i32) as usize);
+    if let Some(progress) = reconstruct.filter(|&p| p < 1.0) {
+        let mut frame = vec![Cell { ch: ' ', ..cells[0] }; cells.len()];
+        for (i, &cell) in cells.iter().enumerate() {
+            if cell.ch == ' ' { continue; }
+            let x = i as i32 % cols as i32;
+            let y = i as i32 / cols as i32;
+            let distance = ((y as f32 + 0.5) * 2.0 / rows as f32 - 1.0).abs();
+            let t = ((progress - 0.55 * distance) / 0.45).clamp(0.0, 1.0);
+            let travel = 1.0 - t * t * (3.0 - 2.0 * t);
+            let offset = |span: u32, salt| {
+                ((ascii::grain_random(i, salt) - 0.5) * span as f32 * 0.8 * travel).round() as i32
+            };
+            let col = (x + offset(cols, 17)).rem_euclid(cols as i32);
+            let row = (y + offset(rows, 31)).rem_euclid(rows as i32);
+            let dest = (row * cols as i32 + col) as usize;
+            // A letter that has landed wins over one passing through.
+            if dest == i || frame[dest].ch == ' ' {
+                frame[dest] = cell;
+            }
         }
+        cells = frame;
     }
     io::encode_at(
         io::ExportKind::Png,

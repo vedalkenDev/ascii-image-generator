@@ -4,16 +4,8 @@ import {compose} from "./print.js";
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 const fps=10, frameCount=3*fps, frameMs=1000/fps;
-// Opposing strips lock into place from the centre out, then unwind across the loop seam.
 function reconstruct(phase) {
-  const progress=Math.min(phase/14,(frameCount-1-phase)/7,1);
-  if (progress===1) return;
-  return Float32Array.from({length:48},(_,i)=>{
-    const distance=Math.abs((i+.5)/48*2-1);
-    const t=Math.max(0,Math.min(1,(progress-.55*distance)/.45));
-    const travel=.15+.32*((i*17)%31)/31;
-    return (i%2 ? -travel : travel)*(1-t*t*(3-2*t));
-  });
+  return Math.min(phase/14,(frameCount-1-phase)/7,1);
 }
 const sourceOnly={name:"Source only",help:"Only movement from a video or camera plays."};
 const movements = [
@@ -21,7 +13,7 @@ const movements = [
     offset:(y,h,angle)=>46*Math.sin(y/h*2*Math.PI-angle)},
   {name:"Print flicker",help:"Brightness and grain flicker like an old print.",
     offset:(y,h,angle)=>14*Math.sin(angle*5)+10*Math.sin(y*.83+angle*7)},
-  {name:"Reconstruct",help:"Rows slide into place from the centre out.",shifts:reconstruct},
+  {name:"Reconstruct",help:"Letters settle into place from the centre out.",progress:reconstruct},
   sourceOnly
 ];
 export function motion({panel,canvas,project,report,download,action,guard}) {
@@ -185,7 +177,7 @@ export function motion({panel,canvas,project,report,download,action,guard}) {
     const {width:w,height:h}=source;
     const data=source.getContext("2d").getImageData(0,0,w,h).data;
     const layout={...settings.layout};
-    if (movement.shifts) layout.rowShifts=movement.shifts(phase);
+    if (movement.progress) layout.reconstruct=movement.progress(phase);
     if (movement.offset) {
       layout.seed+=phase;
       for(let y=0;y<h;y++) {

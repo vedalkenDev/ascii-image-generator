@@ -63,7 +63,7 @@ export function encodeGifFrame(width,height,pixels,first,last) {
 
 export async function printPixels(data,w,h,recipe,layout,side,engine) {
   if (layout.effect==="Editor") {
-    const png = engine.studio_render(data,w,h,recipe,side,layout.rowShifts);
+    const png = engine.studio_render(data,w,h,recipe,side,layout.reconstruct);
     return createImageBitmap(new Blob([png],{type:"image/png"}));
   }
   const raw = new OffscreenCanvas(w,h);
@@ -142,14 +142,18 @@ export async function printPixels(data,w,h,recipe,layout,side,engine) {
     }
     ctx.putImageData(image,0,0);
   }
-  // Print treatments draw their own marks, so move the same bands after printing.
-  const shifts=layout.rowShifts;
-  if (shifts) {
+  // Raster treatments have no letters. Keep their original sliding bands.
+  if (layout.reconstruct<1) {
     const print=c.transferToImageBitmap();
-    for (let i=0;i<shifts.length;i++) {
-      const y=Math.round(i*H/shifts.length), height=Math.round((i+1)*H/shifts.length)-y;
+    const bands=48;
+    for (let i=0;i<bands;i++) {
+      const y=Math.round(i*H/bands), height=Math.round((i+1)*H/bands)-y;
       if (!height) continue;
-      const x=(Math.round(shifts[i]*W)+W)%W;
+      const distance=Math.abs((i+.5)/bands*2-1);
+      const t=Math.max(0,Math.min(1,(layout.reconstruct-.55*distance)/.45));
+      const travel=.15+.32*((i*17)%31)/31;
+      const shift=Math.fround((i%2 ? -travel : travel)*(1-t*t*(3-2*t)));
+      const x=(Math.round(shift*W)+W)%W;
       ctx.drawImage(print,0,y,W,height,x,y,W,height);
       if (x) ctx.drawImage(print,0,y,W,height,x-W,y,W,height);
     }

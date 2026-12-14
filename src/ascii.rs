@@ -397,7 +397,7 @@ pub struct Cell {
     pub compact: bool,
 }
 
-fn grain_random(index: usize, salt: u32) -> f32 {
+pub(crate) fn grain_random(index: usize, salt: u32) -> f32 {
     let mut n = (index as u32).wrapping_add(salt).wrapping_mul(0x9e3779b9);
     n ^= n >> 16;
     n = n.wrapping_mul(0x85ebca6b);

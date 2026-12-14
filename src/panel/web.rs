@@ -259,6 +259,10 @@ pub fn insets() -> egui::Margin {
     }
 }
 
+pub fn adjusting() -> bool {
+    document().and_then(|doc| doc.query_selector("#ca-options:popover-open").ok().flatten()).is_some()
+}
+
 pub fn artwork_bounds(image: egui::Rect, visible: egui::Rect) {
     if let Some(field) = document().and_then(|doc| doc.get_element_by_id("ca-place-focus")) {
         set_attr(&field, "data-bounds", &format!("{},{},{},{},{},{},{},{}",

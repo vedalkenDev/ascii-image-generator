@@ -964,7 +964,10 @@ impl eframe::App for App {
                 let fit = fit_rect(avail, img.width() as f32, img.height() as f32);
                 #[cfg(target_arch = "wasm32")]
                 {
-                    self.fit_detail(fit.width());
+                    // Opening a temporary inspector must not change export density.
+                    if self.auto_detail && !panel::web::adjusting() {
+                        self.fit_detail(fit.width());
+                    }
                     if self.dirty {
                         self.rebuild();
                     }

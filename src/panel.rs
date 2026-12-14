@@ -1263,7 +1263,6 @@ pub fn panel_markup() -> String {
            <div class=\"ca-edited\" id=\"ca-edited\"><span class=\"ca-dot\" aria-hidden=\"true\"></span>\
              <span id=\"ca-style-state\"></span>\
              <button type=\"button\" class=\"ca-link\" id=\"ca-reset\" name=\"reset\" aria-disabled=\"true\">Reset</button></div>\
-           <div id=\"ca-looks\"></div>\
            <h3>Shape</h3>\
            <fieldset class=\"ca-group\"><legend>Medium</legend>\
              <div class=\"ca-seg ca-wrap\">{media}</div></fieldset>\
@@ -1287,8 +1286,8 @@ pub fn panel_markup() -> String {
              </div></details>\
            {knob}{edge}\
            <details class=\"ca-advanced\" id=\"ca-focus-controls\"><summary>Focus<span id=\"ca-focus-state\"></span></summary>\
-             <div><button type=\"button\" class=\"ca-link\" id=\"ca-pick-focus\" aria-haspopup=\"dialog\">Pick on image</button> \
-             <button type=\"button\" class=\"ca-link\" id=\"ca-brush-focus\" aria-haspopup=\"dialog\">Paint focus</button>{focus}</div></details>\
+             <div><div class=\"ca-focus-actions\"><button type=\"button\" class=\"ca-link\" id=\"ca-pick-focus\" aria-haspopup=\"dialog\">Pick on image</button> \
+             <button type=\"button\" class=\"ca-link\" id=\"ca-brush-focus\" aria-haspopup=\"dialog\">Paint focus</button></div>{focus}</div></details>\
            <h3>Colour</h3>\
            <fieldset class=\"ca-group\"><legend>Palette</legend>\
              <div class=\"ca-seg ca-wrap\">{colours}</div></fieldset>\
@@ -1302,6 +1301,7 @@ pub fn panel_markup() -> String {
            {grain}{texture}\
            <fieldset class=\"ca-group\"><legend>Dithering</legend><div class=\"ca-seg ca-wrap\">{dithers}</div>\
              <p class=\"ca-help\" id=\"ca-dither-help\">Use the texture of the selected medium.</p></fieldset>\
+           <div id=\"ca-looks\"></div>\
          </div>\
          <fieldset class=\"ca-dock\"><legend class=\"ca-sr\">Style</legend>{styles}</fieldset>\
          <div class=\"ca-toast\" id=\"ca-toast\" hidden><span class=\"ca-toast-mark\" aria-hidden=\"true\"></span>\

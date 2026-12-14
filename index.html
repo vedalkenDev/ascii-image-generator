@@ -526,7 +526,6 @@
         color: var(--cream);
         font-size: 12px;
         white-space: nowrap;
-        anchor-name: --ca-more;
         transition:
           border-color 160ms var(--ease-out),
           background-color 160ms var(--ease-out),
@@ -618,23 +617,24 @@
       }
       #ca-output[data-error] { color: var(--error); }
       .ca-options {
-        width: 324px;
+        width: var(--adjust-width);
         max-width: calc(100vw - 16px);
-        top: 128px;
+        top: 134px;
         left: 20px;
         transform-origin: top left;
+        scroll-padding-block: 64px 16px;
+      }
+      .ca-work { --adjust-width: 324px; }
+      @media (min-width:760px) {
+        .ca-work:has(#ca-options:popover-open) #the_canvas_id:not([inert]) {
+          margin-left: calc(var(--adjust-width) + 20px);
+        }
       }
       @supports (anchor-name: --a) {
         .ca-export-menu {
           position-anchor: --ca-caret;
           top: calc(anchor(bottom) + 8px);
           right: anchor(right);
-        }
-        .ca-options {
-          position-anchor: --ca-more;
-          top: calc(anchor(bottom) + 8px);
-          left: anchor(left);
-          position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
         }
       }
       .ca-drawer-head {
@@ -890,6 +890,9 @@
         gap: 12px;
         margin-top: 12px;
       }
+
+      .ca-focus-actions { display: flex; }
+      .ca-focus-actions button { flex: 1; min-height: 40px; }
 
       /* Style dock: every style, numbered for the keyboard. */
       .ca-dock {
@@ -1160,14 +1163,26 @@
         -webkit-touch-callout: none;
       }
       #ca-app[data-immersive] .ca-tools { display: none; }
-      .ca-options { max-height: min(72dvh, calc(100dvh - 150px)); }
+      .ca-options { max-height: max(160px, calc(100dvh - 226px)); }
       .ca-options :is(.ca-link, .ca-help, .ca-seg-item, .ca-drawer-head) { font-size: 12px; }
       .ca-options .ca-drawer-head { color: var(--amber); }
       .ca-options :is(.ca-copies, .ca-advanced) { padding-top: 12px; border-top: 1px solid var(--line); }
       .ca-options #ca-style-note { margin-top: -6px; }
       .ca-drawer > * { flex-shrink: 0; }
       .ca-group .ca-help { margin-top: 6px; }
-      .ca-options .ca-drawer-head { display: flex; align-items: center; justify-content: space-between; }
+      .ca-options .ca-drawer-head {
+        position: sticky;
+        top: -14px;
+        z-index: 2;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        background: var(--panel);
+        margin: -14px -14px 0;
+        padding: 6px 14px;
+        border-bottom: 1px solid var(--line);
+      }
+      #ca-looks { border-top: 1px solid var(--line); padding-top: 14px; }
       #ca-alpha { display: flex; align-items: center; gap: 8px; min-height: 32px; }
       .ca-drawer .ca-seg + .ca-seg { margin-top: 6px; }
       .ca-drawer .ca-seg-item:has(input[name=medium]) { flex-basis: 24%; }

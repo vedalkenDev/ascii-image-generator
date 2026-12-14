@@ -39,16 +39,22 @@ async function run(browser) {
   }
   await open();
   assert.equal(await cards.count(),3);
-  await page.waitForFunction(() => [...document.querySelectorAll("#history-strip img")].every(img => img.naturalWidth));
-  const images = await cards.locator("img").evaluateAll(images => images.map(img => {
-    const canvas = document.createElement("canvas");
-    canvas.getContext("2d").drawImage(img,0,0,300,150);
-    return canvas.toDataURL();
-  }));
+  async function thumbnails() {
+    await page.waitForFunction(() => [...document.querySelectorAll("#history-strip img")].every(img => img.naturalWidth));
+    return cards.locator("img").evaluateAll(images => images.map(img => {
+      const canvas = document.createElement("canvas");
+      canvas.width = img.naturalWidth;
+      canvas.height = img.naturalHeight;
+      canvas.getContext("2d").drawImage(img,0,0);
+      return canvas.toDataURL();
+    }));
+  }
+  const images = await thumbnails();
   assert.notEqual(images[1],images[2],"opposite crops must render different pixels");
   await cards.first().click();
   await crop("");
   await open();
+  assert.deepEqual(await thumbnails(),images,"reopening must preserve each crop's pixels");
   assert.match(await cards.last().innerText(),/Redo/);
   await page.keyboard.press("End");
   await page.keyboard.press("Enter");
@@ -79,6 +85,27 @@ async function run(browser) {
   assert.equal(await cards.count(),1);
   assert(await page.isDisabled("#ca-undo") && await page.isDisabled("#ca-redo"));
   await page.keyboard.press("Escape");
+  // Five source pixels per sample. Alternating lines should average to flat grey.
+  await page.setViewportSize({width:1280,height:800});
+  async function sample(name,grey) {
+    await page.evaluate(({name,grey}) => {
+      const api = window.wasmBindings;
+      const pixels = new Uint8Array(1920*200*4);
+      for (let i=0;i<pixels.length;i+=4) {
+        const v = grey ?? (i/4 % 2)*255;
+        pixels.set([v,v,v,255],i);
+      }
+      api.studio_apply(api.studio_recipe(0,80),"",name,pixels,1920,200);
+    },{name,grey});
+    await page.waitForSelector(`#ca-studio[data-name="${name}"]:enabled`);
+    await open();
+    const [image] = await thumbnails();
+    await page.keyboard.press("Escape");
+    return image;
+  }
+  const lines = await sample("lines.png");
+  assert(lines !== await sample("black.png",0),"replacing a picture must discard cached previews");
+  assert(lines === await sample("flat.png",128),"fine stripes should resolve to grey");
   await page.click("#ca-studio");
   await page.waitForSelector("#studio:not([hidden])");
   assert(await page.isHidden("#ca-history"));

@@ -46,6 +46,35 @@ async function check(page) {
   };
   assert.match(await recipe(), /\|terminal\|/);
   assert.equal(await page.locator("#ca-suggest, [name=suggest]").count(), 0);
+  for (const [width,height] of [[360,700],[760,640],[1280,800]]) {
+    await page.setViewportSize({width,height});
+    const settled = () => page.waitForFunction(() => {
+      const canvas = document.querySelector("#the_canvas_id");
+      return Math.abs(canvas.width - canvas.clientWidth * devicePixelRatio) <= 1 &&
+        Math.abs(canvas.height - canvas.clientHeight * devicePixelRatio) <= 1 &&
+        document.querySelector("#ca-place-focus").dataset.bounds;
+    });
+    await settled();
+    const before = await recipe();
+    await page.click(".ca-more");
+    await settled();
+    const drawer = page.locator("#ca-options");
+    assert(await drawer.evaluate(panel => {
+      const rect = panel.getBoundingClientRect();
+      const canvas = document.querySelector("#the_canvas_id");
+      const box = canvas.getBoundingClientRect();
+      const [x,y,w,h] = document.querySelector("#ca-place-focus").dataset.bounds.split(",").map(Number);
+      return box.left + x * box.width / canvas.width >= rect.right ||
+        box.top + (y+h) * box.height / canvas.height <= rect.top;
+    }), "Adjust covers artwork at " + width);
+    assert.equal(await recipe(),before,"opening Adjust changed the artwork");
+    await drawer.evaluate(panel => panel.scrollTop = panel.scrollHeight);
+    const done = drawer.getByRole("button",{name:"Done",exact:true});
+    await done.click({trial:true});
+    assert(await drawer.evaluate(panel => panel.scrollTop > 0),"Done must stay visible after scrolling");
+    await done.click();
+    await settled();
+  }
   await page.fill("#ca-columns-number", "97");
   await page.press("#ca-columns-number", "Enter");
   await wait("|97|");

@@ -757,10 +757,20 @@ pub fn convert_samples(samples: &Samples, s: &Settings) -> (u32, u32, Vec<Cell>)
         let step = levels.as_ref().map_or_else(|| tone(i), |v| v[i]);
         if let Some(screen) = screen {
             // Pair each visible scanline with its skipped row to retain fine highlights.
-            let (step, (rgb, yv)) = if screen == Screen::Scan && y % 2 == 0 && i + cols < prepared.len() {
+            let (step, source) = if screen == Screen::Scan && y % 2 == 0 && i + cols < prepared.len() {
                 let below = tone(i + cols);
-                if below > step { (below, prepared[i + cols]) } else { (step, (rgb, yv)) }
-            } else { (step, (rgb, yv)) };
+                if below > step { (below, i + cols) } else { (step, i) }
+            } else { (step, i) };
+            let (rgb, yv) = prepared[source];
+            let step = match screen {
+                Screen::Scan | Screen::Newsprint if s.auto_levels => {
+                    // Sharpen the selected source row before screening, including skipped highlights.
+                    let detail = edge_detail(yv, neighbours(&prepared, source, cols));
+                    let gain = if screen == Screen::Scan { 0.75 } else { 0.35 };
+                    step + (gain * detail).clamp(-0.14, 0.14)
+                }
+                _ => step,
+            };
             let ch = screen.glyph(x, y, step);
             let color = match (screen, ink) {
                 (Screen::Type, Some(_)) if shade_type => {
@@ -771,9 +781,8 @@ pub fn convert_samples(samples: &Samples, s: &Settings) -> (u32, u32, Vec<Cell>)
                     let light = light.clamp(0.0, 1.0);
                     [(255.0 * light * light * (3.0 - 2.0 * light)).round() as u8; 3]
                 }
-                (Screen::Scan, Some(_)) => {
-                    let light = ((step - 0.19) / 0.61).clamp(0.0, 1.0);
-                    [(255.0 * light).round() as u8; 3]
+                (Screen::Newsprint | Screen::Scan, Some(color)) if s.color_kind == ColorKind::Visor => {
+                    lerp_u8(color, to_u8(rgb), s.spectrum_mix)
                 }
                 (_, Some(color)) => color,
                 _ => render_color(true, s, rgb, yv),
@@ -1159,22 +1168,26 @@ fn spectrum_position(s: &Settings, tone: f32) -> f32 {
     }
 }
 
+fn web_palette(kind: ColorKind) -> Option<[[u8; 3]; 3]> {
+    Some(match kind {
+        ColorKind::Visor => [[15, 7, 60], [30, 89, 255], [255, 255, 255]],
+        ColorKind::Amber => [[39, 12, 2], [255, 115, 9], [255, 239, 193]],
+        ColorKind::Teal => [[2, 27, 35], [4, 210, 179], [193, 255, 228]],
+        ColorKind::Coral => [[45, 4, 15], [255, 62, 39], [255, 217, 191]],
+        ColorKind::Sage => [[9, 28, 17], [126, 191, 94], [249, 248, 217]],
+        ColorKind::Cream => [[24, 23, 25], [196, 184, 159], [255, 248, 228]],
+        ColorKind::Source | ColorKind::Duo | ColorKind::Gradient => return None,
+    })
+}
+
 fn render_color(web: bool, s: &Settings, rgb: [f32; 3], tone: f32) -> [u8; 3] {
     let dots = s.look == Look::Stipple;
     let full_ink_tone = if dots && s.color_kind != ColorKind::Gradient { 1.0 } else { tone };
     if web {
         // Dots carry tone through density. Use the ink stop instead of washing
         // every palette out to its highlight.
-        let [dark, ink, bright] = match s.color_kind {
-            ColorKind::Visor => [[15, 7, 60], [30, 89, 255], [255, 255, 255]],
-            ColorKind::Amber => [[39, 12, 2], [255, 115, 9], [255, 239, 193]],
-            ColorKind::Teal => [[2, 27, 35], [4, 210, 179], [193, 255, 228]],
-            ColorKind::Coral => [[45, 4, 15], [255, 62, 39], [255, 217, 191]],
-            ColorKind::Sage => [[9, 28, 17], [126, 191, 94], [249, 248, 217]],
-            ColorKind::Cream => [[24, 23, 25], [196, 184, 159], [255, 248, 228]],
-            ColorKind::Source | ColorKind::Duo | ColorKind::Gradient => {
-                return cell_color(s, rgb, full_ink_tone);
-            }
+        let Some([dark, ink, bright]) = web_palette(s.color_kind) else {
+            return cell_color(s, rgb, full_ink_tone);
         };
         const INK: f32 = 0.65;
         let mut y = if dots && s.color_kind != ColorKind::Cream { INK } else { full_ink_tone };

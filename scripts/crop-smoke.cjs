@@ -35,6 +35,9 @@ async function run(browser) {
     });
     assert.deepEqual(colors,[cropped ? [0,0,255,255] : [255,0,0,255],[0,0,255,255],(cropped?150:300)*150*4]);
   };
+  await page.click("#ca-inbox");
+  await page.check("#library-recovery input");
+  await page.click("#inbox-close");
   await load("split.png");
   await frame(false);
   const picture = await page.getAttribute("#ca-studio","data-picture");
@@ -62,6 +65,17 @@ async function run(browser) {
   await page.click("#ca-undo");
   await frame(false);
   await page.click("#ca-redo");
+  await frame(true);
+  await page.waitForFunction(async()=> (await (await import("/studio/archive.js")).read("draft"))?.crop?.join(",")==="150,0,150,150");
+  await page.reload();
+  await frame(true);
+  await page.click(".ca-more");
+  await page.click("#ca-focus-controls summary");
+  await page.click("#ca-pick-focus");
+  const bounds = await page.locator(".ca-focus-area").boundingBox();
+  assert(Math.abs(bounds.width-bounds.height)<2);
+  await page.mouse.click(bounds.x+0.2*bounds.width,bounds.y+0.8*bounds.height);
+  await page.waitForFunction(()=>document.querySelector("#ca-studio").dataset.recipe.includes("focus-x=0.2|focus-y=0.8"));
   await frame(true);
   const files = async () => {
     await page.click("#ca-studio");

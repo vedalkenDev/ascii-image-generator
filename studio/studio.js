@@ -69,6 +69,7 @@ function sync() {
   const d = button.dataset;
   if (!d.recipe || !api()) return false;
   const replaced = generation !== d.source;
+  const restored = replaced && restoring;
   if (replaced) {
     variations = [];
     if (!restoring && picture !== d.picture) {
@@ -93,7 +94,8 @@ function sync() {
   editorRecipe = d.recipe;
   editorLayout = d.layout;
   const layout = {...defaults(),...JSON.parse(d.layout || "{}")};
-  if (!replaced && project.recipe === d.recipe && JSON.stringify(project.layout) === JSON.stringify(layout)) return false;
+  // A restored project already owns its source and starts its own paint.
+  if ((!replaced || restored) && project.recipe === d.recipe && JSON.stringify(project.layout) === JSON.stringify(layout)) return false;
   project.recipe = d.recipe;
   project.layout = layout;
   return true;
@@ -186,7 +188,9 @@ async function restore(item, {current = () => true, automatic = false} = {}) {
   editionId = item.id;
   if (automatic) return;
   enterStudio();
-  await show("Layout"); await refresh();
+  await show("Layout");
+  refresh();
+  await settled();
   report("Restored. Save an edition to keep a separate copy.");
 }
 

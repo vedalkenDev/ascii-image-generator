@@ -463,7 +463,15 @@ impl Samples {
             let mut cache = self.prepared.borrow_mut();
             let mut values = cache.take().map(|(_, v)| v).unwrap_or_default();
             values.clear();
-            if key.print_screen {
+            let silhouette = key.print_screen && s.adaptive && s.auto_levels
+                && s.mark == Mark::Chars && self.map.as_ref().is_some_and(|map| map.silhouette);
+            if silhouette {
+                // Meter dark shapes against a light field before applying the user's controls.
+                values.extend(self.rgb.iter().enumerate().map(|(i, &rgb)| {
+                    let density = (1.0 - luma(rgb) / 0.55).clamp(0.0, 1.0);
+                    sample_tone([density; 3], s, None, i)
+                }));
+            } else if key.print_screen {
                 // A strong ink already brightens the print. Keep the darkest and
                 // lightest stops anchored when metering a low-key photograph.
                 let range = levels.map(|(lo, hi)| (lo.min(0.10), hi.max(0.86)));
@@ -473,7 +481,7 @@ impl Samples {
             } else {
                 values.extend(self.rgb.iter().enumerate().map(|(i, &rgb)| sample_tone(rgb, s, levels, i)));
             }
-            if s.adaptive && s.focus.strength == 0.0 {
+            if !silhouette && s.adaptive && s.focus.strength == 0.0 {
                 if let Some(map) = &self.map {
                     map.distribute(&mut values, self.cols, self.rows, s.invert);
                     if automatic_ink {
@@ -777,9 +785,11 @@ pub fn convert_samples(samples: &Samples, s: &Settings) -> (u32, u32, Vec<Cell>)
                     // Adjacent letters can cover nearly identical areas. Preserve the
                     // light within each band, especially at eyes and fine outlines.
                     let detail = edge_detail(step, neighbours(&prepared, i, cols));
-                    let light = (step + (0.65 * detail).clamp(-0.12, 0.12) - 0.09) / 0.76;
+                    // The ramp already thins the shadows. A second steep fade
+                    // would erase midtone features at ordinary viewing sizes.
+                    let light = (step + (0.65 * detail).clamp(-0.12, 0.12) - 0.08) / 0.71;
                     let light = light.clamp(0.0, 1.0);
-                    [(255.0 * light * light * (3.0 - 2.0 * light)).round() as u8; 3]
+                    [(255.0 * light * (1.0 + light * (1.0 - light))).round() as u8; 3]
                 }
                 (Screen::Newsprint | Screen::Scan, Some(color)) if s.color_kind == ColorKind::Visor => {
                     lerp_u8(color, to_u8(rgb), s.spectrum_mix)

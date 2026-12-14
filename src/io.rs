@@ -405,8 +405,8 @@ fn glyph_metrics(cw: u32, ch: u32) -> (f32, f32, f32) {
 fn glyph_group(cw: u32, ch: u32, grid: &[Cell]) -> (String, f32, f32) {
     // The fixed uppercase ramp can use the space normally reserved for descenders.
     let (fs, stretch, baseline) = if grid.first().is_some_and(|c| c.compact) {
-        let height = ch as f32 * 1.05;
-        (height, cw as f32 / (height * crate::ascii::MONO_ADVANCE), ch as f32 * 0.82)
+        let height = ch as f32 * 1.15;
+        (height, cw as f32 / (height * crate::ascii::MONO_ADVANCE), ch as f32 * 0.90)
     } else {
         glyph_metrics(cw, ch)
     };

@@ -63,10 +63,7 @@ impl Screen {
                 Some(match kind {
                     ColorKind::Visor => lerp_u8(bright, ink, 1.0 - spectrum_position(s, 1.0)),
                     ColorKind::Cream => lerp_u8([255; 3], bright, s.filter_strength.sqrt()),
-                    ColorKind::Teal | ColorKind::Coral => {
-                        lerp_u8(ink, bright, 0.24 * (1.0 - s.filter_strength))
-                    }
-                    _ => ink,
+                    _ => lerp_u8(ink, bright, 0.24 * (1.0 - s.filter_strength)),
                 })
             }
             _ => None,
@@ -76,7 +73,8 @@ impl Screen {
     pub(super) fn glyph(self, x: u32, y: u32, tone: f32) -> char {
         let ink = match self {
             Self::Type => {
-                const RAMP: &[u8] = b" .:~!?7JY5PGB#&";
+                // Ordered by the ink area of the bundled Noto Sans Mono glyphs.
+                const RAMP: &[u8] = b" .:~!?J7Y5PG#&B";
                 let density = ((tone - 0.045) / 0.955).clamp(0., 1.).powf(0.85);
                 return RAMP[(density * (RAMP.len() - 1) as f32).round() as usize] as char;
             }
@@ -248,7 +246,7 @@ mod tests {
         let mut ramp: Vec<_> = cells[..256].iter().map(|c| c.ch).collect();
         assert!(ramp[..12].iter().all(|&ch| ch == ' '));
         ramp.dedup();
-        assert_eq!(ramp.into_iter().collect::<String>(), " .:~!?7JY5PGB#&");
+        assert_eq!(ramp.into_iter().collect::<String>(), " .:~!?J7Y5PG#&B");
     }
 
     #[test]

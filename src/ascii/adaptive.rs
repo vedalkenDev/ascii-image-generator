@@ -8,6 +8,7 @@ use super::{
 
 pub(super) struct Map {
     exposure: Exposure,
+    pub(super) silhouette: bool,
     landmarks: Option<Landmarks>,
     width: usize,
     height: usize,
@@ -21,8 +22,10 @@ pub(super) fn resolve(mut s: Settings, profile: &Exposure) -> Settings {
         Subject::Face(shadows, _) => (lift.max(0.35 * lift + 0.65 * shadows), 0.15),
         Subject::Foreground(shadows, _) => ((lift + shadows) * 0.5, 0.1),
         Subject::Structure => {
-            if s.mark == super::Mark::Chars && s.charset == super::Charset::Alphanumeric
-                && s.custom_ramp.is_none() && s.dither == super::Dither::Default
+            if s.mark == super::Mark::Chars
+                && s.charset == super::Charset::Alphanumeric
+                && s.custom_ramp.is_none()
+                && s.dither == super::Dither::Default
             {
                 s.directional = true;
             }
@@ -61,9 +64,15 @@ impl Map {
         // Tiny icons and transparent art already have an explicit silhouette.
         let people = if opaque && width.min(height) >= 64 && high.saturating_sub(low) >= 32 {
             let mask = person::segment(img);
-            // A weak response on a landscape shouldn't dim the entire picture.
+            // Small detections on arches and shorelines can dim the whole scene.
+            // Only accept a small mask when the face detector agrees.
             let confident = mask.iter().filter(|&&v| v >= 204).count();
-            (confident >= mask.len() / 50).then_some(mask)
+            let minimum = if matches!(exposure.subject, Subject::Face(..)) {
+                mask.len() / 50
+            } else {
+                mask.len() / 5
+            };
+            (confident >= minimum).then_some(mask)
         } else {
             None
         };
@@ -71,7 +80,19 @@ impl Map {
             Subject::Face(_, face) => Landmarks::detect(&gray, width, height, face),
             _ => None,
         };
+        // A small dark subject against open sky needs the ink, not the sky.
+        // Decide once on source pixels so zooming and changing detail cannot flip it.
+        let silhouette = opaque
+            && people.is_none()
+            && !matches!(exposure.subject, Subject::Structure | Subject::Face(..))
+            && width.min(height) >= 32
+            && {
+                let dark = gray.iter().filter(|&&v| v < 64).count();
+                let bright = gray.iter().filter(|&&v| v >= 140).count();
+                dark * 100 >= gray.len() && dark * 8 <= gray.len() && bright * 5 >= gray.len() * 3
+            };
         Self {
+            silhouette,
             landmarks,
             exposure,
             width,
@@ -125,14 +146,19 @@ impl Map {
         let rows = raw.len() / cols;
         for (i, (_, tone)) in values.iter_mut().enumerate() {
             let peak = raw[i].into_iter().fold(0.0, f32::max);
-            if peak >= 0.12 || *tone > 0.48 {
-                continue;
-            }
             let x = i % cols;
             let y = i / cols;
             let u = (x as f32 + 0.5) / cols as f32;
             let v = (y as f32 + 0.5) / rows as f32;
-            if self.weight(u, v).is_some_and(|w| w > 0.5) {
+            let weight = self.weight(u, v).unwrap_or(0.0);
+            if weight > 0.5 {
+                continue;
+            }
+            // Fade the low-confidence fringe outside a portrait without cutting a hard outline.
+            if self.people.is_some() {
+                *tone *= 0.5 + weight;
+            }
+            if peak >= 0.12 || *tone > 0.48 {
                 continue;
             }
             let mut contrast = 0.0_f32;
@@ -191,6 +217,29 @@ mod tests {
     use image::Rgba;
 
     #[test]
+    fn dark_silhouette_prints_on_empty_paper_at_two_detail_levels() {
+        let image = RgbaImage::from_fn(128, 128, |x, y| {
+            let v = if (48..80).contains(&x) && (48..80).contains(&y) {
+                20
+            } else {
+                200
+            };
+            Rgba([v, v, v, 255])
+        });
+        for cols in [32, 64] {
+            let mut s = automatic_style(cols).1;
+            let grid = super::super::sample_grid(&image, &s, true);
+            let (w, h, cells) = convert_samples(&grid, &s);
+            let centre = ((h / 2) * w + w / 2) as usize;
+            assert_eq!(cells[0].ch, ' ');
+            assert!(cells[centre].color[0] > 220 && cells[centre].ch != ' ');
+            s.invert = true;
+            let reversed = convert_samples(&grid, &s).2;
+            assert!(reversed[0].color[0] > reversed[centre].color[0]);
+        }
+    }
+
+    #[test]
     fn fixed_ink_density_ignores_a_previous_subject_mask() {
         let img = RgbaImage::from_fn(128, 64, |x, y| {
             let value = if x < 64 || y < 16 || y > 48 { 48 } else { 108 };
@@ -217,6 +266,20 @@ mod tests {
         let mut values = [([0.3; 3], 0.3); 7];
         map.quiet_background(&raw, &mut values, 7);
         assert_eq!(values.map(|v| v.1), [0., 0., 0.3, 0.3, 0.3, 0., 0.]);
+    }
+
+    #[test]
+    fn portrait_background_fades_without_dimming_the_subject() {
+        let mut map = Map::new(&RgbaImage::from_pixel(4, 4, Rgba([128, 128, 128, 255])));
+        map.people = Some(
+            (0..256 * 144)
+                .map(|i| if i % 256 < 128 { 255 } else { 0 })
+                .collect(),
+        );
+        let mut values = [([0.5; 3], 0.5); 4];
+        map.quiet_background(&[[0.5; 3]; 4], &mut values, 2);
+        assert_eq!(values[0].1, 0.5);
+        assert!(values[1].1 < values[0].1);
     }
 
     #[test]

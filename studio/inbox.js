@@ -10,7 +10,7 @@ import { direct, entries, listedEntries } from "./intake.js";
 import { connectPicks } from "./pick-session.js";
 import { prepare } from "./pictures.js";
 import { preview } from "./previews.js";
-import { connectRecovery, currentPicture, forgetPictures, openPicture, projects } from "./studio.js";
+import { connectRecovery, currentPicture, forgetPictures, openPicture, pictureCrops, projects } from "./studio.js";
 import { connectRecipes, libraryRecipe } from "./recipes.js";
 import { LIMITS, Queue } from "./queue.js";
 import { Explained, SITE, firstPicture, readCollection } from "./resolve.js";
@@ -145,10 +145,10 @@ function showPreviews() {
 }
 
 function previewCard(card, item) {
-  if (!previewRecipe || item?.state !== "ready" || (selection && !selection.has(item.id))) {
+  if (!previewRecipe || item?.state !== "ready" || (selection && (!selection.crops || !selection.ids.has(item.id)))) {
     return preview(card, null);
   }
-  if (selection) preview(card, item.blob, previewRecipe);
+  if (selection) preview(card, item.blob, previewRecipe, 640, selection.crops.get(item.id));
   else preview(card, item.thumb, previewRecipe, 320);
 }
 
@@ -178,7 +178,7 @@ function drawCard(card, item) {
   const state = card.dataset.state;
   const selectable = selection && item.state === "ready";
   const current = item.id === currentPicture();
-  const key = `${item.state} ${item.error} ${name} ${selection?.has(item.id)} ${!!batch} ${current}`;
+  const key = `${item.state} ${item.error} ${name} ${selection?.ids.has(item.id)} ${!!batch} ${current}`;
   if (card.dataset.key === key) return;
   card.dataset.key = key;
   card.dataset.state = item.state;
@@ -195,7 +195,7 @@ function drawCard(card, item) {
   if (current) open.setAttribute("aria-current","true");
   else open.removeAttribute("aria-current");
   open.disabled = item.state !== "ready" || !!batch;
-  if (selectable) open.setAttribute("aria-pressed", String(selection.has(item.id)));
+  if (selectable) open.setAttribute("aria-pressed", String(selection.ids.has(item.id)));
   else open.removeAttribute("aria-pressed");
   const action = selectable ? "Select" : "Edit";
   open.setAttribute("aria-label", item.state === "ready" ? `${action} ${name}` : `${name}. ${item.error || WORDS[item.state]}`);
@@ -523,18 +523,18 @@ function drawBatch(ready) {
   select.hidden = !ready && !selection;
   select.disabled = !!batch || !!opening;
   if (!selection) return;
-  $("#inbox-selected").textContent = `${selection.size} selected`;
-  all.textContent = selection.size === ready ? "Deselect all" : "Select all";
+  $("#inbox-selected").textContent = `${selection.ids.size} selected`;
+  all.textContent = selection.ids.size === ready ? "Deselect all" : "Select all";
   all.disabled = !!batch;
   batchSize.hidden = exportButton.hidden = !!batch;
-  exportButton.disabled = !selection.size || !previewRecipe || !exportSize();
+  exportButton.disabled = !selection.crops || !selection.ids.size || !previewRecipe || !exportSize();
   cancelExport.hidden = !batch;
 }
 
 function selectMode(on) {
   batch?.abort();
   batch = null;
-  selection = on ? new Set() : null;
+  selection = on ? {ids:new Set(), crops:null} : null;
   dialog.toggleAttribute("data-selecting", on);
   for (const button of dialog.querySelectorAll("nav button")) button.disabled = on;
   select.setAttribute("aria-pressed", String(on));
@@ -544,6 +544,14 @@ function selectMode(on) {
   styleField.disabled = false;
   styleField.options[0].hidden = on;
   if (on) {
+    const own = selection;
+    pictureCrops().then(crops => {
+      if (selection !== own) return;
+      own.crops = crops;
+      draw();
+    }).catch(() => {
+      if (selection === own) batchMessage.textContent = "Could not load crops. Exit selection and try again.";
+    });
     previewBeforeSelection = styleField.value;
     if (!styleField.value) styleField.value = "editor";
   } else if (!previewBeforeSelection && styleField.value === "editor") {
@@ -555,15 +563,17 @@ function selectMode(on) {
 select.addEventListener("click", () => selectMode(!selection));
 all.addEventListener("click", () => {
   const ready = queue.items.filter(item => item.state === "ready");
-  selection = new Set(selection.size === ready.length ? [] : ready.map(item => item.id));
+  if (selection.ids.size === ready.length) selection.ids.clear();
+  else for (const item of ready) selection.ids.add(item.id);
   batchMessage.textContent = "";
   draw();
 });
 
 exportButton.addEventListener("click", async () => {
   const size = exportSize();
-  if (batch || !selection?.size || !previewRecipe || !size) return;
-  const items = queue.items.filter(item => selection.has(item.id) && item.state === "ready");
+  if (batch || !selection?.crops || !selection.ids.size || !previewRecipe || !size) return;
+  const items = queue.items.filter(item => selection.ids.has(item.id) && item.state === "ready")
+    .map(({id,name,blob}) => ({name,blob,frame:selection.crops.get(id)}));
   const own = batch = new AbortController();
   styleField.disabled = true;
   drawBatch(queue.counts.ready);
@@ -654,7 +664,7 @@ sheet.addEventListener("click", event => {
   if (!id) return;
   if (button.matches(".inbox-open") && selection) {
     if (batch || queue.get(id)?.state !== "ready") return;
-    if (!selection.delete(id)) selection.add(id);
+    if (!selection.ids.delete(id)) selection.ids.add(id);
     batchMessage.textContent = "";
     draw();
   } else if (button.matches(".inbox-open")) edit(id);

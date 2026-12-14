@@ -15,7 +15,7 @@ export async function exportPictures(items, recipe, size, signal, progress) {
         try {
           const blob = await forWorker(item.blob);
           signal.throwIfAborted();
-          worker.postMessage({modules, name:item.name, blob, recipe, size, last:index === items.length - 1});
+          worker.postMessage({modules, name:item.name, frame:item.frame, blob, recipe, size, last:index === items.length - 1});
         } catch (error) {
           reject(error);
         }

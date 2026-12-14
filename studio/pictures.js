@@ -61,20 +61,23 @@ export async function forWorker(blob) {
   return encoded(scaled(image, image.naturalWidth || THUMB_SIDE, image.naturalHeight || THUMB_SIDE, MAX_SIDE), "image/png");
 }
 
-export async function picturePixels(blob) {
+export async function picturePixels(blob, frame) {
   const image = await createImageBitmap(blob).catch(() => {
     throw Error("This browser cannot decode the picture. Deselect it and retry.");
   });
   const scale = Math.min(1, MAX_SIDE / Math.max(image.width, image.height));
-  const w = Math.max(1, Math.round(image.width * scale)), h = Math.max(1, Math.round(image.height * scale));
-  const canvas = new OffscreenCanvas(w, h);
+  // Crops use the editor's working pixels. Older saved edits omit the full dimensions.
+  const width = frame?.w ?? Math.max(1, Math.round(image.width * scale));
+  const height = frame?.h ?? Math.max(1, Math.round(image.height * scale));
+  const [x,y,w,h] = frame?.crop ?? [0,0,width,height];
+  const canvas = new OffscreenCanvas(width, height);
   const context = canvas.getContext("2d", {willReadFrequently:true});
   try {
-    context.drawImage(image, 0, 0, w, h);
+    context.drawImage(image, 0, 0, width, height);
   } finally {
     image.close();
   }
-  const {data} = context.getImageData(0, 0, w, h);
+  const {data} = context.getImageData(x, y, w, h);
   canvas.width = 0;
   return {data:new Uint8Array(data.buffer), w, h};
 }

@@ -89,6 +89,7 @@ function sync() {
     if (!crop) fullSource = source;
     else fullSource ??= {w:+d.fullWidth,h:+d.fullHeight,name:d.name,pixels:new Blob([api().studio_original()])};
     Object.assign(project,{source,crop});
+    if (pictureId) sessionCrops.set(pictureId, crop && {crop,w:fullSource.w,h:fullSource.h});
     restoring = false;
   }
   if (!replaced && d.recipe === editorRecipe && d.layout === editorLayout) return false;
@@ -245,21 +246,34 @@ function enterStudio() {
   window.dispatchEvent(new Event("resize"));
 }
 
+// An explicit full frame overrides a saved crop even while the draft is being written.
+const sessionCrops = new Map();
+export async function pictureCrops() {
+  const crops = new Map(sessionCrops);
+  if (remember) {
+    for (const {id,crop,w,h} of await archive.pictureEdits()) {
+      if (crop && !crops.has(id)) crops.set(id, {crop,w,h});
+    }
+  }
+  return crops;
+}
+
 let openingPicture;
 export async function openPicture(id, preview, deliver, signal) {
   flush();
   openingPicture = signal;
   try {
-    const saved = remember ? await archive.pictureEdit(id).catch(() => null) : null;
+    const saved = remember ? (await archive.pictureEdits().catch(() => [])).find(item => item.id === id) : null;
     signal.throwIfAborted();
     const before = button.dataset.picture;
     await deliver();
     signal.throwIfAborted();
     if (!box.hidden) closeStudio();
     const edit = remember && saved;
-    const recipe = preview || edit?.recipe;
+    const crop = sessionCrops.has(id) ? sessionCrops.get(id)?.crop : edit?.crop;
+    const recipe = preview || edit?.recipe || (crop && button.dataset.recipe);
     const layout = edit?.layout || defaults();
-    if (recipe) api().studio_apply(recipe, JSON.stringify(layout), "", new Uint8Array(), 0, 0, edit?.crop);
+    if (recipe) api().studio_apply(recipe, JSON.stringify(layout), "", new Uint8Array(), 0, 0, crop);
     // The decoder acknowledgement can arrive either side of the editor frame.
     if (button.dataset.picture === before) incomingPicture = id;
     else {
@@ -276,6 +290,7 @@ export async function openPicture(id, preview, deliver, signal) {
 }
 
 export function forgetPictures(ids) {
+  for (const id of ids) sessionCrops.delete(id);
   if (ids.has(incomingPicture)) incomingPicture = undefined;
   if (ids.has(pictureId)) {
     pictureId = undefined;

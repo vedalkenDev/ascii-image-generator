@@ -9,7 +9,7 @@ async function run({modules, source, recipe, layout, side, gif}) {
   }
   if (gif) return engine.studio_gif(gif.width, gif.height, gif.frames);
   if (source) {
-    cached = source.blob ? await picturePixels(source.blob) : source;
+    cached = source.blob ? await picturePixels(source.blob, source.frame) : source;
     pixels = cached.data || new Uint8Array(await cached.pixels.arrayBuffer());
   }
   return printPixels(pixels,cached.w,cached.h,recipe,layout,side,engine);

@@ -3,7 +3,7 @@ import { renderModules } from "./render.js";
 
 // One visible job at a time. Terminating this worker leaves Finish alone.
 const jobs = new Map(), visible = new Set();
-let active, worker, cachedSource;
+let active, worker, cachedSource, cachedFrame;
 const observer = new IntersectionObserver(changes => {
   for (const {target, isIntersecting} of changes) {
     if (isIntersecting && jobs.has(target)) visible.add(target);
@@ -25,15 +25,15 @@ function releaseCanvas(card) {
 }
 
 // Render above 512 to avoid the engine's 120-column thumbnail cap.
-export function preview(card, source, recipe, side = 640) {
+export function preview(card, source, recipe, side = 640, frame) {
   const previous = jobs.get(card);
-  if (previous && previous.source === source && previous.recipe === recipe && previous.side === side) return;
+  if (previous && previous.source === source && previous.recipe === recipe && previous.side === side && previous.frame === frame) return;
   if (!previous && !source) return;
   if (!source) releaseCanvas(card);
   delete card.dataset.drawn;
   delete card.dataset.previewError;
   if (source) {
-    jobs.set(card, {card, source, recipe, side});
+    jobs.set(card, {card, source, recipe, side, frame});
     observer.observe(card);
   } else {
     observer.unobserve(card);
@@ -50,7 +50,7 @@ function schedule() {
 
 function stop() {
   worker?.terminate();
-  worker = active = cachedSource = null;
+  worker = active = cachedSource = cachedFrame = null;
 }
 
 function draw() {
@@ -78,9 +78,9 @@ async function start(job) {
   }
   try {
     let pixels;
-    if (cachedSource !== source) {
+    if (cachedSource !== source || cachedFrame !== job.frame) {
       if (source instanceof Blob) {
-        pixels = {blob:await forWorker(source)};
+        pixels = {blob:await forWorker(source), frame:job.frame};
         if (active !== job || jobs.get(card) !== job) return;
       } else {
         const {width, height} = document.getElementById("ca-studio").dataset;
@@ -111,6 +111,7 @@ async function start(job) {
     worker.postMessage({modules:renderModules(), source:pixels, recipe, layout:{effect:"Editor"}, side:job.side},
       pixels?.data ? [pixels.data.buffer] : []);
     cachedSource = source;
+    cachedFrame = job.frame;
   } catch {
     fail();
   }

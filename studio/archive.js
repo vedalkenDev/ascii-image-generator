@@ -36,8 +36,8 @@ export const read = id => store("readonly", s => s.get(id));
 
 // Keep only settings for Library pictures. The draft owns the single pixel copy.
 const EDITS = "picture-edits";
-export async function pictureEdit(id) {
-  return (await read(EDITS))?.items.find(item => item.id === id);
+export async function pictureEdits() {
+  return (await read(EDITS))?.items || [];
 }
 
 export function saveDraft(snapshot, limit) {
@@ -48,7 +48,7 @@ export function saveDraft(snapshot, limit) {
       const edits = s.get(EDITS);
       edits.onsuccess = () => {
         const items = (edits.result?.items || []).filter(item => item.id !== id);
-        items.unshift({id,recipe,layout,crop});
+        items.unshift({id,recipe,layout,crop,w:snapshot.source.w,h:snapshot.source.h});
         s.put({id:EDITS, items:items.slice(0,limit)});
       };
     }

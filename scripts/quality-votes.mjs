@@ -1,3 +1,4 @@
+import { pathToFileURL } from 'node:url';
 import { readFileSync } from 'node:fs';
 
 const criteria = ['overall', 'silhouette', 'tone', 'texture', 'recognisability'];
@@ -26,7 +27,7 @@ function validate(session) {
   }
 }
 
-function aggregate(files) {
+export function aggregate(files) {
   if (!files.length) throw Error('Usage: node scripts/quality-votes.mjs ratings.json [more.json ...]');
   const sessions = new Set();
   const total = counts();
@@ -56,9 +57,11 @@ function aggregate(files) {
   return { reportId, sessions: sessions.size, total, byCriterion, byScale, byImage };
 }
 
-try {
-  console.log(JSON.stringify(aggregate(process.argv.slice(2)), null, 2));
-} catch (error) {
-  console.error(error.message);
-  process.exitCode = 1;
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  try {
+    console.log(JSON.stringify(aggregate(process.argv.slice(2)), null, 2));
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
+  }
 }

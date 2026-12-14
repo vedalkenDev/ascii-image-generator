@@ -1,12 +1,16 @@
-// node scripts/quality-bench.cjs DIST INPUT_DIR OUTPUT_DIR
+// node scripts/quality-bench.cjs DIST INPUT_DIR OUTPUT_DIR [60|112]
 // INPUT_DIR contains stills/01-... through 25 and stills2/26-... through 50.
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
+const [dist, inputs, out, columns = '112', ...extra] = process.argv.slice(2);
+if (!out || extra.length || !['60', '112'].includes(columns)) {
+  console.error('Usage: node scripts/quality-bench.cjs DIST INPUT_DIR OUTPUT_DIR [60|112]');
+  process.exit(1);
+}
 const { chromium } = require('playwright-core');
-const [dist, inputs, out] = process.argv.slice(2);
 const origin = 'https://ascii.test/';
-const recipe = 'v5|colour|112|Letters|Chars|Source|false|brightness=0|contrast=1|knob=1|grain=0|strength=0|ink=#242a30|paper=#f4f3e8|shift=0|range=1|mix=0|auto-levels=true|gamma=1|invert=false|texture=0.65|ramp=|directional=false|edge=0|dither=Medium default|shadows=#242a30|midtones=#3fb6af|highlights=#f4f3e8|focus=0|focus-radius=0.3|focus-x=0.5|focus-y=0.5|adaptive=true';
+const recipe = `v5|colour|${columns}|Letters|Chars|Source|false|brightness=0|contrast=1|knob=1|grain=0|strength=0|ink=#242a30|paper=#f4f3e8|shift=0|range=1|mix=0|auto-levels=true|gamma=1|invert=false|texture=0.65|ramp=|directional=false|edge=0|dither=Medium default|shadows=#242a30|midtones=#3fb6af|highlights=#f4f3e8|focus=0|focus-radius=0.3|focus-x=0.5|focus-y=0.5|adaptive=true`;
 
 async function run() {
   const files = require('./quality-sources.json').map(({file,sha256})=>{

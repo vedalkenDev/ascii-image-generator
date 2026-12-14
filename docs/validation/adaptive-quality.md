@@ -11,9 +11,37 @@ sed "s/__REPORT_ID__/$REPORT_ID/" scripts/quality-review.html > "$REPORT/quality
 printf 'Report %s\n' "$REPORT_ID"
 ```
 
-The runner calls the web build's PNG renderer with one adaptive recipe at 112 columns and a 1600-pixel target. Inputs 001–050 are reference images. Inputs 051–100 are generated sets of ten rotated line fields, concentric curves, lettering samples, stepped exposures and noisy backgrounds. The browser blocks external requests. The input image and rendered PNG remain available for each case.
+The runner calls the web build's PNG renderer with one adaptive recipe with a 1600-pixel target. The optional fourth argument selects 60 or 112 columns. It defaults to 112. Inputs 001–050 are reference images. Inputs 051–100 are generated sets of ten rotated line fields, concentric curves, lettering samples, stepped exposures and noisy backgrounds. The browser blocks external requests. The input image and rendered PNG remain available for each case.
 
 The scorer checks input equality and matching dimensions. It averages pixels at widths of 32 and 96 pixels to approximate viewing the artwork at two distances. Tone is the correlation of luminance after subtracting the mean. Edge is cosine similarity of the horizontal and vertical gradient fields. Higher scores mean closer agreement on that measurement. Both can miss changes in overall brightness, colour and recognisability. Review the largest regressions individually.
+
+## Gate a candidate locally
+
+Run the comparison above separately for 60 and 112 columns. Use a fresh report directory and review ID for each width. For 60 columns, append `60` to both benchmark commands. Keep the build order fixed throughout. Check that the scorer reports 100 distinct inputs. Keep Python assertions enabled.
+
+Run the slider benchmark once per build on the same idle machine with the same Chromium version. Use the same pair of timing files for both widths. The slider benchmark uses its own 700-column recipe.
+
+```sh
+node scripts/slider-bench.cjs "$BASE_DIST" > "$REPORT/slider-before.json"
+node scripts/slider-bench.cjs "$NEW_DIST" > "$REPORT/slider-after.json"
+node scripts/quality-gate.mjs "$REPORT/scores.csv" "$REPORT/slider-before.json" "$REPORT/slider-after.json"
+```
+
+The command prints JSON. Without ratings, a clean automated comparison exits 3. After blind review, append the expected report ID and the raw rating exports for that width. For a chat round, read the expected ID from its private mapping after voting.
+
+```sh
+REPORT_ID=$(node -p "JSON.parse(require('node:fs').readFileSync(process.argv[1], 'utf8')).reportId" "$ROUND/mapping.json")
+node scripts/quality-gate.mjs "$REPORT/scores.csv" "$REPORT/slider-before.json" "$REPORT/slider-after.json" "$REPORT_ID" "$ROUND/ratings.json"
+```
+
+For offline review, use the ID recorded when you created the page. Replace the last argument with the latest export from each session. Keep the build revisions and width with the evidence. The CSV and timing files contain no build IDs, so the gate cannot verify their provenance.
+
+Both widths must exit 0. These thresholds are developer acceptance criteria. They do not establish statistical significance.
+
+- The gate requires all 100 unique sample IDs. It computes after minus before for tone and edge at both scales. It reports the five largest losses per group. A drop over 0.030 on any measurement or over 0.002 on any group mean fails. At least one mean for references 001 through 050 must improve by more than 0.001. Fixtures 051 through 100 cannot supply that gain.
+- Slider runs must match on browser and target. Drag duration, 95th percentile frame gap, maximum frame gap and release time each allow 20% above baseline plus one 60 Hz frame. Updates per second may fall by at most 20%. Inspect raw traces for scheduling noise.
+- Blind votes must cover at least ten distinct references. After wins must outnumber before wins. Ties count toward coverage only. Use only explicit human choices for the current comparison.
+- Exit 1 indicates a regression or insufficient gain, even if review remains open. Exit 2 indicates invalid or missing input files. Exit 3 means only visual review remains. Run `node --test scripts/quality-*.test.mjs` to check the tooling.
 
 ## Review ten full-size pairs in chat
 

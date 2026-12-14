@@ -27,6 +27,8 @@ const movements = [
 export function motion({panel,canvas,project,report,download,action,guard}) {
   const preview = document.createElement("canvas");
   preview.id = "motion-preview";
+  // Keep GIF readback on one raster path from the first frame through the loop seam.
+  preview.getContext("2d",{willReadFrequently:true});
   canvas.after(preview);
   const video = document.createElement("video");
   video.muted = video.playsInline = video.loop = true;

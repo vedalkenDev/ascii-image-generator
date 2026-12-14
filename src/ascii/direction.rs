@@ -46,7 +46,6 @@ impl<'a> Direction<'a> {
             || s.custom_ramp.is_some()
             || s.dither != Dither::Default
             || s.invert
-            || s.focus.strength > 0.0
             || s.grain != 0.0
             || grid.cols < 4
             || grid.rows < 4
@@ -61,7 +60,20 @@ impl<'a> Direction<'a> {
         })
     }
 
-    pub(super) fn screen(&self, x: u32, y: u32, density: f32) -> Option<char> {
+    pub(super) fn screen(&self, x: u32, y: u32, density: f32, values: &[Tone], cols: usize) -> Option<char> {
+        // A cluster can swallow a narrow rib or stroke. Let the finer original
+        // screen trace boundaries and reserve the larger pattern for flat ink.
+        if matches!(self.medium, Look::Dither | Look::Hatch) {
+            // Keep the original highlight and shadow cutoffs. In particular,
+            // the five-step Hatch fills above 4/5 rather than speckling snow.
+            if !(0.2..=0.8).contains(&density) {
+                return None;
+            }
+            let i = y as usize * cols + x as usize;
+            if neighbours(values, i, cols).iter().any(|v| (v - values[i].1).abs() >= 0.075) {
+                return None;
+            }
+        }
         let threshold = match self.medium {
             // Grow one connected dot per tile. The manual Bayer option
             // keeps its dispersed screen.

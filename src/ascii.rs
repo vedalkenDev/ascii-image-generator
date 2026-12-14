@@ -570,8 +570,8 @@ fn sample_size(img: &RgbaImage, s: &Settings) -> (u32, u32) {
     }
 }
 
-/// Web styles alternate between square cells and taller characters. Keep
-/// one grid per mark within the same total limit as a single large grid.
+/// Keep the last two web grids within one sample budget. A draft can then
+/// alternate with the full grid just as square cells alternate with characters.
 #[derive(Default)]
 pub struct SampleCache {
     map: Option<std::sync::Arc<adaptive::Map>>,
@@ -586,15 +586,19 @@ impl SampleCache {
             self.map = None;
             self.source_gen = source_gen;
         }
-        let slot = usize::from(web && s.mark == Mark::Chars);
         let (cols, rows) = sample_size(img, s);
-        if self.grids[slot].as_ref().is_some_and(|g| (g.cols, g.rows, g.web) != (cols, rows, web)) {
-            self.grids[slot] = None;
+        let contours = web && measure_contours(img, cols, rows, s.mark);
+        let matches = |g: &Samples| (g.cols, g.rows, g.web, g.contours.is_some()) == (cols, rows, web, contours);
+        if !self.grids[0].as_ref().is_some_and(matches) {
+            self.grids.swap(0, 1);
+            if !self.grids[0].as_ref().is_some_and(matches) {
+                self.grids[0] = None;
+            }
+            if !web || self.grids[1].as_ref().is_some_and(|g| g.cols * g.rows + cols * rows > MAX_CELLS) {
+                self.grids[1] = None;
+            }
         }
-        if self.grids[1 - slot].as_ref().is_some_and(|g| g.cols * g.rows + cols * rows > MAX_CELLS) {
-            self.grids[1 - slot] = None;
-        }
-        let grid = self.grids[slot].get_or_insert_with(|| sample_at(img, cols, rows, web, s.mark));
+        let grid = self.grids[0].get_or_insert_with(|| sample_at(img, cols, rows, web, s.mark));
         if web && s.adaptive && grid.map.is_none() {
             grid.map = Some(self.map.get_or_insert_with(|| adaptive::Map::new(img).into()).clone());
         }
@@ -615,9 +619,13 @@ fn sample_grid(img: &RgbaImage, s: &Settings, web: bool) -> Samples {
     grid
 }
 
+fn measure_contours(img: &RgbaImage, cols: u32, rows: u32, mark: Mark) -> bool {
+    mark == Mark::Chars && img.width() >= 2 * cols && img.height() >= 2 * rows
+}
+
 fn sample_at(img: &RgbaImage, cols: u32, rows: u32, web: bool, mark: Mark) -> Samples {
     if web {
-        let measure = mark == Mark::Chars && img.width() >= 2 * cols && img.height() >= 2 * rows;
+        let measure = measure_contours(img, cols, rows, mark);
         let (rgb, contours) = photo::area_samples(img, cols, rows, measure);
         let mut grid = Samples::new(cols, rows, rgb);
         grid.contours = contours;
@@ -734,7 +742,7 @@ pub fn convert_samples(samples: &Samples, s: &Settings) -> (u32, u32, Vec<Cell>)
         } else if explicit || dots {
             let offset = if s.dither == Dither::Bayer { 7.5 / 16.0 - bayer4(x, y) } else { 0.0 };
             glyph_ramp[(step * steps + offset).round().clamp(0.0, steps) as usize]
-        } else if let Some(mark) = direction.as_ref().and_then(|d| d.screen(x, y, step)) {
+        } else if let Some(mark) = direction.as_ref().and_then(|d| d.screen(x, y, step, &prepared, cols)) {
             mark
         } else {
             let step = if s.mark == Mark::Cells && s.shade_cells && s.look != Look::Visor {
@@ -1380,6 +1388,18 @@ mod tests {
             let grid = cache.get(2, &other, &s, true);
             assert!(grid.rgb.iter().all(|&rgb| rgb == [0.0; 3]));
         }
+    }
+
+    #[test]
+    fn returning_from_a_draft_reuses_the_full_grid() {
+        let img = RgbaImage::new(200, 160);
+        let mut cache = SampleCache::default();
+        let full = crate::style::Style::Terminal.settings(96);
+        let draft = Settings { cols: 48, ..full };
+        let original = cache.get(1, &img, &full, true).rgb.as_ptr();
+        cache.get(1, &img, &draft, true);
+        assert_eq!(cache.grids[1].as_ref().unwrap().rgb.as_ptr(), original);
+        assert_eq!(cache.get(1, &img, &full, true).rgb.as_ptr(), original);
     }
 
     #[test]

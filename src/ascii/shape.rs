@@ -1,6 +1,18 @@
+mod refine;
 mod templates;
 
 use templates::GLYPHS;
+
+const MIN_RMS: i32 = 16;
+
+pub(super) fn refine(
+    cells: &mut [super::Cell],
+    cols: usize,
+    tones: &[super::Tone],
+    patch: impl Fn(usize) -> [u8; 16],
+) {
+    refine::run(cells, cols, tones, patch);
+}
 
 /// Bright samples correspond to ink. Compare shape independently of the
 /// exposure chosen by the tone ramp, within a narrow band of ink coverage.
@@ -12,7 +24,6 @@ pub(super) fn matched(patch: &[u8; 16], tonal: char) -> char {
     let centered = patch.map(|v| 16 * i32::from(v) - sum);
     let energy = centered.iter().map(|v| v * v).sum::<i32>();
     // Skip patches with less than 16 luma levels of RMS contrast.
-    const MIN_RMS: i32 = 16;
     if energy < 16 * (16 * MIN_RMS).pow(2) {
         return tonal;
     }

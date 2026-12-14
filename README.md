@@ -61,6 +61,9 @@ The web renderer averages the pixels covered by each cell, including partial pix
 - **Undo** and **Redo** track up to 64 edits. One slider drag counts as one edit. Use Ctrl or Command with Z, adding Shift to redo.
 - Under **Adjust**, enter a name and choose **Save look**. The browser stores the column count, characters, palette, and dithering with the look. Each saved look shows your current picture. Click its preview to apply it, or use **Undo** to return to your previous settings. Older quick saves appear alongside named looks.
 
+- Choose **Share current look** in Adjust or **Share** on a saved look. Copy a link or download a `.cosmic-look` file. Both include the editor settings, including custom characters. Your picture, crop, look name and print layout stay local.
+- Open a shared link, or choose **Import look** to paste a link or open a file. Preview it on your picture, then choose **Apply** to change the picture or **Save locally** to keep the look for later.
+
 Once you choose or edit a look, the next image keeps it. A manual Detail value locks the column count independently. Opening an image clears the previous picture’s history and inactive style edits.
 
 ## Finish

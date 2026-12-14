@@ -54,8 +54,9 @@ export function connectLookImport(button, apply, save) {
       <form><input aria-label="Local look name" placeholder="Look name" maxlength="60" required autocomplete="off">
         <button class="ca-secondary">Save locally</button></form>`);
     const card = dialog.querySelector("figure");
-    const [,style,cols,medium,marks,colour] = recipe.split("|");
-    dialog.querySelector("p").textContent = [style, cols + " columns", medium, marks, colour].join(" · ");
+    const [,style,cols] = recipe.split("|");
+    const name = document.querySelector(`[data-glyph="${CSS.escape(style)}"] .ca-name`)?.textContent;
+    dialog.querySelector("#ca-look-summary").textContent = `${name || style} · ${cols} columns`;
     const action = dialog.querySelector("#ca-look-apply");
     function update() {
       action.disabled = editor.disabled;

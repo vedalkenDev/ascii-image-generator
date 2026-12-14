@@ -1,7 +1,7 @@
 //! Per-picture data, shared by detail levels and never written to a recipe.
 use super::{
     landmarks::Landmarks,
-    luma, person, shape,
+    luma, person,
     subject::{self, Exposure, Subject},
     RgbaImage, Settings, Tone,
 };
@@ -21,7 +21,9 @@ pub(super) fn resolve(mut s: Settings, profile: &Exposure) -> Settings {
         Subject::Face(shadows, _) => (lift.max(0.35 * lift + 0.65 * shadows), 0.15),
         Subject::Foreground(shadows, _) => ((lift + shadows) * 0.5, 0.1),
         Subject::Structure => {
-            if s.custom_ramp.is_none() && s.dither == super::Dither::Default {
+            if s.mark == super::Mark::Chars && s.charset == super::Charset::Alphanumeric
+                && s.custom_ramp.is_none() && s.dither == super::Dither::Default
+            {
                 s.directional = true;
             }
             (lift, 0.25)
@@ -179,44 +181,6 @@ impl Map {
             let shift = (weight - 0.62) * 0.68 * *tone * (1.0 - *tone);
             *tone = (if invert { 1.0 - luma(*rgb) } else { luma(*rgb) } + shift).clamp(0., 1.);
         }
-    }
-
-    pub(super) fn has_contours(&self, cols: u32, rows: u32) -> bool {
-        self.width >= cols as usize * 2 && self.height >= rows as usize * 2
-    }
-
-    pub(super) fn glyph(
-        &self,
-        x: u32,
-        y: u32,
-        cols: u32,
-        rows: u32,
-        tonal: char,
-        invert: bool,
-    ) -> char {
-        // Subpixel cells have no internal contour to match.
-        if !tonal.is_ascii_graphic() || !self.has_contours(cols, rows) {
-            return tonal;
-        }
-        shape::matched(&self.patch(x, y, cols, rows, invert), tonal)
-    }
-
-    pub(super) fn patch(&self, x: u32, y: u32, cols: u32, rows: u32, invert: bool) -> [u8; 16] {
-        let coord = |i: u32, n: u32, side: usize| {
-            std::array::from_fn::<_, 4, _>(|j| {
-                ((8 * i as u64 + 2 * j as u64 + 1) * side as u64 / (8 * n as u64)) as usize
-            })
-        };
-        let xs = coord(x, cols, self.width);
-        let ys = coord(y, rows, self.height);
-        std::array::from_fn(|i| {
-            let b = self.gray[ys[i / 4] * self.width + xs[i % 4]];
-            if invert {
-                255 - b
-            } else {
-                b
-            }
-        })
     }
 }
 

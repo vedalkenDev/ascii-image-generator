@@ -391,6 +391,17 @@ impl Default for Settings {
 pub struct Cell {
     pub ch: char,
     pub color: [u8; 3],
+    pub placement: Option<Placement>,
+}
+
+/// Span in grid cells, clockwise angle in degrees and offsets in hundredths of a base cell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Placement {
+    pub span: u8,
+    pub angle: i8,
+    pub dx: i8,
+    pub dy: i8,
+    pub light_paper: bool,
 }
 
 fn grain_random(index: usize, salt: u32) -> f32 {
@@ -762,7 +773,7 @@ pub fn convert_samples(samples: &Samples, s: &Settings) -> (u32, u32, Vec<Cell>)
             None if match_shapes && !s.directional => shape::ridge(&prepared, i, cols, ch),
             None => ch,
         };
-        out.push(Cell { ch, color: shaded_color(s, rgb, yv, ch) });
+        out.push(Cell { placement: None, ch, color: shaded_color(s, rgb, yv, ch) });
     }
     if let Some(patches) = contours.filter(|_| s.charset == Charset::Alphanumeric) {
         shape::refine(&mut out, cols, &prepared, |i| patches[i]);
@@ -823,7 +834,7 @@ pub fn recolour(samples: &Samples, previous: &Settings, next: &Settings, cells: 
     if composition::uses_feedback(samples, previous) || composition::uses_feedback(samples, next) {
         return None;
     }
-    if comparable != *previous
+    if cells.first()?.placement.is_some() || comparable != *previous
         || source_steps(previous) != source_steps(next)
         || samples.cols != sampling_cols(next) || samples.rows == 0
         || samples.cols as usize * samples.rows as usize != samples.rgb.len()
@@ -833,7 +844,7 @@ pub fn recolour(samples: &Samples, previous: &Settings, next: &Settings, cells: 
     let resolved = samples.map.as_deref().filter(|_| next.adaptive).map(|m| m.settings(*next));
     let next = resolved.as_ref().unwrap_or(next);
     let mut out: Vec<_> = samples.tones(next).iter().zip(cells).map(|(&(rgb, yv), cell)| {
-        Cell { ch: cell.ch, color: shaded_color(next, rgb, yv, cell.ch) }
+        Cell { placement: None, ch: cell.ch, color: shaded_color(next, rgb, yv, cell.ch) }
     }).collect();
     composition::balance(samples, next, &mut out);
     Some(out)

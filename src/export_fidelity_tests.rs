@@ -266,11 +266,11 @@ fn patch_tones(img: &RgbaImage, cols: u32, rows: u32, block: u32, ink: u8) -> Ve
 fn even_cell_fields_preview_without_beat_patterns() {
     let cream = [0xf4, 0xf3, 0xe8];
     for (cols, rows) in [(400u32, 300u32), (700, 525)] {
-        let dots = vec![Cell { ch: ascii::STIPPLE_DOT, color: cream }; (cols * rows) as usize];
+        let dots = vec![Cell { placement: None, ch: ascii::STIPPLE_DOT, color: cream }; (cols * rows) as usize];
         let checker: Vec<Cell> = (0..cols * rows)
-            .map(|i| Cell { ch: if (i % cols + i / cols) % 2 == 0 { '█' } else { ' ' }, color: cream })
+            .map(|i| Cell { placement: None, ch: if (i % cols + i / cols) % 2 == 0 { '█' } else { ' ' }, color: cream })
             .collect();
-        let solid = vec![Cell { ch: '█', color: cream }; (cols * rows) as usize];
+        let solid = vec![Cell { placement: None, ch: '█', color: cream }; (cols * rows) as usize];
         // Phone, laptop and 2x widths, shrinking and enlarging the grid.
         for w in [333u32, 517, 790, 1013, 1580, 2390] {
             let h = w * rows / cols;
@@ -301,7 +301,7 @@ fn even_cell_fields_preview_without_beat_patterns() {
 fn solid_glyph_fields_preview_without_seams() {
     let cream = [0xf4, 0xf3, 0xe8];
     let (cols, rows) = (400u32, 150u32);
-    let grid = vec![Cell { ch: '█', color: cream }; (cols * rows) as usize];
+    let grid = vec![Cell { placement: None, ch: '█', color: cream }; (cols * rows) as usize];
     for w in [517u32, 790, 1013, 1580] {
         let h = (w as f32 * rows as f32 / (cols as f32 * ascii::CHAR_ASPECT)).round() as u32;
         let img = preview_pixels(cols, rows, &grid, Mark::Chars, w, h, 8192);
@@ -318,7 +318,7 @@ fn solid_glyph_fields_preview_without_seams() {
 fn unresolvable_dots_preview_as_an_even_tone() {
     let cream = [0xf4, 0xf3, 0xe8];
     let (cols, rows) = (700u32, 525u32);
-    let dots = vec![Cell { ch: ascii::STIPPLE_DOT, color: cream }; (cols * rows) as usize];
+    let dots = vec![Cell { placement: None, ch: ascii::STIPPLE_DOT, color: cream }; (cols * rows) as usize];
     let tone = |v: f32| (v - GROUND.r() as f32) / (cream[0] as f32 - GROUND.r() as f32);
     for w in [517u32, 660, 790, 1013, 1300, 1400] {
         let h = w * rows / cols;

@@ -2574,7 +2574,7 @@ mod glyph_mesh_tests {
     #[test]
     fn stipple_preview_keeps_dot_gutters() {
         let ctx = egui::Context::default();
-        let grid = [Cell { ch: ascii::STIPPLE_DOT, color: [240, 230, 210] }];
+        let grid = [Cell { placement: None, ch: ascii::STIPPLE_DOT, color: [240, 230, 210] }];
         let mut texture = None;
         let frame = ctx.run(egui::RawInput::default(), |ctx| {
             texture = Some(mosaic_texture(ctx, "stipple", 1, 1, &grid, usize::MAX));
@@ -2593,7 +2593,7 @@ mod glyph_mesh_tests {
         let ctx = egui::Context::default();
         install_fonts(&ctx);
         let grid: Vec<Cell> = (0..12)
-            .map(|i| Cell { ch: if i % 3 == 0 { ' ' } else { '█' }, color: [200, 10, 10] })
+            .map(|i| Cell { placement: None, ch: if i % 3 == 0 { ' ' } else { '█' }, color: [200, 10, 10] })
             .collect();
         let mut info = None;
         let _ = ctx.run(egui::RawInput::default(), |ctx| {

@@ -200,6 +200,7 @@ mod tests {
     use super::{Cell, GLYPHS};
 
     const CELL: Cell = Cell {
+        placement: None,
         ch: '(',
         color: [20, 80, 160],
     };

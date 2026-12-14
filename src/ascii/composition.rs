@@ -247,7 +247,7 @@ mod tests {
         for cols in [60, 112] {
             for s in [automatic_style(cols).1, Style::Terminal.settings(cols)] {
                 let color = if s.adaptive { [255; 3] } else { s.duo_paper };
-                let mut row = vec![Cell { ch: ' ', color }; cols as usize];
+                let mut row = vec![Cell { placement: None, ch: ' ', color }; cols as usize];
                 row[1].ch = 'J';
                 let contrast = |cells: &[Cell]| {
                     let image = crate::io::mosaic_rgba(cols, 1, cells, Mark::Chars);
@@ -286,8 +286,8 @@ mod tests {
 
     #[test]
     fn measured_light_keeps_paper_and_highlights_intact() {
-        let bright = Cell { ch: '@', color: [220, 180, 140] };
-        let paper = Cell { ch: ' ', color: [255; 3] };
+        let bright = Cell { placement: None, ch: '@', color: [220, 180, 140] };
+        let paper = Cell { placement: None, ch: ' ', color: [255; 3] };
         let mut cells = [bright, paper, bright];
         let before = crate::io::mosaic_rgba(3, 1, &cells, Mark::Chars);
         let ground = luma(GROUND_RGB.map(f32::from));
@@ -338,6 +338,7 @@ mod tests {
         }
         let mut cells = vec![
             Cell {
+                placement: None,
                 ch: 'M',
                 color: [190; 3]
             };
@@ -356,12 +357,14 @@ mod tests {
             .collect();
         let mut cells = vec![
             Cell {
+                placement: None,
                 ch: 'M',
                 color: [175; 3]
             };
             src.len()
         ];
         cells[0] = Cell {
+            placement: None,
             ch: ' ',
             color: [0; 3],
         };

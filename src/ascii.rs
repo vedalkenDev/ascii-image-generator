@@ -1201,6 +1201,18 @@ fn render_color(web: bool, s: &Settings, rgb: [f32; 3], tone: f32) -> [u8; 3] {
         };
         const INK: f32 = 0.65;
         let mut y = if dots && s.color_kind != ColorKind::Cream { INK } else { full_ink_tone };
+        if s.mark == Mark::Chars && !matches!(s.look, Look::Stipple | Look::Scan | Look::Dither) {
+            // Letters already thin out in shadow. Reach the ink near halfway,
+            // borrowing a little highlight for inks darker than mid-grey.
+            let ink_light = luma(ink.map(f32::from)) / 255.0;
+            let mid = INK + (1.0 - INK) * (0.5 - ink_light).max(0.0);
+            let distance = 2.0 * y - 1.0;
+            y = if y < 0.5 {
+                mid * (1.0 - distance * distance)
+            } else {
+                mid + (1.0 - mid) * distance * distance
+            };
+        }
         let strength = s.filter_strength.clamp(0.0, 1.0);
         match s.color_kind {
             ColorKind::Visor => {
@@ -1568,6 +1580,17 @@ mod tests {
             assert!(cached.iter().any(|cell| cell.ch == STIPPLE_DOT));
             assert!(cached.iter().filter(|cell| cell.ch == STIPPLE_DOT).all(|cell| cell.color == ink));
         }
+    }
+
+    #[test]
+    fn web_letters_keep_cobalt_visible_and_reserve_white_for_highlights() {
+        let s = crate::style::Style::Terminal.settings(16);
+        let cobalt = |tone| palette_swatch(true, &s, ColorKind::Visor, tone);
+        let mid = cobalt(0.5);
+        assert!(luma(mid.map(f32::from)) > 105.0);
+        assert!(mid[1] < mid[2] / 2);
+        assert!(cobalt(0.75)[0] < 128);
+        assert_eq!(cobalt(1.0), [255; 3]);
     }
 
     #[test]

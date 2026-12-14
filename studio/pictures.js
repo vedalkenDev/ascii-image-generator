@@ -70,6 +70,13 @@ export async function picturePixels(blob, frame) {
   const width = frame?.w ?? Math.max(1, Math.round(image.width * scale));
   const height = frame?.h ?? Math.max(1, Math.round(image.height * scale));
   const [x,y,w,h] = frame?.crop ?? [0,0,width,height];
+  // A damaged saved crop must not allocate an oversized canvas or silently
+  // export transparent padding outside the picture.
+  if (![width,height,x,y,w,h].every(Number.isInteger) || width > MAX_SIDE || height > MAX_SIDE ||
+      x < 0 || y < 0 || w < 1 || h < 1 || x + w > width || y + h > height) {
+    image.close();
+    throw Error("Invalid crop. Open this picture and choose Full frame.");
+  }
   const canvas = new OffscreenCanvas(width, height);
   const context = canvas.getContext("2d", {willReadFrequently:true});
   try {

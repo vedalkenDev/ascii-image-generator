@@ -168,7 +168,11 @@ A single image dropped on the canvas opens in the editor. Drop it onto **Add to 
 
 Pick a style or saved look under **Preview as** to see every picture in the Library with it. Click a picture to open it in the editor with that style. Thumbnails use up to 72 columns for built-in styles and 120 for the current look or saved looks. **Cancel** stops the reading, **Retry** takes up the failed and cancelled pictures again, and **Undo** brings back the last removal or **Clear all**.
 
-For a batch, choose **Export multiple**, then click individual pictures or **Select all**. Choose the current look, a built-in style or a saved look in the footer. Selected pictures preview the treatment at its saved column count. Unselected pictures show the original photos. **Export PNGs (.zip)** renders each selected picture at the full recipe column count using the shared size and transparency settings. It leaves your editor image alone. The ZIP limit is 256 MiB. If a file cannot be decoded, deselect it and retry. Cancelling discards the unfinished ZIP. **Exit selection** returns to editing individual pictures.
+For a batch, choose **Export multiple**, then click individual pictures or **Select all**. Choose the current look, a built-in style or a saved look in the footer. Each selected picture keeps its own crop in the preview and the ZIP, even when you apply one look to the whole batch. The preview uses the saved column count. Unselected pictures show the original photos.
+
+Crops stay available while the editor is open. Enable **Remember my last picture and each picture’s edits** in Library to keep them after a reload. To include a full picture again, open it and choose **Crop → Full frame → Apply crop**.
+
+**Export PNGs (.zip)** renders each selected picture at the full recipe column count using the shared size and transparency settings. It leaves your editor image alone. The ZIP limit is 256 MiB. If a file cannot be decoded, deselect it and retry. Cancelling discards the unfinished ZIP. **Exit selection** returns to editing individual pictures.
 
 The Library is saved in this browser and is still there after a reload. Links that were waiting continue. Files that had not been read yet need adding again.
 

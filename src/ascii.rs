@@ -683,6 +683,7 @@ fn tangent([left, right, up, down]: [f32; 4]) -> Option<char> {
 pub fn convert_samples(samples: &Samples, s: &Settings) -> (u32, u32, Vec<Cell>) {
     let map = samples.map.as_deref().filter(|_| s.adaptive);
     let manual_direction = s.directional;
+    let feedback = composition::uses_feedback(samples, s);
     let resolved = map.map(|m| m.settings(*s));
     let s = resolved.as_ref().unwrap_or(s);
     let custom = s.custom_ramp.as_ref().map(|r| r.text().chars().collect::<Vec<_>>());
@@ -771,6 +772,9 @@ pub fn convert_samples(samples: &Samples, s: &Settings) -> (u32, u32, Vec<Cell>)
         rhythm::compose(&mut out, cols, &prepared, glyph_ramp);
     }
     composition::balance(samples, s, &mut out);
+    if let Some(patches) = contours.filter(|_| feedback) {
+        composition::fit_edges(&mut out, cols, patches, &prepared, glyph_ramp, s);
+    }
     (samples.cols, samples.rows, out)
 }
 
@@ -815,6 +819,10 @@ pub fn recolour(samples: &Samples, previous: &Settings, next: &Settings, cells: 
     comparable.gradient = previous.gradient;
     let source_steps = |s: &Settings| s.mark == Mark::Cells && s.shade_cells
         && s.color_kind == ColorKind::Source && s.color && !s.invert;
+    // The final glyph depends on the light its palette actually prints.
+    if composition::uses_feedback(samples, previous) || composition::uses_feedback(samples, next) {
+        return None;
+    }
     if comparable != *previous
         || source_steps(previous) != source_steps(next)
         || samples.cols != sampling_cols(next) || samples.rows == 0

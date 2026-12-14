@@ -1,3 +1,5 @@
+import "./palette.js";
+
 const canvas = document.getElementById("the_canvas_id");
 const editor = document.getElementById("ca-studio");
 const feedback = document.createElement("output");

@@ -184,8 +184,9 @@ struct App {
     picture_gen: u64,
     source: Option<Arc<RgbaImage>>,
     source_name: String,
-    /// The result on screen, which exports write.
+    /// The committed result, which exports write.
     grid: results::Converted,
+    colour_preview: Option<results::Converted>,
     /// Results shown before this one, for switching back.
     recent: results::Recent,
     dirty: bool,
@@ -256,6 +257,7 @@ impl App {
             source: None,
             source_name: String::new(),
             grid: results::Converted::empty(),
+            colour_preview: None,
             recent: results::Recent::new(results::BUDGET),
             dirty: false,
             transient: false,
@@ -330,35 +332,47 @@ impl App {
         }
     }
 
-    /// Shows the result for the current still and settings: the one on
-    /// screen, a recent one, or a fresh conversion.
+    fn convert(&mut self, settings: Settings) -> results::Converted {
+        let img = self.source.as_ref().unwrap();
+        let samples = self.samples.get(self.source_gen, img, &settings, cfg!(target_arch = "wasm32"));
+        let recoloured = (self.grid.source_gen == self.source_gen)
+            .then(|| ascii::recolour(samples, &self.grid.settings, &settings, &self.grid.cells))
+            .flatten();
+        let (cols, rows, cells) = match recoloured {
+            Some(cells) => (samples.cols, samples.rows, cells),
+            None => ascii::convert_samples(samples, &settings),
+        };
+        results::Converted {
+            source_gen: self.source_gen,
+            settings,
+            cols,
+            rows,
+            cells: Arc::new(cells),
+            preview: None,
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn preview_colour(&mut self) {
+        let Some(settings) = panel::web::preview_settings(self.settings) else {
+            self.colour_preview = None;
+            return;
+        };
+        if !self.colour_preview.as_ref().is_some_and(|p| p.is_of(self.source_gen, &settings)) {
+            self.colour_preview = None;
+            self.colour_preview = Some(self.convert(settings));
+        }
+    }
+
     fn rebuild(&mut self) {
         self.dirty = false;
-        let Some(img) = &self.source else { return };
-        if self.grid.is_of(self.source_gen, &self.settings) {
+        if self.source.is_none() || self.grid.is_of(self.source_gen, &self.settings) {
             return;
         }
-        let next = match self.recent.take(self.source_gen, &self.settings) {
-            Some(kept) => kept,
-            None => {
-                let samples = self.samples.get(self.source_gen, img, &self.settings, cfg!(target_arch = "wasm32"));
-                let recoloured = (self.grid.source_gen == self.source_gen)
-                    .then(|| ascii::recolour(samples, &self.grid.settings, &self.settings, &self.grid.cells))
-                    .flatten();
-                let (cols, rows, cells) = match recoloured {
-                    Some(cells) => (samples.cols, samples.rows, cells),
-                    None => ascii::convert_samples(samples, &self.settings),
-                };
-                results::Converted {
-                    source_gen: self.source_gen,
-                    settings: self.settings,
-                    cols,
-                    rows,
-                    cells: Arc::new(cells),
-                    preview: None,
-                }
-            }
-        };
+        let next = self.colour_preview.take()
+            .filter(|p| p.is_of(self.source_gen, &self.settings))
+            .or_else(|| self.recent.take(self.source_gen, &self.settings))
+            .unwrap_or_else(|| self.convert(self.settings));
         let shown = std::mem::replace(&mut self.grid, next);
         if !self.transient && shown.source_gen == self.source_gen {
             self.recent.keep(shown);
@@ -954,6 +968,7 @@ impl eframe::App for App {
                     if self.dirty {
                         self.rebuild();
                     }
+                    self.preview_colour();
                 }
                 self.inspect(ui, fit, avail);
             });
@@ -1533,7 +1548,7 @@ fn style_card(
 fn paint_preview(ui: &egui::Ui, rect: Rect, app: &mut App) {
     use results::Preview;
     ui.painter_at(rect).rect_filled(rect, 0, GROUND);
-    let grid = &mut app.grid;
+    let grid = app.colour_preview.as_mut().unwrap_or(&mut app.grid);
     if grid.cols == 0 || grid.rows == 0 {
         return;
     }

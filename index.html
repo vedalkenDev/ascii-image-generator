@@ -1146,7 +1146,11 @@
       }
       .ca-magnify { display: flex; margin-left: 4px; border-left: 1px solid var(--line); }
       #ca-fit { min-width: 46px; color: var(--cyan); padding: 0 4px; }
-      #ca-original { touch-action: none; user-select: none; -webkit-touch-callout: none; }
+      #ca-original { touch-action: none; }
+      #ca-original, .ca-seg-item:has(input[name=colour]), button[name=gradient] {
+        user-select: none;
+        -webkit-touch-callout: none;
+      }
       #ca-app[data-immersive] .ca-tools { display: none; }
       .ca-options { max-height: min(72dvh, calc(100dvh - 150px)); }
       .ca-options :is(.ca-link, .ca-help, .ca-seg-item, .ca-drawer-head) { font-size: 12px; }

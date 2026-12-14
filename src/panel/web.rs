@@ -83,6 +83,20 @@ fn set_attr(el: &Element, attr: &str, value: &str) {
     }
 }
 
+// Read only the last swatch requested before this frame. No edit is queued.
+pub fn preview_settings(current: super::Settings) -> Option<super::Settings> {
+    let panel = document()?.get_element_by_id("ca-panel")?;
+    let request = panel.get_attribute("data-colour-preview")?;
+    let (name, value) = request.split_once(':')?;
+    let mut next = current;
+    match parse(name, value)? {
+        super::Command::Colour(kind) => next.color_kind = kind,
+        super::Command::Gradient(stops) if current.color_kind == ColorKind::Gradient => next.gradient = stops,
+        _ => return None,
+    }
+    (next != current).then_some(next)
+}
+
 /// Builds the controls and wires their events. Does nothing on a page
 /// without a panel.
 pub fn install(tx: Sender<Job>, ctx: egui::Context) {
@@ -96,6 +110,8 @@ pub fn install(tx: Sender<Job>, ctx: egui::Context) {
     // One set of listeners hears the header's actions and the panel's.
     let root = doc.get_element_by_id("ca-app").unwrap_or_else(|| panel.clone());
 
+    let preview = ctx.clone();
+    listen(&panel, "colour-preview", move |_| preview.request_repaint());
     let repaint = ctx.clone();
     let send = Rc::new(move |name: &str, value: &str| {
         if let Some(command) = parse(name, value) {

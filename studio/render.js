@@ -63,7 +63,7 @@ export function encodeGifFrame(width,height,pixels,first,last) {
 
 export async function printPixels(data,w,h,recipe,layout,side,engine) {
   if (layout.effect==="Editor") {
-    const png = engine.studio_render(data,w,h,recipe,side);
+    const png = engine.studio_render(data,w,h,recipe,side,layout.rowShifts);
     return createImageBitmap(new Blob([png],{type:"image/png"}));
   }
   const raw = new OffscreenCanvas(w,h);
@@ -141,6 +141,19 @@ export async function printPixels(data,w,h,recipe,layout,side,engine) {
       }
     }
     ctx.putImageData(image,0,0);
+  }
+  // Print treatments draw their own marks, so move the same bands after printing.
+  const shifts=layout.rowShifts;
+  if (shifts) {
+    const print=c.transferToImageBitmap();
+    for (let i=0;i<shifts.length;i++) {
+      const y=Math.round(i*H/shifts.length), height=Math.round((i+1)*H/shifts.length)-y;
+      if (!height) continue;
+      const x=(Math.round(shifts[i]*W)+W)%W;
+      ctx.drawImage(print,0,y,W,height,x,y,W,height);
+      if (x) ctx.drawImage(print,0,y,W,height,x-W,y,W,height);
+    }
+    print.close();
   }
   return c.transferToImageBitmap();
 }

@@ -4,12 +4,25 @@ import {compose} from "./print.js";
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 const fps=10, frameCount=3*fps, frameMs=1000/fps;
+// Opposing strips lock into place from the centre out, then unwind across the loop seam.
+function reconstruct(phase) {
+  const progress=Math.min(phase/14,(frameCount-1-phase)/7,1);
+  if (progress===1) return;
+  return Float32Array.from({length:48},(_,i)=>{
+    const distance=Math.abs((i+.5)/48*2-1);
+    const t=Math.max(0,Math.min(1,(progress-.55*distance)/.45));
+    const travel=.15+.32*((i*17)%31)/31;
+    return (i%2 ? -travel : travel)*(1-t*t*(3-2*t));
+  });
+}
+const sourceOnly={name:"Source only",help:"Only movement from a video or camera plays."};
 const movements = [
   {name:"Exposure wave",help:"A band of light travels down the image.",
     offset:(y,h,angle)=>46*Math.sin(y/h*2*Math.PI-angle)},
   {name:"Print flicker",help:"Brightness and grain flicker like an old print.",
     offset:(y,h,angle)=>14*Math.sin(angle*5)+10*Math.sin(y*.83+angle*7)},
-  {name:"Source only",help:"Only movement from a video or camera plays."}
+  {name:"Reconstruct",help:"Rows slide into place from the centre out.",shifts:reconstruct},
+  sourceOnly
 ];
 export function motion({panel,canvas,project,report,download,action,guard}) {
   const preview = document.createElement("canvas");
@@ -88,7 +101,7 @@ export function motion({panel,canvas,project,report,download,action,guard}) {
     stop();
     release();
     input.value="";
-    if (!mode.offset) choose(movements[0]);
+    if (mode===sourceOnly) choose(movements[0]);
     report("Still selected. Camera off.");
   }
   function hidden() {
@@ -116,7 +129,7 @@ export function motion({panel,canvas,project,report,download,action,guard}) {
       throw error;
     }
     if (token!==id) return;
-    choose(movements[2]);
+    choose(sourceOnly);
     await run("Play");
   },live);
   input.onchange = guard(async()=>{
@@ -126,7 +139,7 @@ export function motion({panel,canvas,project,report,download,action,guard}) {
     const id=token;
     url=URL.createObjectURL(file);
     video.src=url;
-    choose(movements[2]);
+    choose(sourceOnly);
     try {
       await video.play();
       if (token!==id) return;
@@ -170,6 +183,7 @@ export function motion({panel,canvas,project,report,download,action,guard}) {
     const {width:w,height:h}=source;
     const data=source.getContext("2d").getImageData(0,0,w,h).data;
     const layout={...settings.layout};
+    if (movement.shifts) layout.rowShifts=movement.shifts(phase);
     if (movement.offset) {
       layout.seed+=phase;
       for(let y=0;y<h;y++) {
@@ -205,7 +219,7 @@ export function motion({panel,canvas,project,report,download,action,guard}) {
           const n=reduced.matches ? 0 : Math.floor(performance.now()/frameMs);
           for (const [i,movement] of movements.entries()) {
             if (disposed || exporting) break;
-            if (changed || movement.offset || live)
+            if (changed || movement!==sourceOnly || live)
               await draw(small,tiles[i],movement,n,project,160,()=>!disposed);
           }
           if (!exporting) previous=key;

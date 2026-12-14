@@ -212,6 +212,7 @@ async function test(browser) {
   await click("Effects"); await click("Teletext");
   await p.waitForSelector('#stage canvas[data-process="Teletext"]');
   await click("Motion");
+  await click("Reconstruct");
   for(const format of ["GIF","WebM","MP4"]) {
     const control=p.getByRole("button",{name:format,exact:true});
     if (!await control.count()) continue;
@@ -229,6 +230,20 @@ async function test(browser) {
         if (decoder.tracks.selectedTrack.frameCount!==30 || image.duration!==100000)
           throw Error("Expected 30 GIF frames at 10 fps");
         image.close();
+        const canvas=document.createElement("canvas");
+        [canvas.width,canvas.height]=result;
+        const ctx=canvas.getContext("2d",{willReadFrequently:true});
+        async function fingerprint(frameIndex) {
+          const {image}=await decoder.decode({frameIndex});
+          ctx.drawImage(image,0,0);
+          image.close();
+          const pixels=ctx.getImageData(0,0,...result).data;
+          return String(new Uint8Array(await crypto.subtle.digest("SHA-256",pixels)));
+        }
+        const start=await fingerprint(0), middle=await fingerprint(7), settled=await fingerprint(14);
+        if (start===middle || middle===settled || start===settled) throw Error("Reconstruct did not assemble");
+        if (settled!==await fingerprint(22)) throw Error("Reconstruct lost its hold");
+        if (start!==await fingerprint(29)) throw Error("Reconstruct jumped at the seam");
         decoder.close();
         return result;
       }

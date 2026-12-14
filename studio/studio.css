@@ -466,8 +466,8 @@
 #motion-tools #transport button { background:var(--amber); color:var(--stage); font-weight:600; min-width:88px; }
 #motion-tools section { border-top:1px solid var(--line); padding-top:8px; margin-top:8px; }
 #motion-tools h3 { font-size:13px; margin:0; overflow-wrap:anywhere; }
-#movements { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; }
-#studio #movements button { font-size:12px; padding:4px; line-height:1.3; }
+#movements { display:grid; grid-template-columns:1fr .85fr 1.35fr .85fr; gap:4px; }
+#studio #movements button { min-width:0; white-space:normal; font-size:12px; padding:4px 1px; line-height:1.3; }
 #movements canvas { width:100%; height:56px; min-height:0; object-fit:contain; background:var(--stage); margin-bottom:5px; }
 #motion-tools #live { margin-top:8px; }
 #studio #motion-tools p { margin:6px 0; font-size:12px; line-height:1.4; }

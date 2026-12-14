@@ -109,6 +109,7 @@ pub fn studio_render(
     h: u32,
     recipe: &str,
     size: u32,
+    row_shifts: Option<Vec<f32>>,
 ) -> Result<Vec<u8>, JsValue> {
     let (_, mut s) = parse(recipe)?;
     let img = pixels(data, w, h)?;
@@ -120,6 +121,7 @@ pub fn studio_render(
         s,
         size.clamp(128, *panel::SIDES.last().unwrap()).into(),
         false,
+        row_shifts.as_deref().unwrap_or_default(),
     )
 }
 
@@ -143,7 +145,7 @@ pub fn studio_export(
         _ => return Err("Invalid export size".into()),
     };
     let (_, settings) = parse(recipe)?;
-    render_png(pixels(data, w, h)?, settings, size, transparent)
+    render_png(pixels(data, w, h)?, settings, size, transparent, &[])
 }
 
 fn render_png(
@@ -151,9 +153,17 @@ fn render_png(
     s: Settings,
     size: io::ExportSize,
     transparent: bool,
+    row_shifts: &[f32],
 ) -> Result<Vec<u8>, JsValue> {
     let samples = ascii::sample_image(&img, &s);
-    let (cols, rows, cells) = ascii::convert_samples(&samples, &s);
+    let (cols, rows, mut cells) = ascii::convert_samples(&samples, &s);
+    if !row_shifts.is_empty() {
+        for (y, row) in cells.chunks_exact_mut(cols as usize).enumerate() {
+            let band = (2 * y + 1) * row_shifts.len() / (2 * rows as usize);
+            let shift = (row_shifts[band] * cols as f32).round() as i32;
+            row.rotate_right(shift.rem_euclid(cols as i32) as usize);
+        }
+    }
     io::encode_at(
         io::ExportKind::Png,
         cols,

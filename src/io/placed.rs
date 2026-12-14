@@ -19,7 +19,7 @@ fn center(p: Placement, origin: (u32, u32), cell: (u32, u32)) -> (f32, f32) {
 }
 
 pub(super) fn stroke(height: u32) -> f32 {
-    height as f32 * 0.052
+    height as f32 * 0.042
 }
 
 // A block already fills its box. Letters need room for the font's bearings.
@@ -28,7 +28,7 @@ fn scale(ch: char, span: u8) -> (f32, f32) {
     if ch == '█' {
         (s, s)
     } else {
-        (s * 1.10, s * 1.30)
+        (s * 1.04, s * 1.51)
     }
 }
 

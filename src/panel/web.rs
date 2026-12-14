@@ -14,7 +14,7 @@ use wasm_bindgen::JsCast;
 use web_sys::{Document, Element, Event, HtmlElement, HtmlInputElement};
 
 use super::{
-    dial_step, escape, format_note, format_short, head_markup, panel_markup, parse, Feedback, Readiness, Tune, View,
+    dial_step, escape, format_note, format_short, head_markup, panel_markup, parse, Dial, Feedback, Readiness, Tune, View,
     EDGE, FOCUS, STOPS, TUNES,
 };
 use crate::ascii::{ColorKind, Dither, GlyphRamp, COLUMNS};
@@ -530,7 +530,8 @@ fn write(doc: &Document, old: Option<&View>, view: &View, edited: &[String]) {
     for item in TUNES.into_iter().chain([EDGE]).chain(FOCUS.map(Tune::Dial)) {
         let key = item.key();
         if let Some(block) = doc.query_selector(&format!("[data-tune=\"{key}\"]")).ok().flatten() {
-            set_flag(&block, "hidden", !view.adjust.offers(item));
+            let point_only = matches!(item, Tune::Dial(Dial::FocusX | Dial::FocusY));
+            set_flag(&block, "hidden", !view.adjust.offers(item) || (point_only && view.settings.focus.brush.is_some()));
         }
         let value = item.value(&view.settings);
         let changed = old.is_none_or(|o| item.value(&o.settings) != value) || look_changed;
@@ -571,7 +572,8 @@ fn write(doc: &Document, old: Option<&View>, view: &View, edited: &[String]) {
         }
     }
     if let Some(el) = by_id("ca-focus-state") {
-        set_text(&el, if view.settings.focus.strength > 0.0 { " · On" } else { "" });
+        let focus = &view.settings.focus;
+        set_text(&el, if focus.strength == 0.0 { "" } else if focus.brush.is_some() { " · Painted" } else { " · On" });
     }
     if let Some(el) = by_id("ca-advanced-changed") {
         let text = match view.advanced_changed {

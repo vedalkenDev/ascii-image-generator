@@ -2,11 +2,20 @@
 //! from a known style and validate every value before changing the artwork.
 use super::*;
 
+pub(super) fn brush(text: &str) -> Option<Brush> {
+    if text.len() != 1024 || !text.bytes().all(|b| b.is_ascii_hexdigit()) { return None; }
+    let mut mask = [0; 512];
+    for (i, byte) in mask.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&text[i * 2..i * 2 + 2], 16).ok()?;
+    }
+    (mask != [0; 512]).then_some(Brush(mask))
+}
+
 pub fn encode(style: Style, mut s: Settings) -> String {
     let extended = s.directional || s.custom_ramp.is_some() || s.edge != 0.0 || s.dither != Dither::Default
         || s.color_kind == ColorKind::Gradient || s.gradient != Settings::default().gradient;
     let focused = s.focus != Default::default();
-    let version = if focused { "v3" } else if extended { "v2" } else { "v1" };
+    let version = if s.focus.brush.is_some() { "v4" } else if focused { "v3" } else if extended { "v2" } else { "v1" };
     let mut fields = vec![
         version.to_owned(),
         style.slug().to_owned(),
@@ -41,13 +50,17 @@ pub fn encode(style: Style, mut s: Settings) -> String {
             fields.push(format!("{}={}", dial.key(), dial.value(&mut s)));
         }
     }
+    if let Some(brush) = s.focus.brush {
+        let mask: String = brush.0.iter().map(|b| format!("{b:02x}")).collect();
+        fields.push(format!("brush={mask}"));
+    }
     fields.join("|")
 }
 
 pub fn decode(style: Style, text: &str) -> Option<Settings> {
     let mut fields = text.split('|');
     let version = fields.next()?;
-    if !matches!(version, "v1" | "v2" | "v3") || fields.next()? != style.slug() {
+    if !matches!(version, "v1" | "v2" | "v3" | "v4") || fields.next()? != style.slug() {
         return None;
     }
     let cols = fields.next()?.parse().ok()?;
@@ -115,7 +128,7 @@ pub fn decode(style: Style, text: &str) -> Option<Settings> {
         for (key, stop) in STOPS.into_iter().zip(&mut s.gradient) {
             *stop = parse_hex(read(key)?)?;
         }
-        if version == "v3" {
+        if matches!(version, "v3" | "v4") {
             for dial in FOCUS {
                 let value = read(dial.key())?.parse().ok()?;
                 if !dial.range(s.look).contains(&value) {
@@ -123,6 +136,9 @@ pub fn decode(style: Style, text: &str) -> Option<Settings> {
                 }
                 *dial.value(&mut s) = value;
             }
+        }
+        if version == "v4" {
+            s.focus.brush = Some(brush(read("brush")?)?);
         }
     }
     fields.next().is_none().then_some(s)

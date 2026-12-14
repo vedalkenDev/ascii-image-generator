@@ -245,8 +245,51 @@ impl Look {
     }
 }
 
+/// Row-major stroke centres on the cropped image, low bit first in each byte.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Brush(pub [u8; 512]);
+
+impl Brush {
+    // Minimise along each axis once per tone pass. The two spacings differ
+    // because a square mask covers the entire rectangular artwork.
+    fn distances(&self, width: f32, height: f32) -> Vec<f32> {
+        let mut distances = vec![f32::INFINITY; 64 * 64];
+        for (y, row) in self.0.chunks_exact(8).enumerate() {
+            if row == [0; 8] { continue; }
+            let mut horizontal = [f32::INFINITY; 64];
+            for bit in 0..64 {
+                if row[bit / 8] & (1 << (bit % 8)) == 0 { continue; }
+                for (x, dx) in horizontal.iter_mut().enumerate() {
+                    *dx = dx.min((x.abs_diff(bit) as f32 * width / 64.0).powi(2));
+                }
+            }
+            for (i, line) in distances.chunks_exact_mut(64).enumerate() {
+                let dy2 = (i.abs_diff(y) as f32 * height / 64.0).powi(2);
+                for (d, dx2) in line.iter_mut().zip(&horizontal) {
+                    *d = d.min(dx2 + dy2);
+                }
+            }
+        }
+        for d in &mut distances { *d = d.sqrt(); }
+        distances
+    }
+
+    fn distance_at(map: &[f32], u: f32, v: f32) -> f32 {
+        let x = (u * 64.0 - 0.5).clamp(0.0, 63.0);
+        let y = (v * 64.0 - 0.5).clamp(0.0, 63.0);
+        let line = |row: usize| {
+            let a = map[row * 64 + x.floor() as usize];
+            let b = map[row * 64 + x.ceil() as usize];
+            a + (b - a) * x.fract()
+        };
+        let a = line(y.floor() as usize);
+        a + (line(y.ceil() as usize) - a) * y.fract()
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub struct Focus {
+    pub brush: Option<Brush>,
     pub strength: f32,
     pub x: f32,
     pub y: f32,
@@ -256,7 +299,7 @@ pub struct Focus {
 
 impl Default for Focus {
     fn default() -> Self {
-        Self { strength: 0.0, x: 0.5, y: 0.5, radius: 0.3 }
+        Self { brush: None, strength: 0.0, x: 0.5, y: 0.5, radius: 0.3 }
     }
 }
 
@@ -412,9 +455,10 @@ impl Samples {
 // Filter before glyph placement so colours, contours and marks agree. Keep
 // just three horizontally filtered rows for the vertical pass.
 fn soften_background(tones: &mut [Tone], cols: usize, s: &Settings) {
-    let focus = s.focus;
+    let focus = &s.focus;
     let rows = tones.len() / cols;
     let height = rows as f32 / s.mark.aspect();
+    let brush = focus.brush.as_ref().map(|b| b.distances(cols as f32, height));
     let radius = focus.radius * height.min(cols as f32);
     let horizontal = |line: &mut [[f32; 3]], row: &[Tone]| {
         for (x, out) in line.iter_mut().enumerate() {
@@ -431,8 +475,13 @@ fn soften_background(tones: &mut [Tone], cols: usize, s: &Settings) {
         horizontal(&mut lines[2], &tones[next..next + cols]);
         let dy = (y as f32 + 0.5) / s.mark.aspect() - focus.y * height;
         for x in 0..cols {
-            let dx = x as f32 + 0.5 - focus.x * cols as f32;
-            let t = ((dx * dx + dy * dy).sqrt() / radius - 0.5).clamp(0.0, 1.0);
+            let distance = if let Some(map) = &brush {
+                Brush::distance_at(map, (x as f32 + 0.5) / cols as f32, (y as f32 + 0.5) / rows as f32)
+            } else {
+                let dx = x as f32 + 0.5 - focus.x * cols as f32;
+                (dx * dx + dy * dy).sqrt()
+            };
+            let t = (distance / radius - 0.5).clamp(0.0, 1.0);
             if t == 0.0 { continue; }
             let amount = focus.strength * t * t * (3.0 - 2.0 * t);
             let (rgb, tone) = &mut tones[y * cols + x];
@@ -1111,6 +1160,33 @@ mod tests {
         let moved = convert_samples(&grid, &s).2;
         assert_same_cells(&original[centre + 18..=centre + 19], &moved[centre + 18..=centre + 19]);
         assert_eq!(moved[centre].color, moved[centre+1].color);
+        s.focus.strength = 0.0;
+        assert_same_cells(&original, &convert_samples(&grid, &s).2);
+    }
+
+    #[test]
+    fn painted_focus_preserves_two_subjects_and_softens_the_gap() {
+        let grid = Samples::new(64, 64, (0..4096).map(|i| [(i % 2) as f32; 3]).collect());
+        let mut s = crate::style::Style::Colour.settings(64);
+        s.auto_levels = false;
+        s.shade_cells = false;
+        let original = convert_samples(&grid, &s).2;
+        let mut brush = Brush([0; 512]);
+        for y in 16..48 {
+            brush.0[y * 8 + 1] = 1;
+            brush.0[y * 8 + 7] = 1;
+        }
+        s.focus.brush = Some(brush);
+        s.focus.radius = 0.125;
+        s.focus.strength = 1.0;
+        let painted = convert_samples(&grid, &s).2;
+        for x in [8, 56] {
+            let i = 32 * 64 + x;
+            assert_same_cells(&original[i..i + 2], &painted[i..i + 2]);
+        }
+        let red = |x: usize| painted[32 * 64 + x].color[0];
+        assert!(red(8) < red(16) && red(16) < red(32));
+        assert_eq!(red(32), red(33));
         s.focus.strength = 0.0;
         assert_same_cells(&original, &convert_samples(&grid, &s).2);
     }

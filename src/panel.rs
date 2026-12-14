@@ -9,7 +9,7 @@ use std::ops::RangeInclusive;
 
 pub mod recipe;
 
-use crate::ascii::{ColorKind, Dither, GlyphRamp, Look, Mark, Settings, COLUMNS};
+use crate::ascii::{Brush, ColorKind, Dither, GlyphRamp, Look, Mark, Settings, COLUMNS};
 use crate::io::{self, ExportKind};
 use crate::style::Style;
 use crate::{App, COLOURS};
@@ -216,7 +216,7 @@ impl Dial {
     /// A line under the control saying what it does, where the name alone does not.
     pub fn help(self, look: Look) -> Option<&'static str> {
         match self {
-            Self::Focus => Some("Keep detail around a point and soften the background. Zero turns focus off."),
+            Self::Focus => Some("Keep detail near a point or painted strokes and soften the background. Zero turns focus off."),
             Self::FocusRadius | Self::FocusX | Self::FocusY => None,
             Self::Edge => Some("Use nearby tones to separate marks along edges. Zero keeps the original placement."),
             Self::Grain | Self::Brightness | Self::Contrast => None,
@@ -508,6 +508,7 @@ pub enum Command {
     AutoDetail,
     Dial(Dial, f32),
     PlaceFocus { x: f32, y: f32 },
+    PaintFocus(Option<Brush>),
     Switch(Switch, bool),
     Duo(Duo, [u8; 3]),
     ShowAdvanced(bool),
@@ -633,9 +634,19 @@ impl App {
             }
             Command::PlaceFocus { x, y } => {
                 let focus = &mut self.settings.focus;
+                focus.brush = None;
                 focus.x = x;
                 focus.y = y;
                 if focus.strength == 0.0 { focus.strength = 0.5; }
+            }
+            Command::PaintFocus(brush) => {
+                let focus = &mut self.settings.focus;
+                focus.brush = brush;
+                if brush.is_none() {
+                    focus.strength = 0.0;
+                } else if focus.strength == 0.0 {
+                    focus.strength = 0.5;
+                }
             }
             Command::Dial(dial, v) if offers(&self.settings, Tune::Dial(dial)) && v.is_finite() => {
                 let range = dial.range(self.settings.look);
@@ -930,6 +941,7 @@ pub fn parse(name: &str, value: &str) -> Option<Command> {
     };
     let command = match name {
         "original" => Command::Original(flag()?),
+        "paint-focus" => Command::PaintFocus(if value.is_empty() { None } else { Some(recipe::brush(value)?) }),
         "place-focus" => {
             let (x, y) = value.split_once(',')?;
             let coordinate = |s: &str| s.parse::<f32>().ok().filter(|v| (0.0..=1.0).contains(v));
@@ -1241,6 +1253,7 @@ pub fn panel_markup() -> String {
          <button name=\"zoom\" value=\"in\" aria-label=\"Zoom in\">+</button>\
          </div></div>\
          <input type=\"hidden\" name=\"gesture\" id=\"ca-gesture\">\
+         <input type=\"hidden\" name=\"paint-focus\" id=\"ca-paint-focus\">\
          <input type=\"hidden\" name=\"place-focus\" id=\"ca-place-focus\">\
          <input type=\"hidden\" name=\"inspect\" id=\"ca-inspect\">\
          <input type=\"hidden\" name=\"original\" id=\"ca-source\">\
@@ -1274,7 +1287,8 @@ pub fn panel_markup() -> String {
              </div></details>\
            {knob}{edge}\
            <details class=\"ca-advanced\" id=\"ca-focus-controls\"><summary>Focus<span id=\"ca-focus-state\"></span></summary>\
-             <div><button type=\"button\" class=\"ca-link\" id=\"ca-pick-focus\" aria-haspopup=\"dialog\">Pick on image</button>{focus}</div></details>\
+             <div><button type=\"button\" class=\"ca-link\" id=\"ca-pick-focus\" aria-haspopup=\"dialog\">Pick on image</button> \
+             <button type=\"button\" class=\"ca-link\" id=\"ca-brush-focus\" aria-haspopup=\"dialog\">Paint focus</button>{focus}</div></details>\
            <h3>Colour</h3>\
            <fieldset class=\"ca-group\"><legend>Palette</legend>\
              <div class=\"ca-seg ca-wrap\">{colours}</div></fieldset>\
@@ -1368,6 +1382,37 @@ mod tests {
     }
 
     #[test]
+    fn each_painted_stroke_and_clear_is_one_edit() {
+        let (mut app, ctx) = loaded();
+        let base = app.settings;
+        let first = format!("01{}", "00".repeat(511));
+        let second = format!("01{}80", "00".repeat(510));
+        post(&mut app, &ctx, "paint-focus", &first);
+        let one = app.settings;
+        assert_eq!(one.focus.strength, 0.5);
+        post(&mut app, &ctx, "paint-focus", &second);
+        let two = app.settings;
+        assert!(one != two);
+        let saved = recipe::encode(app.style, two);
+        assert!(recipe::decode(app.style, &saved) == Some(two));
+        for bad in ["00".repeat(512), "gg".repeat(512), first[..1022].to_owned(), first.repeat(2)] {
+            assert!(parse("paint-focus", &bad).is_none());
+            assert!(recipe::decode(app.style, &saved.replace(&second, &bad)).is_none());
+        }
+        post(&mut app, &ctx, "paint-focus", "");
+        assert!(app.settings == base);
+        for expected in [two, one, base] {
+            post(&mut app, &ctx, "undo", "");
+            assert!(app.settings == expected);
+        }
+        post(&mut app, &ctx, "redo", "");
+        assert!(app.settings == one);
+        post(&mut app, &ctx, "place-focus", "0.3,0.6");
+        assert!(app.settings.focus.brush.is_none());
+        assert!(recipe::encode(app.style, app.settings).starts_with("v3|"));
+    }
+
+    #[test]
     fn placing_focus_is_one_edit() {
         let (mut app, ctx) = loaded();
         let base = app.settings;
@@ -1392,7 +1437,7 @@ mod tests {
             post(&mut app, &ctx, key, value);
         }
         let focused = app.settings;
-        assert!(focused.focus == crate::ascii::Focus { x: 0.8, y: 0.1, radius: 0.2, strength: 0.75 });
+        assert!(focused.focus == crate::ascii::Focus { brush: None, x: 0.8, y: 0.1, radius: 0.2, strength: 0.75 });
         let recipe = recipe::encode(app.style, focused);
         assert!(recipe::decode(app.style, &recipe) == Some(focused));
         for (field, bad) in [("focus=0.75", "focus=NaN"), ("focus-radius=0.2", "focus-radius=0"),

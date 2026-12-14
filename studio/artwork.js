@@ -143,12 +143,6 @@ for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
 window.addEventListener("blur", () => fingers.clear());
 document.addEventListener("visibilitychange", () => fingers.clear());
 
-// Both placement tools need the live artwork, which Studio covers.
-new MutationObserver(() => {
-  const button = document.getElementById("ca-brush-focus");
-  if (button) button.hidden = canvas.inert;
-}).observe(canvas, {attributes:true, attributeFilter:["inert"]});
-
 // A modal layer keeps placement separate from hold, drag, pinch and wheel.
 document.addEventListener("click", event => {
   const paint = event.target.id === "ca-brush-focus";

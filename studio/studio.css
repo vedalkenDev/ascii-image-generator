@@ -554,7 +554,7 @@
   #inbox-selected { margin-right:auto; }
 }
 
-.ca-work:has(#the_canvas_id[inert]) #ca-pick-focus { display:none; }
+.ca-work:has(#the_canvas_id[inert]) :is(#ca-pick-focus,#ca-brush-focus) { display:none; }
 #ca-focus-picker {
   position:fixed;
   inset:0;
@@ -591,6 +591,12 @@
   color:var(--stage);
   border:0;
 }
+#ca-focus-picker button[type=button] {
+  background:transparent;
+  color:var(--cream);
+  border:1px solid var(--line);
+}
+#ca-focus-picker button:disabled { color:var(--dim); }
 .ca-focus-area {
   position:absolute;
   cursor:crosshair;

@@ -272,6 +272,7 @@ pub fn show_history(app: &App) {
     let Some(strip) = document().and_then(|doc| doc.get_element_by_id("history-strip")) else { return };
     let mut html = String::new();
     let current = app.history_position();
+    let mut previous = None;
     for (i, (style, settings, crop)) in app.history_entries().enumerate() {
         let state = match i.cmp(&current) {
             std::cmp::Ordering::Less => "Undo",
@@ -279,13 +280,39 @@ pub fn show_history(app: &App) {
             std::cmp::Ordering::Greater => "Redo",
         };
         let rect = crop.map(|c| format!("{},{},{},{}", c.x, c.y, c.w, c.h)).unwrap_or_default();
+        // Similar thumbnails need a caption that distinguishes nearby edits.
+        let caption = match previous {
+            Some((_, _, old_crop)) if crop != old_crop =>
+                if crop.is_some() { "Crop" } else { "Full frame" }.to_owned(),
+            Some((old_style, old, _)) if old_style == style => history_change(old, settings),
+            _ => style.name().to_owned(),
+        };
+        previous = Some((style, settings, crop));
         write!(html, "<button type=\"button\" name=\"history-jump\" value=\"{},{}\" \
             aria-current=\"{}\" data-recipe=\"{}\" data-crop=\"{}\">\
-            <img alt=\"\"><strong>{} · {}</strong><span>{}{}</span></button>",
+            <img alt=\"\"><strong>{} · {}</strong><span>{}</span></button>",
             app.picture_gen, i, i == current, escape(&super::recipe::encode(style, settings)),
-            rect, i + 1, state, escape(style.name()), if crop.is_some() { " · Crop" } else { "" }).unwrap();
+            rect, i + 1, state, escape(&caption)).unwrap();
     }
     strip.set_inner_html(&html);
+}
+
+fn history_change(old: super::Settings, next: super::Settings) -> String {
+    if old.cols != next.cols { return format!("{} columns", next.cols); }
+    if old.focus.brush != next.focus.brush {
+        return if next.focus.brush.is_some() { "Paint focus" } else { "Clear brush" }.to_owned();
+    }
+    if old.focus != next.focus { return "Focus".to_owned(); }
+    if old.color_kind != next.color_kind { return next.color_kind.name().to_owned(); }
+    if old == next { return "Layout".to_owned(); }
+    for tune in TUNES {
+        if let Tune::Dial(dial) = tune {
+            if tune.value(&old) != tune.value(&next) {
+                return format!("{} {}", dial.label(next.look), tune.value(&next));
+            }
+        }
+    }
+    "Adjust".to_owned()
 }
 
 /// Writes the app's current state into the page when it changed.

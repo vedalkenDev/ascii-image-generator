@@ -24,7 +24,7 @@ export function shareLook(recipe) {
   const payload = fragment(recipe);
   const link = location.origin + location.pathname + payload;
   const dialog = open("Share look", `
-    <p>Only editor settings are shared. Your picture, look name and print layout stay here.</p>
+    <p>This shares your editor settings${recipe.includes("|brush=") ? ", including the Focus brush pattern" : ""}. Your picture, crop, look name and print layout stay here.</p>
     <input aria-label="Look link" readonly>
     <div><button id="ca-copy-look">Copy link</button>
       <a download="look.cosmic-look">Download look file</a></div>`);

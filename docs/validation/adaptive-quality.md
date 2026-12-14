@@ -15,6 +15,29 @@ The runner calls the web build's PNG renderer with one adaptive recipe at 112 co
 
 The scorer checks input equality and matching dimensions. It averages pixels at widths of 32 and 96 pixels to approximate viewing the artwork at two distances. Tone is the correlation of luminance after subtracting the mean. Edge is cosine similarity of the horizontal and vertical gradient fields. Higher scores mean closer agreement on that measurement. Both can miss changes in overall brightness, colour and recognisability. Review the largest regressions individually.
 
+## Review ten full-size pairs in chat
+
+After running the two benchmarks, set `BASE_REV` and `NEW_REV` to distinct identifiers for the exact builds. Choose a fresh directory for each reviewer and round. This workflow needs only Node and the two benchmark folders. Skip the HTML preparation steps above.
+
+```sh
+ROUND="$REPORT/round-1"
+node scripts/quality-curate.mjs prepare "$REPORT/before" "$REPORT/after" "$ROUND" "$BASE_REV" "$NEW_REV"
+```
+
+Portrait 001 comes first so the reviewer can revisit a previous preference with fresh eyes. The remaining cases appear in random order. They cover bird flight (043), architecture (009, 011), dark scenes (021, 033), fine patterns (014, 023), a graphic (024) and sign lettering (045). Each pair gets an independent random A/B assignment.
+
+Show one pair at a time. Embed both original PNGs directly in chat using absolute paths, labelled **A** and **B**, starting with `01-A.png` and `01-B.png`. Let the reviewer open either at full resolution. Keep the mapping, ratings, earlier preferences and automated scores private until the round ends. Ask for A, B or tie and wait for an explicit choice. Never carry a vote forward from an earlier comparison.
+
+Set `PAIR` to the two-digit pair number (01 through 10) and `CHOICE` to the response (`A`, `B` or `tie`). Record each answer before showing the next pair.
+
+```sh
+node scripts/quality-curate.mjs vote "$ROUND" "$PAIR" "$CHOICE"
+```
+
+The default criterion is `overall`. Append `silhouette`, `tone`, `texture` or `recognisability` if the reviewer names that reason. The original PNG view uses the existing `fit` category. The first vote creates `ratings.json`. To resume, reuse the same directory and continue with the next unanswered pair. Preparation refuses to overwrite a round.
+
+The private `mapping.json` stores the build IDs, assignments and session ID. The report ID depends on the ordered build IDs, manifest hashes, source PNGs and renders. Prepare a new round whenever a build or input changes. To tally the answers collected so far, run `node scripts/quality-votes.mjs "$ROUND/ratings.json"`.
+
 ## Collect blind ratings offline
 
 Record the report ID with the ordered before and after build revisions and render settings. Use a fresh ID whenever either build or the inputs change. The ID identifies the comparison by convention. The review page cannot verify build contents. Give each reviewer the same copy of the page and both render folders. Keep the revision record and scores separate until voting ends.

@@ -26,7 +26,9 @@ async function check(page, mobile) {
   const png = await page.evaluate(() => {
     const canvas = document.createElement("canvas");
     canvas.width = canvas.height = 128;
-    canvas.getContext("2d").fillRect(0, 0, 128, 128);
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "white";
+    ctx.fillRect(0, 0, 128, 128);
     return canvas.toDataURL().split(",")[1];
   });
   await page.setInputFiles("#still-input", {name:"square.png", mimeType:"image/png", buffer:Buffer.from(png, "base64")});
@@ -35,16 +37,30 @@ async function check(page, mobile) {
   await page.press("#ca-columns-number", "Enter");
   await page.waitForFunction(() => document.querySelector("#ca-studio").dataset.recipe.includes("|80|"));
   const original = await recipe();
+  // Measure the rendered square independently of the picker and device scale.
+  const screenshot = await page.screenshot({scale:"css"});
+  const rendered = await page.evaluate(async data => {
+    const image = await createImageBitmap(await (await fetch("data:image/png;base64,"+data)).blob());
+    const ctx = new OffscreenCanvas(image.width, image.height).getContext("2d");
+    ctx.drawImage(image, 0, 0);
+    image.close();
+    const box = document.querySelector("#the_canvas_id").getBoundingClientRect();
+    const y = Math.floor(box.y + box.height / 2);
+    const row = ctx.getImageData(0,y,innerWidth,1).data;
+    const lit = [...Array(innerWidth).keys()].filter(x => row[x*4] > 150);
+    return {left:lit[0], width:lit.at(-1)-lit[0]+1};
+  }, screenshot.toString("base64"));
+  assert(rendered.width > 0);
   await pick();
   await activate("#ca-focus-picker button");
   await area.waitFor({state:"hidden"});
   await applied(original);
   await pick();
   // The phone drawer temporarily shrinks the stage. Wait for the square to fit again.
-  await page.waitForFunction(mobile => {
+  await page.waitForFunction(rendered => {
     const r = document.querySelector(".ca-focus-area").getBoundingClientRect();
-    return Math.abs(r.width - r.height) < 2 && r.width > (mobile ? 340 : 400);
-  }, mobile);
+    return Math.abs(r.width - r.height) < 2 && Math.abs(r.width-rendered.width) < 2 && Math.abs(r.x-rendered.left) < 2;
+  }, rendered);
   const fit = await area.boundingBox();
   const cx = fit.x + fit.width / 2, cy = fit.y + fit.height / 2;
   await point(fit.x - 8, cy);

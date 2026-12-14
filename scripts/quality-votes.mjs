@@ -32,6 +32,7 @@ function aggregate(files) {
   const total = counts();
   const byCriterion = Object.fromEntries(criteria.map(key => [key, counts()]));
   const byImage = {};
+  const byScale = { fit: counts(), 96: counts(), 32: counts() };
   let reportId;
   for (const file of files) {
     try {
@@ -41,8 +42,9 @@ function aggregate(files) {
       if (session.reportId !== reportId) throw Error('mismatched report ID');
       if (sessions.has(session.sessionId)) throw Error('duplicate session');
       sessions.add(session.sessionId);
-      for (const { id, choice, criterion } of session.votes) {
+      for (const { id, choice, criterion, scale } of session.votes) {
         total[choice]++;
+        byScale[scale][choice]++;
         byCriterion[criterion][choice]++;
         byImage[id] ??= counts();
         byImage[id][choice]++;
@@ -51,7 +53,7 @@ function aggregate(files) {
       throw Error(file + ': ' + error.message);
     }
   }
-  return { reportId, sessions: sessions.size, total, byCriterion, byImage };
+  return { reportId, sessions: sessions.size, total, byCriterion, byScale, byImage };
 }
 
 try {

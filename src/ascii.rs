@@ -1,6 +1,7 @@
 use image::RgbaImage;
 
 mod adaptive;
+mod composition;
 mod landmarks;
 mod person;
 mod shape;
@@ -419,6 +420,7 @@ type Tone = ([f32; 3], f32);
 
 #[derive(PartialEq)]
 struct ToneKey {
+    automatic_ink: bool,
     adaptive: bool,
     focus: Focus,
     spectrum: bool,
@@ -436,7 +438,10 @@ impl Samples {
     // One scratch buffer per sampling grid. Palette edits and changes to
     // mark placement can reuse adjusted RGB and luminance without a new pass.
     fn tones(&self, s: &Settings) -> std::cell::Ref<'_, [Tone]> {
+        let automatic_ink = s.auto_levels && !s.invert && s.grain == 0.0 && s.custom_ramp.is_none()
+            && s.mark == Mark::Chars && s.dither == Dither::Default && s.charset == Charset::Alphanumeric;
         let key = ToneKey {
+            automatic_ink,
             adaptive: s.adaptive,
             focus: s.focus,
             spectrum: s.look == Look::Visor,
@@ -457,8 +462,7 @@ impl Samples {
             if s.adaptive && s.focus.strength == 0.0 {
                 if let Some(map) = &self.map {
                     map.distribute(&mut values, self.cols, self.rows, s.invert);
-                    if s.auto_levels && !s.invert && s.grain == 0.0 && s.custom_ramp.is_none()
-                        && s.mark == Mark::Chars && s.dither == Dither::Default {
+                    if automatic_ink {
                         map.quiet_background(&self.rgb, &mut values, self.cols as usize);
                     }
                 }
@@ -741,6 +745,7 @@ pub fn convert_samples(samples: &Samples, s: &Settings) -> (u32, u32, Vec<Cell>)
             map.patch((i % cols) as u32, (i / cols) as u32, samples.cols, samples.rows, s.invert)
         });
     }
+    composition::balance(samples, s, &mut out);
     (samples.cols, samples.rows, out)
 }
 
@@ -794,9 +799,11 @@ pub fn recolour(samples: &Samples, previous: &Settings, next: &Settings, cells: 
     }
     let resolved = samples.map.as_deref().filter(|_| next.adaptive).map(|m| m.settings(*next));
     let next = resolved.as_ref().unwrap_or(next);
-    Some(samples.tones(next).iter().zip(cells).map(|(&(rgb, yv), cell)| {
+    let mut out: Vec<_> = samples.tones(next).iter().zip(cells).map(|(&(rgb, yv), cell)| {
         Cell { ch: cell.ch, color: shaded_color(next, rgb, yv, cell.ch) }
-    }).collect())
+    }).collect();
+    composition::balance(samples, next, &mut out);
+    Some(out)
 }
 
 /// The recipe carries intent. Resolve exposure and structure against the current crop.
@@ -1313,6 +1320,24 @@ mod tests {
         assert_eq!(a.len(), b.len());
         for (i, (a, b)) in a.iter().zip(b).enumerate() {
             assert_eq!((a.ch, a.color), (b.ch, b.color), "cell {i}");
+        }
+    }
+
+    #[test]
+    fn adaptive_ink_cache_follows_manual_character_and_dither_choices() {
+        let img = RgbaImage::from_fn(96, 48, |x, y| {
+            let v = ((x + y) * 7 % 256) as u8;
+            image::Rgba([v, v, v, 255])
+        });
+        let (_, automatic) = automatic_style(32);
+        let mut custom = automatic;
+        custom.custom_ramp = GlyphRamp::parse(" .:+#");
+        let mut dither = automatic;
+        dither.dither = Dither::Bayer;
+        let grid = sample_grid(&img, &automatic, true);
+        for s in [automatic, custom, automatic, dither, automatic] {
+            let fresh = sample_grid(&img, &s, true);
+            assert_same_cells(&convert_samples(&grid, &s).2, &convert_samples(&fresh, &s).2);
         }
     }
 

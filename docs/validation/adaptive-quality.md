@@ -35,6 +35,10 @@ Run this command on the exports for one comparison.
 node scripts/quality-votes.mjs "$RATINGS"/ratings-*.json > "$REPORT/preferences.json"
 ```
 
-The command counts before wins, ties and after wins overall, by reason and by image. Partial rounds contribute only the votes cast. Reasons describe what drove each vote. Reviewers do not score every criterion independently. Compare counts alongside coverage, since short rounds can include different images.
+The command counts before wins, ties and after wins overall, by viewing scale, by reason and by image. Partial rounds contribute only the votes cast. Reasons describe what drove each vote. Reviewers do not score every criterion independently. Compare counts alongside coverage, since short rounds can include different images.
 
 The command rejects mixed report IDs, duplicate sessions, repeated images within a session and invalid ratings. A session identifies one round, so the session count can differ from the number of people. Keep human preferences separate from automated measurements and test fixtures.
+
+## Check the review controls
+
+Run `node scripts/quality-review-smoke.cjs "$REPORT"` after preparing the comparison. It runs both round lengths offline in headless Chromium and checks keyboard input, image pairing and downloaded ratings. The simulated votes stay in the temporary browser profile.

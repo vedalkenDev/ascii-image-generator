@@ -3,6 +3,13 @@ mod templates;
 
 use templates::GLYPHS;
 
+pub(super) fn coverage(ch: char) -> f32 {
+    if !ch.is_ascii_graphic() { return 0.0; }
+    // Relative to the densest printable template. Antialiasing thickens
+    // sparse strokes slightly at typical output sizes.
+    (f32::from(GLYPHS[ch as usize - 32].0) / 62.0).powf(0.85)
+}
+
 const MIN_RMS: i32 = 16;
 
 pub(super) fn refine(

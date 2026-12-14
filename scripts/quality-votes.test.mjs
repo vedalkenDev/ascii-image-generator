@@ -37,6 +37,8 @@ test('combines partial rounds, retaining ties for both criterion and image', t =
   assert.equal(summary.sessions, 2);
   assert.equal(summary.reportId, session.reportId);
   assert.deepEqual(summary.total, { before: 1, tie: 1, after: 1 });
+  assert.deepEqual(summary.byScale[32], { before: 0, tie: 0, after: 1 });
+  assert.deepEqual(summary.byScale[96], { before: 1, tie: 0, after: 0 });
   assert.deepEqual(summary.byCriterion.tone, { before: 0, tie: 1, after: 1 });
   assert.deepEqual(summary.byImage['001'], { before: 1, tie: 1, after: 0 });
   assert.deepEqual(summary.byImage['050'], { before: 0, tie: 0, after: 1 });

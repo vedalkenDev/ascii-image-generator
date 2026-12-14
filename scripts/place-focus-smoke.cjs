@@ -33,6 +33,9 @@ async function check(page, mobile) {
   });
   await page.setInputFiles("#still-input", {name:"square.png", mimeType:"image/png", buffer:Buffer.from(png, "base64")});
   await page.waitForSelector('#ca-studio[data-name="square.png"]:enabled', {state:"attached"});
+  // Use solid cells so a scanline through a gap between letters cannot miss the square.
+  await activate('[data-glyph="colour"]');
+  await page.waitForFunction(() => document.querySelector("#ca-studio").dataset.recipe.includes("|Blocks|Shaded|"));
   await page.fill("#ca-columns-number", "80");
   await page.press("#ca-columns-number", "Enter");
   await page.waitForFunction(() => document.querySelector("#ca-studio").dataset.recipe.includes("|80|"));

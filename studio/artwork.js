@@ -170,6 +170,12 @@ document.addEventListener("click", event => {
     if (!field.dataset.bounds) return;
     const [x, y, w, h, left, top, width, height] = field.dataset.bounds.split(",").map(Number);
     const box = canvas.getBoundingClientRect();
+    // Closing Adjust changes the CSS size before the editor redraws the canvas.
+    // Don't accept a point or a brush stroke on a stretched frame.
+    const stale = Math.abs(box.width * canvas.height - box.height * canvas.width)
+      > box.width + box.height;
+    area.style.visibility = stale ? "hidden" : "";
+    if (stale) return;
     const sx = box.width / canvas.width, sy = box.height / canvas.height;
     image = new DOMRect(box.left + x * sx, box.top + y * sy, w * sx, h * sy);
     Object.assign(area.style, {

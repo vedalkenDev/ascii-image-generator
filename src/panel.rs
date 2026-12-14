@@ -590,7 +590,8 @@ impl App {
         });
     }
 
-    pub(crate) fn suggested_style(&self) -> Option<(Style, Settings)> {
+    #[cfg(not(target_arch = "wasm32"))]
+    fn suggested_style(&self) -> Option<(Style, Settings)> {
         let mut suggested = crate::ascii::suggest(self.source.as_deref()?);
         suggested.cols = self.settings.cols;
         let style = Style::ALL.into_iter().find(|s| s.look() == suggested.look)?;
@@ -608,6 +609,10 @@ impl App {
             }
             Command::Pin if self.source.is_some() => self.edits.reference = Some((self.style, self.settings)),
             Command::Compare => self.swap_reference(),
+            // Auto uses the Colour slot. Explicitly choosing it restores the preset.
+            Command::Style(style) if self.auto_style && self.style == style => {
+                self.select(style, style.settings(self.settings.cols));
+            }
             Command::Style(style) => self.apply_style(style),
             Command::Letters => use_characters(&mut self.settings),
             Command::Medium(look) => look.set_medium(&mut self.settings),
@@ -1526,15 +1531,19 @@ mod tests {
         let red = [255, 0, 0, 255];
         post(&mut app, &ctx, "columns", "97");
         import(&mut app, flat);
-        assert_eq!(app.style, Style::Spectrum);
-        assert_eq!((app.settings.cols, app.settings.tone_contrast), (97, 1.1));
-        post(&mut app, &ctx, "undo", "");
         assert_eq!(app.style, Style::Colour);
+        let photo = app.settings;
+        assert!(photo.look == Look::Ansi && photo.mark == Mark::Chars);
+        assert!(photo.color_kind == ColorKind::Source && !photo.shade_cells && photo.auto_levels);
+        assert_eq!((photo.cols, photo.tone_gamma, photo.tone_brightness), (97, 1.3, 0.04));
+        assert!(recipe::decode(app.style, &recipe::encode(app.style, photo)) == Some(photo));
+        post(&mut app, &ctx, "undo", "");
+        assert!(app.settings == Style::Colour.settings(97));
         post(&mut app, &ctx, "redo", "");
-        assert_eq!(app.style, Style::Spectrum);
+        assert!(app.settings == photo);
         import(&mut app, red);
         assert_eq!(app.style, Style::Colour);
-        assert_eq!((app.settings.cols, app.settings.tone_gamma), (97, 1.2));
+        assert_eq!((app.settings.cols, app.settings.tone_gamma, app.settings.tone_brightness), (97, 1.6, 0.08));
         post(&mut app, &ctx, "style", &style_index(Style::Spectrum));
         assert!(app.settings == Style::Spectrum.settings(97));
         post(&mut app, &ctx, "undo", "");
@@ -1552,6 +1561,7 @@ mod tests {
             let (mut app, ctx) = loaded();
             app.auto_style = true;
             app.recipes[app.style.index()] = Some(app.settings);
+            let explicit = app.settings;
             post(&mut app, &ctx, action, "0");
             app.jobs_tx.send(crate::Job::Loaded {
                 name: "gray.png".into(),
@@ -1559,6 +1569,7 @@ mod tests {
             }).unwrap();
             app.poll_jobs(&ctx);
             assert_eq!(app.style, Style::Colour);
+            assert!(app.settings == explicit);
         }
     }
 

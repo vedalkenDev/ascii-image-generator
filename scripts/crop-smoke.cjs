@@ -72,6 +72,7 @@ async function run(browser) {
   await page.click(".ca-more");
   await page.click("#ca-focus-controls summary");
   await page.click("#ca-pick-focus");
+  await page.locator(".ca-focus-area").waitFor({state:"visible"});
   const bounds = await page.locator(".ca-focus-area").boundingBox();
   assert(Math.abs(bounds.width-bounds.height)<2);
   await page.mouse.click(bounds.x+0.2*bounds.width,bounds.y+0.8*bounds.height);

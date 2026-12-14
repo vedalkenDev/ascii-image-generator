@@ -44,7 +44,7 @@ A paid Apple Developer ID and notarization would remove that dialog. This repo d
 
 ## Working in the web editor
 
-Try the controls on Alpenglow, the opening mountain landscape, or drop in your own image. The editor analyses brightness, colour, contrast and edges locally to choose a starting look for each import. Undo returns to the previous look on the new picture.
+Try the controls on Alpenglow, the opening mountain landscape, or drop in your own image. Photos open as editable characters in their original colours. The editor adjusts the tones locally for each picture. Choose a style or edit the treatment to keep it for subsequent imports. Changing Detail alone keeps automatic styling on. Undo returns to the previous look on the new picture.
 
 The web renderer averages the pixels covered by each cell, including partial pixels at the edges. This keeps thin features visible at low Detail. Terminal and Amber CRT also lift shadow detail and order their default characters by ink coverage. Saved looks keep their settings, but renders can differ from earlier versions. Custom characters keep the order you entered.
 

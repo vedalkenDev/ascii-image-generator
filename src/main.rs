@@ -386,7 +386,8 @@ impl App {
                 Job::Loaded { name, img } => {
                     self.set_source(img, name, ctx);
                     if self.auto_style {
-                        if let Some((style, settings)) = self.suggested_style() {
+                        if let Some(source) = self.source.as_deref() {
+                            let (style, settings) = ascii::automatic_photo(source, self.settings.cols);
                             // Keep the previous image's treatment in Undo only.
                             self.edit(|app| {
                                 app.style = style;

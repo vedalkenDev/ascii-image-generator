@@ -754,6 +754,52 @@ pub fn recolour(samples: &Samples, previous: &Settings, next: &Settings, cells: 
     }).collect())
 }
 
+/// Open shadow detail with denser glyphs on the existing Letters ramp.
+/// Ignore transparent padding both in the tone distribution and at edges.
+pub fn automatic_photo(img: &RgbaImage, cols: u32) -> (crate::style::Style, Settings) {
+    use crate::style::Style;
+    let style = Style::Colour;
+    let mut s = style.settings(cols);
+    Look::Ansi.set_medium(&mut s);
+
+    let width = img.width().min(128);
+    let height = img.height().min(128);
+    let mut above = [None::<f32>; 128];
+    let (mut shadows, mut visible) = (0.0f32, 0u32);
+    let (mut detail, mut edges) = (0.0f32, 0u32);
+    let centre = |i: u32, size: u32, count: u32| {
+        ((2 * i + 1) as u64 * size as u64 / (2 * count) as u64) as u32
+    };
+    for y in 0..height {
+        let py = centre(y, img.height(), height);
+        let mut left = None;
+        for x in 0..width {
+            let p = img.get_pixel(centre(x, img.width(), width), py);
+            let up = &mut above[x as usize];
+            let tone = (p[3] != 0).then(|| luma([p[0], p[1], p[2]].map(|v| v as f32 / 255.0)));
+            if let Some(t) = tone {
+                // Count shadows fully below 25% and taper through the midtones.
+                shadows += ((0.75 - t) * 2.0).clamp(0.0, 1.0);
+                visible += 1;
+                for neighbour in [left, *up].into_iter().flatten() {
+                    detail += (t - neighbour).abs();
+                    edges += 1;
+                }
+            }
+            *up = tone;
+            left = tone;
+        }
+    }
+
+    // Strong edges already separate adjacent glyphs. Preserve that contrast
+    // by reducing the lift, then round both controls to their editor steps.
+    let lift = shadows / visible.max(1) as f32 * (1.0 - (detail / edges.max(1) as f32).min(0.5));
+    s.tone_gamma = (20.0 + (12.0 * lift).round()) / 20.0;
+    s.tone_brightness = (8.0 * lift).round() / 100.0;
+    (style, s)
+}
+
+#[cfg(any(test, not(target_arch = "wasm32")))]
 /// Choose a public style and tune its tone using a bounded image analysis.
 /// Detail remains at the normal default until the user changes it.
 pub fn suggest(img: &RgbaImage) -> Settings {
@@ -1412,6 +1458,27 @@ mod tests {
             s.grain = 9.0;
             assert_same_cells(&grained, &convert(&img, &s).2);
         }
+    }
+
+    #[test]
+    fn automatic_letters_lift_shadows_and_preserve_strong_edges() {
+        let gray = |v| image::Rgba([v, v, v, 255]);
+        let photo = |img: RgbaImage| automatic_photo(&img, 120).1;
+        let dark = photo(RgbaImage::from_pixel(16, 16, gray(40)));
+        let bright = photo(RgbaImage::from_pixel(16, 16, gray(220)));
+        assert!(dark.tone_gamma > bright.tone_gamma);
+        assert!(dark.tone_brightness > bright.tone_brightness);
+
+        let split = photo(RgbaImage::from_fn(16, 16, |x, _| gray(if x < 8 { 40 } else { 220 })));
+        let fine = photo(RgbaImage::from_fn(16, 16, |x, y| gray(if (x + y) % 2 == 0 { 40 } else { 220 })));
+        assert!(fine.look == Look::Ansi && fine.mark == Mark::Chars);
+        assert!(bright.tone_gamma < fine.tone_gamma && fine.tone_gamma < split.tone_gamma);
+
+        let padded = photo(RgbaImage::from_fn(16, 16, |x, _| {
+            if x == 0 { gray(40) } else { image::Rgba([255, 255, 255, 0]) }
+        }));
+        assert!(padded == dark);
+        assert!(photo(RgbaImage::new(1, 1)) == bright);
     }
 
     #[test]

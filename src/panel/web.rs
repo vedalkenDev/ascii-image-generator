@@ -290,6 +290,20 @@ pub fn sync(app: &App) {
     SHOWN.with(|s| *s.borrow_mut() = Some(view));
 }
 
+// The ZIP worker uses the full canvas. Finish renders the treatment first,
+// bounded independently of the aspect ratio of a custom sheet.
+fn png_settings(size: crate::io::ExportSize, transparent: bool) -> Result<String, String> {
+    use crate::io::ExportSize;
+    size.validate()?;
+    let (dimensions, side) = match size {
+        ExportSize::LongEdge(edge) => (format!(r#""edge":{edge}"#), edge),
+        ExportSize::Exact(w, h) => (format!(r#""width":{w},"height":{h}"#), w.max(h)),
+        ExportSize::Print(w, h) => (format!(r#""width":{w},"height":{h},"print":true"#), w.max(h)),
+    };
+    let render_side = side.clamp(super::SIDES[0], *super::SIDES.last().unwrap());
+    Ok(format!(r#"{{{dimensions},"transparent":{transparent},"renderSide":{render_side}}}"#))
+}
+
 fn write(doc: &Document, old: Option<&View>, view: &View, edited: &[String]) {
     let by_id = |id: &str| doc.get_element_by_id(id);
     let all = |selector: &str| -> Vec<Element> {
@@ -524,7 +538,21 @@ fn write(doc: &Document, old: Option<&View>, view: &View, edited: &[String]) {
         }
     }
 
-    if let Some(el) = by_id("ca-size") { set_flag(&el, "hidden", !view.image_format()); }
+    if let Some(el) = by_id("ca-size") {
+        set_flag(&el, "hidden", !view.image_format());
+        if old.is_none_or(|o| o.sizing != view.sizing || o.transparent != view.transparent) {
+            match png_settings(view.sizing.size(), view.transparent) {
+                Ok(setting) => {
+                    let _ = el.remove_attribute("data-error");
+                    set_attr(&el, "data-png", &setting);
+                }
+                Err(error) => {
+                    set_attr(&el, "data-error", &error);
+                    set_attr(&el, "data-png", "");
+                }
+            }
+        }
+    }
     if let Some(el) = by_id("ca-alpha") { set_flag(&el, "hidden", !view.supports_alpha()); }
     use super::{Paper, SizeMode};
     let sizing = view.sizing;

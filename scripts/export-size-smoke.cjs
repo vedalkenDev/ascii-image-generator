@@ -116,6 +116,44 @@ async function run(browser) {
   const phys = print.indexOf("pHYs");
   assert(phys > 0);
   assert.deepEqual([print.readUInt32BE(phys+4), print.readUInt32BE(phys+8), print[phys+12]], [11811, 11811, 1]);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await click("#ca-studio");
+  const finish = await download("#print");
+  assert.deepEqual([finish.readUInt32BE(16), finish.readUInt32BE(20)], [3300, 2550]);
+  const density = finish.indexOf("pHYs");
+  assert(density > 0);
+  assert.deepEqual(finish.subarray(density+4, density+13), print.subarray(phys+4, phys+13));
+  await page.getByRole("button", {name:"Layout", exact:true}).click();
+  await page.locator("#studio [name=size]").selectOption({index:1});
+  await page.locator("#studio [name=margin]").evaluate(input => {
+    input.value = "10";
+    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new Event("change"));
+  });
+  await click("#studio footer [aria-haspopup=dialog]");
+  await click('#png-settings [name=size-mode][value=custom]');
+  await width.fill("0");
+  await page.waitForSelector("#print:disabled");
+  await width.fill("317");
+  await page.waitForSelector("#print:enabled");
+  await click("#png-settings button");
+  const custom = await download("#print");
+  assert.deepEqual([custom.readUInt32BE(16), custom.readUInt32BE(20)], [317, 891]);
+  const border = await page.evaluate(async base64 => {
+    const bytes = Uint8Array.from(atob(base64), c => c.charCodeAt(0));
+    const bitmap = await createImageBitmap(new Blob([bytes], {type:"image/png"}));
+    const canvas = document.createElement("canvas");
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(bitmap,0,0);
+    return [286, 287, 603, 604].map(y => Array.from(ctx.getImageData(0,y,1,1).data));
+  }, custom.toString("base64"));
+  const paper = [239,230,207,255], clear = [0,0,0,0];
+  assert.deepEqual(border, [clear, paper, paper, clear], "square paper centered inside transparent padding");
+  await click("#ca-studio");
+  const editor = await download("#ca-export");
+  assert.deepEqual([editor.readUInt32BE(16), editor.readUInt32BE(20)], [317, 891]);
   assert.deepEqual(errors, []);
   console.log(engine, "custom, print, transparency, validation, mobile and download bytes passed");
 }

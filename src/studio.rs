@@ -93,6 +93,43 @@ pub fn studio_render(
     if size <= 512 {
         s.cols = s.cols.min(120);
     }
+    render_png(
+        img,
+        s,
+        size.clamp(128, *panel::SIDES.last().unwrap()).into(),
+        false,
+    )
+}
+
+#[wasm_bindgen]
+pub fn studio_export(
+    data: Vec<u8>,
+    w: u32,
+    h: u32,
+    recipe: &str,
+    edge: u32,
+    width: u32,
+    height: u32,
+    print: bool,
+    transparent: bool,
+) -> Result<Vec<u8>, JsValue> {
+    use io::ExportSize;
+    let size = match (edge, width, height, print) {
+        (0, w, h, true) => ExportSize::Print(w, h),
+        (0, w, h, false) => ExportSize::Exact(w, h),
+        (side, 0, 0, false) if panel::SIDES.contains(&side) => ExportSize::LongEdge(side),
+        _ => return Err("Invalid export size".into()),
+    };
+    let (_, settings) = parse(recipe)?;
+    render_png(pixels(data, w, h)?, settings, size, transparent)
+}
+
+fn render_png(
+    img: RgbaImage,
+    s: Settings,
+    size: io::ExportSize,
+    transparent: bool,
+) -> Result<Vec<u8>, JsValue> {
     let samples = ascii::sample_image(&img, &s);
     let (cols, rows, cells) = ascii::convert_samples(&samples, &s);
     io::encode_at(
@@ -101,10 +138,17 @@ pub fn studio_render(
         rows,
         &cells,
         s.mark,
-        size.clamp(128, 3200),
-        false,
+        size,
+        transparent,
     )
     .map_err(JsValue::from)
+}
+
+#[wasm_bindgen]
+pub fn studio_print_png(data: Vec<u8>, w: u32, h: u32) -> Result<Vec<u8>, JsValue> {
+    io::ExportSize::Print(w, h).validate()?;
+    let image = RgbaImage::from_raw(w, h, data).ok_or("Invalid print pixels")?;
+    io::encode_image(image, image::ImageFormat::Png, true).map_err(JsValue::from)
 }
 
 // Bounded 3:3:2 palette avoids a full quantization pass on each animation frame.

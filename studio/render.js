@@ -45,16 +45,16 @@ export function dispose() {
 }
 function request(task) {
   return new Promise((resolve,reject) => {
-    if (task.side === 2400) {
-      const i = queue.findIndex(job=>job.task.side===2400);
+    if (task.finish) {
+      const i = queue.findIndex(job=>job.task.finish);
       if (i>=0) queue.splice(i,1)[0].resolve(null);
     }
     queue.push({task,resolve,reject});
     pump();
   });
 }
-export function render(source,recipe,layout,side) {
-  return request({source,recipe,layout:{...layout},side});
+export function render(source,recipe,layout,side,finish=false) {
+  return request({source,recipe,layout:{...layout},side,finish});
 }
 export function encodeGif(width,height,frames) {
   return request({gif:{width,height,frames}});

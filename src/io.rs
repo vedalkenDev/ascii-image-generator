@@ -650,7 +650,7 @@ fn encode_mosaic(
     encode_image(img, format, false)
 }
 
-fn encode_image(img: RgbaImage, format: ImageFormat, print: bool) -> Result<Vec<u8>, String> {
+pub(crate) fn encode_image(img: RgbaImage, format: ImageFormat, print: bool) -> Result<Vec<u8>, String> {
     let mut buf = Cursor::new(Vec::new());
     match format {
         ImageFormat::Jpeg => {
@@ -831,6 +831,19 @@ impl ExportSize {
         Ok(self.layout(cols, rows, mark)?.canvas)
     }
 
+    pub fn validate(self) -> Result<(), String> {
+        match self {
+            Self::LongEdge(0) | Self::Exact(0, _) | Self::Exact(_, 0) | Self::Print(0, _) | Self::Print(_, 0) =>
+                Err("Enter whole numbers from 1 to 16383 px for both dimensions.".into()),
+            Self::Exact(w, h) | Self::Print(w, h) if w.max(h) > 16_383 =>
+                Err("Width and height cannot exceed 16383 px.".into()),
+            // Resampling needs space for both the source and the finished canvas.
+            Self::Exact(w, h) | Self::Print(w, h) if w * h > 12_000_000 =>
+                Err("Use 12 megapixels or less for an exact canvas.".into()),
+            _ => Ok(()),
+        }
+    }
+
     fn layout(self, cols: u32, rows: u32, mark: Mark) -> Result<Layout, String> {
         let bounded = |(w, h): (u32, u32)| {
             w.max(h) <= 16_383 && u64::from(w) * u64::from(h) <= 32 * 1024 * 1024
@@ -838,22 +851,13 @@ impl ExportSize {
         if cols == 0 || rows == 0 {
             return Err("Load an image first.".into());
         }
+        self.validate()?;
         let (canvas, artwork, side) = match self {
-            Self::LongEdge(0) | Self::Exact(0, _) | Self::Exact(_, 0) | Self::Print(0, _) | Self::Print(_, 0) => {
-                return Err("Enter whole numbers from 1 to 16383 px for both dimensions.".into());
-            }
             Self::LongEdge(side) => {
                 let px = output_px_at(cols, rows, mark, side);
                 (px, px, side)
             }
             Self::Exact(w, h) | Self::Print(w, h) => {
-                if w.max(h) > 16_383 {
-                    return Err("Width and height cannot exceed 16383 px.".into());
-                }
-                // Resampling needs space for both the source and the finished canvas.
-                if w * h > 12_000_000 {
-                    return Err("Use 12 megapixels or less for an exact canvas.".into());
-                }
                 let aspect = cols as f64 * mark.aspect() as f64 / rows as f64;
                 let aw = w.min((h as f64 * aspect).round() as u32).max(1);
                 let ah = h.min((w as f64 / aspect).round() as u32).max(1);

@@ -1,5 +1,6 @@
 // The Library: many pictures at once, read in the background and kept in this
 // browser. This file draws it. queue.js owns what is in it.
+import { exportSize, sizeButton } from "./export-size.js";
 import { exportPictures } from "./batch.js";
 import { summary } from "./collections.js";
 import { canWatch, createWatch, readPaste } from "./clipboard.js";
@@ -502,6 +503,10 @@ let selection = null, batch = null, previewBeforeSelection, lastDownload;
 const select = $("#inbox-select"), all = $("#inbox-select-all"), exportButton = $("#inbox-export");
 const cancelExport = $("#inbox-export-cancel"), batchMessage = $("#inbox-batch-message");
 
+const batchSize = sizeButton(exportButton, () => {
+  if (selection) drawBatch(queue.counts.ready);
+});
+
 function drawBatch(ready) {
   select.hidden = !ready && !selection;
   select.disabled = !!batch || !!opening;
@@ -509,8 +514,8 @@ function drawBatch(ready) {
   $("#inbox-selected").textContent = `${selection.size} selected`;
   all.textContent = selection.size === ready ? "Deselect all" : "Select all";
   all.disabled = !!batch;
-  exportButton.hidden = !!batch;
-  exportButton.disabled = !selection.size || !previewRecipe;
+  batchSize.hidden = exportButton.hidden = !!batch;
+  exportButton.disabled = !selection.size || !previewRecipe || !exportSize();
   cancelExport.hidden = !batch;
 }
 
@@ -544,7 +549,8 @@ all.addEventListener("click", () => {
 });
 
 exportButton.addEventListener("click", async () => {
-  if (batch || !selection?.size || !previewRecipe) return;
+  const size = exportSize();
+  if (batch || !selection?.size || !previewRecipe || !size) return;
   const items = queue.items.filter(item => selection.has(item.id) && item.state === "ready");
   const own = batch = new AbortController();
   styleField.disabled = true;
@@ -552,7 +558,7 @@ exportButton.addEventListener("click", async () => {
   cancelExport.focus();
   draw();
   try {
-    const zip = await exportPictures(items, previewRecipe, own.signal, (index, total) => {
+    const zip = await exportPictures(items, previewRecipe, size, own.signal, (index, total) => {
       batchMessage.textContent = `Rendering ${index} of ${total}…`;
     });
     own.signal.throwIfAborted();

@@ -4,6 +4,7 @@ import {pack,unpack} from "./files.js";
 import {motion} from "./motion.js";
 import {LIMITS} from "./queue.js";
 import * as archive from "./archive.js";
+import { exportSize, sizeButton } from "./export-size.js";
 import { compose, sizes } from "./print.js";
 import { treatments, render, dispose } from "./render.js";
 
@@ -535,12 +536,13 @@ function layoutControls() {
   });
 }
 let base, lastSource, lastKey, original, originalSource;
-async function paint(side, target) {
+async function paint(size, target) {
+  const side = size.renderSide;
   const {recipe,layout,source:photo} = project;
   const key = JSON.stringify([recipe,layout.effect,layout.strength,layout.seed,side]);
   const ticket = ++version;
   if (lastSource !== photo || lastKey !== key) {
-    const next = await render(photo,recipe,layout,side);
+    const next = await render(photo,recipe,layout,side,true);
     if (!next || ticket !== version) { next?.close(); return; }
     base?.close();
     base = next;
@@ -555,16 +557,22 @@ async function paint(side, target) {
     original = next;
     originalSource = photo;
   }
-  compose(target,base,layout,side,original);
+  compose(target,base,layout,side,original,size);
   target.dataset.process = layout.effect;
   if (!target.hidden && !document.querySelector("#inbox[open]")) report(layout.effect+" · "+target.width+" × "+target.height+" px");
   return target;
 }
 function refresh() {
   draft();
-  pending = paint(2400,canvas);
+  // A half-typed custom size blocks downloads, but editing can continue.
+  const size = exportSize() || {renderSide:+document.querySelector("#ca-size [name=size]:checked").value};
+  pending = paint(size,canvas);
   return pending;
 }
+sizeButton($("#save"), size => {
+  print.disabled = !size || print.hasAttribute("aria-busy");
+  if (size && !box.hidden) guard(refresh)();
+});
 let exitMotion;
 async function show(name, restart=false) {
   if (name==="Motion" && exitMotion && !restart) return;
@@ -623,11 +631,20 @@ print.onclick = guard(async () => {
   try {
     await settled();
     const name = source.name.replace(/\.[^.]+$/,"")+"-print.png";
-    const blob = await new Promise(resolve=>canvas.toBlob(resolve));
+    const size = exportSize();
+    if (!size) throw Error("Check the export size.");
+    let blob;
+    if (size.print) {
+      const pixels = canvas.getContext("2d").getImageData(0,0,canvas.width,canvas.height);
+      const png = api().studio_print_png(new Uint8Array(pixels.data.buffer),canvas.width,canvas.height);
+      blob = new Blob([png],{type:"image/png"});
+    } else {
+      blob = await new Promise(resolve=>canvas.toBlob(resolve));
+    }
     download(blob,name);
   } finally {
     print.removeAttribute("aria-busy");
-    print.disabled = false;
+    print.disabled = !exportSize();
   }
 });
 $("#save").onclick = guard(async () => {
@@ -641,7 +658,7 @@ button.onclick = guard(async () => {
   if (!box.hidden) return closeStudio();
   sync();
   enterStudio();
-  report("Local only · 2400 px long edge");
+  report(exportSize() ? "Local only" : "Check the export size.");
   variations = [];
   await show(button.hasAttribute("data-print") && ["Layout","Press"].includes(tab) ? tab : "Explore");
   $("nav [aria-pressed=true]").focus({preventScroll:true});

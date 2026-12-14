@@ -95,17 +95,17 @@ async function test(browser) {
   });
   const region = (x,y)=>p.locator("#stage canvas").evaluate((c,[x,y])=>
     Array.from(c.getContext("2d").getImageData(x,y,100,100).data).join(","),[x,y]);
-  const centre=await region(1150,980), edge=await region(250,250);
+  const centre=await region(1550,1450), edge=await region(250,250);
   await p.locator("#studio [name=mask]").selectOption("Keep centre");
   await p.waitForSelector("#studio [name=radius]");
   await p.waitForFunction(()=>JSON.parse(document.querySelector("#ca-studio").dataset.layout).mask==="Keep centre");
   await p.waitForFunction(old=>Array.from(document.querySelector("#stage canvas").getContext("2d")
-    .getImageData(1150,980,100,100).data).join(",")!==old,centre);
+    .getImageData(1550,1450,100,100).data).join(",")!==old,centre);
   assert.equal(await region(250,250),edge);
   await shot("mask");
   await click("Undo");
   await p.waitForSelector("#studio [name=radius]",{state:"detached"});
-  assert.equal(await region(1150,980),centre);
+  assert.equal(await region(1550,1450),centre);
   console.log("Mask changed the centre, preserved the edge and reverted exactly.");
   await p.locator("#studio [name=mask]").selectOption("Keep edges");
   const moved={radius:24,focusX:61,focusY:45};
@@ -166,8 +166,8 @@ async function test(browser) {
   const digest=require("node:crypto").createHash("sha256").update(png).digest();
   assert.equal([...digest].join(","), saved, "PNG should match the saved print");
   console.log("Module worker loaded. Saved, restored and downloaded print hashes match.");
-  assert.equal(png.readUInt32BE(16),2400);
-  assert.equal(png.readUInt32BE(20),2400);
+  assert.equal(png.readUInt32BE(16),3200);
+  assert.equal(png.readUInt32BE(20),3200);
   await p.click("#ca-studio");
   await p.locator("#still-input").setInputFiles([]);
   await p.locator("#still-input").setInputFiles(path.resolve("sample.png"));

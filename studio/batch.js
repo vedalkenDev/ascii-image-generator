@@ -3,7 +3,7 @@ import { renderModules } from "./render.js";
 
 // The worker acknowledges each picture after adding it to the ZIP. Terminating
 // it also cancels synchronous WebAssembly work, independent of Studio previews.
-export async function exportPictures(items, recipe, signal, progress) {
+export async function exportPictures(items, recipe, size, signal, progress) {
   const modules = renderModules();
   const worker = new Worker(new URL("batch-worker.js", import.meta.url), {type:"module"});
   try {
@@ -15,7 +15,7 @@ export async function exportPictures(items, recipe, signal, progress) {
         try {
           const blob = await forWorker(item.blob);
           signal.throwIfAborted();
-          worker.postMessage({modules, name:item.name, blob, recipe, last:index === items.length - 1});
+          worker.postMessage({modules, name:item.name, blob, recipe, size, last:index === items.length - 1});
         } catch (error) {
           reject(error);
         }

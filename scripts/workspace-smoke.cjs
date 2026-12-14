@@ -52,7 +52,7 @@ async function test(browser, dist) {
   assert.match(file.suggestedFilename(), /-print\.png$/);
   const png = fs.readFileSync(await file.path());
   assert.deepEqual([...require("node:crypto").createHash("sha256").update(png).digest()], visiblePrint);
-  assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [1350,2400]);
+  assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [1800,3200]);
   await page.click("#ca-inbox");
   await page.waitForSelector("#inbox[open][data-view=projects]");
   await page.click("#inbox-close");

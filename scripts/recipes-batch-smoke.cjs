@@ -189,19 +189,27 @@ async function run(browser) {
   });
   const statusIncludes = words => page.waitForFunction(words => document.querySelector("#inbox-batch-message").textContent.includes(words), words);
   await statusIncludes("cancelled");
-  const downloadZip = async () => {
+  const downloadZip = async (dimensions = null) => {
     const event = page.waitForEvent("download");
     await page.click("#inbox-export");
     const file = await event;
     assert.match(file.suggestedFilename(), /\.zip$/);
     const output = execFileSync("python3", ["-c", `
-import hashlib, json, sys, zipfile
+import hashlib, json, struct, sys, zipfile
 with zipfile.ZipFile(sys.argv[1]) as archive:
     names = archive.namelist()
     assert len(set(name.lower() for name in names)) == len(names)
     assert all(name.endswith(".png") and "/" not in name for name in names)
-    print(json.dumps([hashlib.sha256(archive.read(name)).hexdigest() for name in names]))
-`, await file.path()]);
+    images = [archive.read(name) for name in names]
+    dimensions = json.loads(sys.argv[2])
+    if dimensions:
+        for image in images:
+            assert list(struct.unpack_from(">II", image, 16)) == dimensions
+            if dimensions == [1748, 2480]:
+                assert b"pHYs" in image
+                assert struct.unpack_from(">IIB", image, image.index(b"pHYs")+4) == (11811, 11811, 1)
+    print(json.dumps([hashlib.sha256(image).hexdigest() for image in images]))
+`, await file.path(), JSON.stringify(dimensions)]);
     return JSON.parse(output);
   };
   assert.deepEqual(await downloadZip(), [await expected(pictures[0], current)]);
@@ -228,6 +236,23 @@ with zipfile.ZipFile(sys.argv[1]) as archive:
   }
   assert.deepEqual(await downloadZip(), await Promise.all(pictures.map(photo => expected(photo, second))));
   assert.equal(downloads.length, 3, "cancelled export produced no download");
+  const size = "#inbox-batch [aria-haspopup=dialog]";
+  await page.click(size);
+  await page.click('#png-settings [name=size-mode][value=custom]');
+  await page.fill('#png-settings [name=export-width]', "16384");
+  await page.waitForSelector("#inbox-export:disabled");
+  await page.fill('#png-settings [name=export-width]', "317");
+  await page.fill('#png-settings [name=export-height]', "891");
+  await page.click('#png-settings [name=transparent]');
+  await page.waitForSelector("#png-settings output:text('317 × 891')");
+  await page.click("#png-settings button");
+  assert.equal((await downloadZip([317, 891])).length, 2);
+  await page.click(size);
+  await page.click('#png-settings [name=size-mode][value=print]');
+  await page.click('#png-settings [name=export-paper][value=a5]');
+  await page.waitForSelector("#png-settings output:text('1748 × 2480')");
+  await page.click("#png-settings button");
+  assert.equal((await downloadZip([1748, 2480])).length, 2);
   // The Library keeps TIFF for the editor even if this browser cannot decode it.
   await page.setInputFiles("#inbox-files", {name:"bad.tif", mimeType:"image/tiff", buffer:Buffer.from([73,73,42,0])});
   await cards.nth(2).waitFor();
@@ -238,7 +263,7 @@ with zipfile.ZipFile(sys.argv[1]) as archive:
   await statusIncludes("Export failed");
   await statusIncludes("bad.tif");
   assert(await page.isEnabled("#inbox-export"));
-  assert.equal(downloads.length, 3, "no partial ZIP on failure");
+  assert.equal(downloads.length, 5, "no partial ZIP on failure");
   assert.equal(await page.getAttribute("#ca-studio", "data-source"), source);
   assert.equal(await recipe(), current);
   await page.getByRole("button", {name:"Exit selection"}).click();

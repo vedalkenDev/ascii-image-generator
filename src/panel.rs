@@ -491,6 +491,7 @@ impl Sizing {
 pub enum Command {
     #[cfg(not(target_arch = "wasm32"))]
     Suggest,
+    ShowHistory, JumpHistory(u64, usize),
     Undo, Redo, Pin, Compare, Gesture(bool), Original(bool), Zoom(i8),
     Inspect { midpoint: eframe::egui::Vec2, delta: eframe::egui::Vec2, scale: f32 },
     Style(Style),
@@ -547,13 +548,22 @@ impl App {
                 self.inspection.scale(factor, eframe::egui::Vec2::ZERO);
                 return;
             }
-            Command::Undo | Command::Redo => {
-                let redo = matches!(command, Command::Redo);
-                if self.edits.available()[redo as usize] {
-                    let cols = self.settings.cols;
-                    self.history(redo);
-                    if self.settings.cols != cols { self.auto_detail = false; }
-                }
+            Command::ShowHistory => {
+                #[cfg(target_arch = "wasm32")]
+                web::show_history(self);
+                return;
+            }
+            Command::Undo | Command::Redo | Command::JumpHistory(..) => {
+                let current = self.history_position();
+                let position = match command {
+                    Command::Undo => current.saturating_sub(1),
+                    Command::Redo => current + 1,
+                    Command::JumpHistory(picture, i) if picture == self.picture_gen => i,
+                    _ => return,
+                };
+                let cols = self.settings.cols;
+                self.jump_history(position);
+                if self.settings.cols != cols { self.auto_detail = false; }
                 return;
             }
             Command::AutoDetail => {
@@ -941,6 +951,11 @@ pub fn parse(name: &str, value: &str) -> Option<Command> {
             }
         }
         "zoom" => Command::Zoom(match value { "in" => 1, "out" => -1, "fit" => 0, _ => return None }),
+        "history" => Command::ShowHistory,
+        "history-jump" => {
+            let (picture, i) = value.split_once(',')?;
+            Command::JumpHistory(picture.parse().ok()?, i.parse().ok()?)
+        }
         "undo" => Command::Undo,
         "redo" => Command::Redo,
         "gesture" => Command::Gesture(flag()?),
@@ -1214,7 +1229,9 @@ pub fn panel_markup() -> String {
              <span id=\"ca-options-label\">Options</span><span class=\"ca-chev\" aria-hidden=\"true\"></span></button>\
          </div>\
          <div class=\"ca-tools\" role=\"group\" aria-label=\"Explore\">\
+         <div class=\"ca-undo-group\">\
          <button name=\"undo\" id=\"ca-undo\" aria-keyshortcuts=\"Control+z Meta+z\" disabled>Undo</button>\
+         <button type=\"button\" id=\"ca-history\" name=\"history\" aria-label=\"Edit history\" title=\"Edit history\" aria-haspopup=\"dialog\" aria-controls=\"history-dialog\" disabled></button></div>\
          <button name=\"redo\" id=\"ca-redo\" disabled>Redo</button>\
          <button type=\"button\" id=\"ca-crop\" aria-haspopup=\"dialog\" disabled>Crop</button>\
          <button id=\"ca-original\" aria-pressed=\"false\" title=\"Hold to see the original (O)\">Original</button>\

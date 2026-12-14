@@ -267,6 +267,27 @@ pub fn artwork_bounds(image: egui::Rect, visible: egui::Rect) {
     }
 }
 
+pub fn show_history(app: &App) {
+    use std::fmt::Write;
+    let Some(strip) = document().and_then(|doc| doc.get_element_by_id("history-strip")) else { return };
+    let mut html = String::new();
+    let current = app.history_position();
+    for (i, (style, settings, crop)) in app.history_entries().enumerate() {
+        let state = match i.cmp(&current) {
+            std::cmp::Ordering::Less => "Undo",
+            std::cmp::Ordering::Equal => "Current",
+            std::cmp::Ordering::Greater => "Redo",
+        };
+        let rect = crop.map(|c| format!("{},{},{},{}", c.x, c.y, c.w, c.h)).unwrap_or_default();
+        write!(html, "<button type=\"button\" name=\"history-jump\" value=\"{},{}\" \
+            aria-current=\"{}\" data-recipe=\"{}\" data-crop=\"{}\">\
+            <img alt=\"\"><strong>{} · {}</strong><span>{}{}</span></button>",
+            app.picture_gen, i, i == current, escape(&super::recipe::encode(style, settings)),
+            rect, i + 1, state, escape(style.name()), if crop.is_some() { " · Crop" } else { "" }).unwrap();
+    }
+    strip.set_inner_html(&html);
+}
+
 /// Writes the app's current state into the page when it changed.
 pub fn sync(app: &App) {
     let view = View::of(app);
@@ -291,6 +312,9 @@ pub fn sync(app: &App) {
         if let Some(button) = doc.get_element_by_id("ca-crop") {
             set_flag(&button, "disabled", app.busy.is_some());
             set_flag(&button, "data-active", app.edits.crop.is_some());
+        }
+        if let Some(button) = doc.get_element_by_id("ca-history") {
+            set_flag(&button, "disabled", app.busy.is_some());
         }
         set_attr(&el, "data-layout", &view.layout);
         set_attr(&el, "data-source", &view.source_gen.to_string());

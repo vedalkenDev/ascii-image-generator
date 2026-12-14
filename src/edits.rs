@@ -94,29 +94,46 @@ impl App {
         }
     }
 
-    pub fn history(&mut self, redo: bool) {
+    #[cfg(target_arch = "wasm32")]
+    pub fn history_entries(&self) -> impl Iterator<Item = (Style, Settings, Option<Crop>)> + '_ {
+        let entry = |s: &Snapshot| (s.style, s.settings, s.crop);
+        self.edits.undo.iter().map(entry)
+            .chain(std::iter::once((self.style, self.settings, self.edits.crop)))
+            .chain(self.edits.redo.iter().rev().map(entry))
+    }
+
+    pub fn history_position(&self) -> usize {
+        self.edits.undo.len()
+    }
+
+    pub fn jump_history(&mut self, position: usize) {
+        let current_position = self.history_position();
+        if position == current_position || position > current_position + self.edits.redo.len() {
+            return;
+        }
         self.edits.gesture(false);
         let current = self.snapshot();
         let edits = &mut self.edits;
-        let (from, to) = if redo {
+        let (from, to) = if position > current_position {
             (&mut edits.redo, &mut edits.undo)
         } else {
             (&mut edits.undo, &mut edits.redo)
         };
-        if let Some(old) = from.pop() {
-            let current_settings_changed = current.settings != old.settings || current.style != old.style;
-            to.push(current);
-            self.style = old.style;
-            self.auto_style = old.auto_style;
-            self.settings = old.settings;
-            edits.remembered = old.remembered;
-            edits.reference = old.reference;
-            edits.layout = old.layout;
-            self.dirty |= current_settings_changed;
-            if edits.crop != old.crop {
-                edits.crop = old.crop;
-                self.refresh_source();
-            }
+        to.push(current);
+        // Transfer skipped snapshots without rebuilding intermediate crops.
+        let skipped = current_position.abs_diff(position) - 1;
+        to.extend(from.drain(from.len() - skipped..).rev());
+        let old = from.pop().unwrap();
+        self.dirty |= self.settings != old.settings || self.style != old.style;
+        self.style = old.style;
+        self.auto_style = old.auto_style;
+        self.settings = old.settings;
+        edits.remembered = old.remembered;
+        edits.reference = old.reference;
+        edits.layout = old.layout;
+        if edits.crop != old.crop {
+            edits.crop = old.crop;
+            self.refresh_source();
         }
     }
 

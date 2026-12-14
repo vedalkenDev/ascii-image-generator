@@ -1757,6 +1757,10 @@
     </aside>
     <span class="ca-original-label" aria-hidden="true">Original</span>
     </main>
+    <dialog id="history-dialog" aria-labelledby="history-title">
+      <form method="dialog"><strong id="history-title">Edit history</strong><button>Close</button></form>
+      <div id="history-strip"></div>
+    </dialog>
     </div>
     <dialog id="file-proof" aria-labelledby="proof-title">
       <form method="dialog"><strong id="proof-title">File preview</strong><button autofocus>Close</button></form>
@@ -2027,6 +2031,8 @@
     <link data-trunk rel="copy-dir" href="downloads" />
     <link data-trunk rel="copy-dir" href="studio" />
     <link rel="stylesheet" href="studio/studio.css" />
+    <link rel="stylesheet" href="studio/history.css" />
+    <script type="module" src="studio/history.js"></script>
     <script type="module" src="studio/import.js"></script>
     <script type="module" src="studio/capture.js"></script>
     <script type="module" src="studio/inbox.js"></script>

@@ -186,6 +186,7 @@ async function test(browser) {
   assert(await p.getByRole("button",{name:"Play",exact:true}).isVisible());
   assert(await p.locator("#print").isHidden());
   assert(await p.locator("#record").isVisible());
+  assert.match(await p.locator("#motion-export p").innerText(),/GIF 10 fps .*Video 24 fps/);
   assert(await p.getByLabel("Video file").isVisible());
   assert(await p.locator(".studio-scroll").evaluate(el=>el.clientHeight>0 && el.scrollWidth<=el.clientWidth+1));
   await shot("motion-mobile");
@@ -238,7 +239,27 @@ async function test(browser) {
   for(const format of ["GIF","WebM","MP4"]) {
     const control=p.getByRole("button",{name:format,exact:true});
     if (!await control.count()) continue;
-    const [clip]=await Promise.all([p.waitForEvent("download",{timeout:45000}),control.click()]);
+    // Compare the frames before lossy video compression changes their pixels.
+    const samples=await p.evaluateHandle(()=>{
+      const status=document.querySelector("#studio [role=status]");
+      const canvas=document.querySelector("#motion-preview");
+      const frames=new Map();
+      const observer=new MutationObserver(()=>{
+        const match=status.textContent.match(/· (1|13|14|72) \/ 72$/);
+        if (match) frames.set(Number(match[1]),canvas.toDataURL());
+      });
+      observer.observe(status,{childList:true});
+      return {observer,frames};
+    });
+    const [clip]=await Promise.all([p.waitForEvent("download",{timeout:90000}),control.click()]);
+    await samples.evaluate(({observer,frames},format)=>{
+      observer.disconnect();
+      if (format==="GIF") return;
+      if (frames.size!==4 || frames.get(13)===frames.get(14))
+        throw Error(format+" did not advance between 500 and 542 ms");
+      if (frames.get(1)!==frames.get(72)) throw Error(format+" jumped at the seam");
+    },format);
+    await samples.dispose();
     await clip.saveAs(path.join(out,"clip."+format.toLowerCase()));
     const file = await p.evaluateHandle(() => document.createElement("input"));
     await file.evaluate(el=>el.type="file");

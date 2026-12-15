@@ -3,16 +3,16 @@ import {videoEncoder} from "./video-encoder.js";
 import {compose} from "./print.js";
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
-const fps=10, frameCount=3*fps, frameMs=1000/fps;
-function reconstruct(phase) {
-  return Math.min(phase/14,(frameCount-1-phase)/7,1);
+const loopMs=3000, gifFps=10, videoFps=24;
+function reconstruct(ms) {
+  return Math.max(0,Math.min(ms/1400,(2900-ms)/700,1));
 }
 const sourceOnly={name:"Source only",help:"Only movement from a video or camera plays."};
 const movements = [
   {name:"Exposure wave",help:"A band of light travels down the image.",
     offset:(y,h,angle)=>46*Math.sin(y/h*2*Math.PI-angle)},
   {name:"Print flicker",help:"Brightness and grain flicker like an old print.",
-    offset:(y,h,angle)=>14*Math.sin(angle*5)+10*Math.sin(y*.83+angle*7)},
+    grain:true,offset:(y,h,angle)=>14*Math.sin(angle*5)+10*Math.sin(y*.83+angle*7)},
   {name:"Reconstruct",help:"Letters settle into place from the centre out.",progress:reconstruct},
   sourceOnly
 ];
@@ -38,7 +38,7 @@ export function motion({panel,canvas,project,report,download,action,guard}) {
         <label>Long edge<select id="motion-size">
           <option value="1920">1920 px</option><option value="1280">1280 px</option><option value="960">960 px</option>
         </select></label>
-        <p>Download · 3 seconds · 10 fps · Silent</p>
+        <p>3 seconds · Silent · GIF ${gifFps} fps · Video ${videoFps} fps</p>
         <div id="record"></div>
       </section>
       <section id="motion-source">
@@ -148,12 +148,12 @@ export function motion({panel,canvas,project,report,download,action,guard}) {
     }
   });
 
-  async function frame(n,id,settings,side) {
-    if (url && Number.isFinite(video.duration) && video.duration>0) {
-      const t=(n/fps)%video.duration;
+  async function frame(elapsed,id,settings,side) {
+    if (exporting && url && Number.isFinite(video.duration) && video.duration>0) {
+      const t=(elapsed/1000)%video.duration;
       if (video.seeking || Math.abs(video.currentTime-t)>.001) {
         await new Promise((resolve,reject)=>{
-          // A download can interrupt playback and start its own seek in the same turn.
+          // Stop must release a pending seek before another download starts.
           cancelSeek=video.onseeked=()=>{
             cancelSeek=video.onseeked=video.onerror=null;
             resolve();
@@ -168,18 +168,18 @@ export function motion({panel,canvas,project,report,download,action,guard}) {
     }
     if(id!==token) return;
     if (camera || url) ctx.drawImage(video,0,0,buffer.width,buffer.height);
-    await draw(buffer,preview,mode,n,settings,side,()=>id===token);
+    await draw(buffer,preview,mode,elapsed,settings,side,()=>id===token);
   }
 
-  async function draw(source,target,movement,n,settings,side,current) {
-    const phase=n%frameCount;
-    const angle=phase/frameCount*Math.PI*2;
+  async function draw(source,target,movement,elapsed,settings,side,current) {
+    const phase=elapsed%loopMs;
+    const angle=phase/loopMs*Math.PI*2;
     const {width:w,height:h}=source;
     const data=source.getContext("2d").getImageData(0,0,w,h).data;
     const layout={...settings.layout};
     if (movement.progress) layout.reconstruct=movement.progress(phase);
     if (movement.offset) {
-      layout.seed+=phase;
+      if (movement.grain) layout.seed+=Math.floor(phase/100);
       for(let y=0;y<h;y++) {
         const offset=movement.offset(y,h,angle);
         for(let i=y*w*4;i<(y+1)*w*4;i+=4) {
@@ -210,11 +210,11 @@ export function motion({panel,canvas,project,report,download,action,guard}) {
         const changed=previous!==key;
         if (!exporting && !document.hidden && tiles[0].offsetWidth && (changed || !reduced.matches)) {
           context.drawImage(live ? video : still,0,0,small.width,small.height);
-          const n=reduced.matches ? 0 : Math.floor(performance.now()/frameMs);
+          const elapsed=reduced.matches ? 0 : performance.now();
           for (const [i,movement] of movements.entries()) {
             if (disposed || exporting) break;
             if (changed || movement!==sourceOnly || live)
-              await draw(small,tiles[i],movement,n,project,160,()=>!disposed);
+              await draw(small,tiles[i],movement,elapsed,project,160,()=>!disposed);
           }
           if (!exporting) previous=key;
         }
@@ -248,10 +248,13 @@ export function motion({panel,canvas,project,report,download,action,guard}) {
     for (const el of panel.querySelectorAll("button,input,select")) {
       el.disabled = play ? !!camera && !!el.closest("#motion-source") : el!==transport;
     }
+    const fps=format==="GIF" ? gifFps : videoFps;
+    const frameCount=loopMs*fps/1000;
     const frames=[];
     try {
       const realtime = camera || (url && !(Number.isFinite(video.duration) && video.duration>0));
-      if (realtime) await video.play();
+      if (play && url && !realtime) video.currentTime=0;
+      if (realtime || (play && url)) await video.play();
       if (id!==token) return;
       if(!camera && !url) {
         const img=await createImageBitmap(new ImageData(new Uint8ClampedArray(await photo.pixels.arrayBuffer()),w,h));
@@ -263,8 +266,8 @@ export function motion({panel,canvas,project,report,download,action,guard}) {
       const start=performance.now();
       for(let n=0;play || n<frameCount;n++) {
         if(id!==token) return;
-        const tick=play ? Math.floor((performance.now()-start)/frameMs) : n;
-        await frame(tick,id,settings,play ? previewSide() : side);
+        const elapsed=play ? performance.now()-start : n*1000/fps;
+        await frame(elapsed,id,settings,play ? previewSide() : side);
         if(id!==token) return;
         canvas.hidden=true; preview.hidden=false;
         if(format==="GIF") {
@@ -285,7 +288,8 @@ export function motion({panel,canvas,project,report,download,action,guard}) {
         }
         if(id!==token) return;
         report(play ? (camera?"Camera on · Stop to disconnect":"Playing locally") : format+" · "+(n+1)+" / "+frameCount);
-        if (play || realtime) await wait(Math.max(0,start+(tick+1)*frameMs-performance.now()));
+        if (play) await new Promise(requestAnimationFrame);
+        else if (realtime) await wait(Math.max(0,start+(n+1)*1000/fps-performance.now()));
       }
       if(id!==token) return;
       const blob=format==="GIF" ? new Blob(frames,{type:"image/gif"}) : await encoder.finish(frameCount);

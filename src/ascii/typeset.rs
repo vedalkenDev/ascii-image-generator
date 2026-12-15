@@ -1,6 +1,6 @@
 //! Default website screens. Explicit character and dither controls use the regular renderer.
 use super::{
-    lerp_u8, spectrum_position, web_palette, Charset, ColorKind, Dither, Look, Mark, Samples,
+    lerp_u8, spectrum_position, web_palette, Charset, ColorKind, Dither, Look, Mark,
     Settings,
 };
 use crate::style::Style;
@@ -13,8 +13,8 @@ pub(super) enum Screen {
 }
 
 impl Screen {
-    pub(super) fn select(grid: &Samples, s: &Settings) -> Option<Self> {
-        if !grid.web || s.custom_ramp.is_some() || s.directional || s.dither != Dither::Default {
+    pub(super) fn select(web: bool, s: &Settings) -> Option<Self> {
+        if !web || s.custom_ramp.is_some() || s.directional || s.dither != Dither::Default {
             return None;
         }
         match (s.look, s.mark, s.charset) {

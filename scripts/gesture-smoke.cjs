@@ -22,14 +22,27 @@ async function check(page) {
       if (event.target.id === "ca-brightness" && event.isTrusted) window.rangeInputs++;
     });
   });
+  // Compare only artwork away from the drawer, toolbars and slider feedback.
+  const artwork = async () => {
+    await page.evaluate(() => new Promise(resolve =>
+      requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    return createHash("sha256").update(await page.screenshot({
+      clip: {x:550,y:250,width:410,height:300}
+    })).digest("hex");
+  };
+  const before = await artwork();
   const box = await slider.boundingBox();
   await page.mouse.move(box.x + box.width * 0.3, box.y + box.height / 2);
   await page.mouse.down();
   await page.mouse.move(box.x + box.width * 0.8, box.y + box.height / 2);
   assert(await page.evaluate(() => window.rangeInputs > 0), "trusted input must reach Rust during drag");
+  await page.waitForFunction(old => document.querySelector("#ca-studio").dataset.recipe !== old, original);
+  const held = await artwork();
+  assert.notEqual(held, before, "brightness must change the live canvas");
   await page.mouse.up();
   await page.waitForFunction(old => document.querySelector("#ca-studio").dataset.recipe !== old &&
     !document.querySelector("#ca-proof").disabled, original);
+  assert.equal(await artwork(), held, "release must not replace a blurry draft");
   await page.keyboard.press("Control+z");
   await ready(original);
   await slider.focus();

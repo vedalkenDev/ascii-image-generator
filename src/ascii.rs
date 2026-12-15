@@ -449,7 +449,7 @@ impl Samples {
         let automatic_ink = s.auto_levels && !s.invert && s.grain == 0.0 && s.custom_ramp.is_none()
             && s.mark == Mark::Chars && s.dither == Dither::Default && s.charset == Charset::Alphanumeric;
         let key = ToneKey {
-            print_screen: Screen::select(self, s).is_some(),
+            print_screen: Screen::select(self.web, s).is_some(),
             automatic_ink,
             adaptive: s.adaptive,
             focus: s.focus,
@@ -590,8 +590,7 @@ fn sample_size(img: &RgbaImage, s: &Settings) -> (u32, u32) {
     }
 }
 
-/// Keep the last two web grids within one sample budget. A draft can then
-/// alternate with the full grid just as square cells alternate with characters.
+/// Keep the last two web grids within one sample budget for style switches.
 #[derive(Default)]
 pub struct SampleCache {
     map: Option<std::sync::Arc<adaptive::Map>>,
@@ -607,7 +606,7 @@ impl SampleCache {
             self.source_gen = source_gen;
         }
         let (cols, rows) = sample_size(img, s);
-        let contours = web && measure_contours(img, cols, rows, s.mark);
+        let contours = web && measure_contours(img, cols, rows, s);
         let matches = |g: &Samples| (g.cols, g.rows, g.web, g.contours.is_some()) == (cols, rows, web, contours);
         if !self.grids[0].as_ref().is_some_and(matches) {
             self.grids.swap(0, 1);
@@ -618,7 +617,7 @@ impl SampleCache {
                 self.grids[1] = None;
             }
         }
-        let grid = self.grids[0].get_or_insert_with(|| sample_at(img, cols, rows, web, s.mark));
+        let grid = self.grids[0].get_or_insert_with(|| sample_at(img, cols, rows, web, s));
         if web && s.adaptive && grid.map.is_none() {
             grid.map = Some(self.map.get_or_insert_with(|| adaptive::Map::new(img).into()).clone());
         }
@@ -632,20 +631,22 @@ pub fn sample_image(img: &RgbaImage, s: &Settings) -> Samples {
 
 fn sample_grid(img: &RgbaImage, s: &Settings, web: bool) -> Samples {
     let (cols, rows) = sample_size(img, s);
-    let mut grid = sample_at(img, cols, rows, web, s.mark);
+    let mut grid = sample_at(img, cols, rows, web, s);
     if web && s.adaptive {
         grid.map = Some(adaptive::Map::new(img).into());
     }
     grid
 }
 
-fn measure_contours(img: &RgbaImage, cols: u32, rows: u32, mark: Mark) -> bool {
-    mark == Mark::Chars && img.width() >= 2 * cols && img.height() >= 2 * rows
+fn measure_contours(img: &RgbaImage, cols: u32, rows: u32, s: &Settings) -> bool {
+    // Fixed tonal letters never consult the sixteen subcell contour samples.
+    s.mark == Mark::Chars && img.width() >= 2 * cols && img.height() >= 2 * rows
+        && Screen::select(true, s) != Some(Screen::Type)
 }
 
-fn sample_at(img: &RgbaImage, cols: u32, rows: u32, web: bool, mark: Mark) -> Samples {
+fn sample_at(img: &RgbaImage, cols: u32, rows: u32, web: bool, s: &Settings) -> Samples {
     if web {
-        let measure = measure_contours(img, cols, rows, mark);
+        let measure = measure_contours(img, cols, rows, s);
         let (rgb, contours) = photo::area_samples(img, cols, rows, measure);
         let mut grid = Samples::new(cols, rows, rgb);
         grid.contours = contours;
@@ -702,7 +703,7 @@ fn tangent([left, right, up, down]: [f32; 4]) -> Option<char> {
 
 pub fn convert_samples(samples: &Samples, s: &Settings) -> (u32, u32, Vec<Cell>) {
     let map = samples.map.as_deref().filter(|_| s.adaptive);
-    let screen = Screen::select(samples, s);
+    let screen = Screen::select(samples.web, s);
     let ink = screen.and_then(|screen| screen.ink(s));
     let shade_type = screen == Some(Screen::Type) && s.adaptive && ink.is_some();
     let ink_balance = match map.and_then(|m| m.scene) {
@@ -875,7 +876,7 @@ fn shaded_color(web: bool, s: &Settings, rgb: [f32; 3], yv: f32, ch: char) -> [u
 /// Reuse glyphs for palette-only edits. `cells` must be the conversion of
 /// `samples` under `previous`. Return None when glyph reuse is uncertain.
 pub fn recolour(samples: &Samples, previous: &Settings, next: &Settings, cells: &[Cell]) -> Option<Vec<Cell>> {
-    if Screen::select(samples, previous).is_some() || Screen::select(samples, next).is_some() {
+    if Screen::select(samples.web, previous).is_some() || Screen::select(samples.web, next).is_some() {
         return None;
     }
     let mut comparable = *next;

@@ -317,7 +317,7 @@
 
       /* Adjust strip: columns, tone, what changed, the style's options. */
       .ca-tune {
-        top: 20px;
+        top: 10px;
         left: 20px;
         max-width: calc(100% - 40px);
         display: flex;
@@ -585,7 +585,7 @@
       .ca-options {
         width: var(--adjust-width);
         max-width: calc(100vw - 16px);
-        top: 134px;
+        top: 162px;
         left: 20px;
         transform-origin: top left;
         scroll-padding-block: 64px 16px;
@@ -863,14 +863,14 @@
       /* Style dock: every style, numbered for the keyboard. */
       .ca-dock {
         left: 50%;
-        bottom: 20px;
+        bottom: 10px;
         transform: translateX(-50%);
         max-width: calc(100% - 40px);
         min-width: 0;
         display: flex;
         gap: 2px;
         margin: 0;
-        padding: 6px 8px;
+        padding: 2px 8px;
         overflow-x: auto;
         scrollbar-width: none;
       }
@@ -886,10 +886,7 @@
         cursor: pointer;
         transition: background-color 160ms var(--ease-out);
       }
-      .ca-key {
-        font-size: 10px;
-        color: var(--dim);
-      }
+      .ca-key { display: none; }
       .ca-glyph {
         font-size: 11px;
         color: var(--cream);
@@ -1014,7 +1011,7 @@
       /* Phone: the stage on top, then the strip, then the dock, in flow. */
       @media (max-width: 759px) {
         .ca-bar {
-          height: 48px;
+          height: 44px;
           gap: 10px;
           padding: 0 16px;
         }
@@ -1063,7 +1060,7 @@
           order: 3;
           transform: none;
           gap: 4px;
-          padding: 8px;
+          padding: 2px 8px;
           overscroll-behavior-x: contain;
           scroll-snap-type: x proximity;
         }
@@ -1073,9 +1070,6 @@
           gap: 6px;
           padding: 0 12px;
           scroll-snap-align: start;
-        }
-        .ca-key {
-          display: none;
         }
         .ca-toast {
           top: 12px;
@@ -1094,7 +1088,7 @@
         display: flex;
         align-items: center;
         position: absolute;
-        top: 20px;
+        top: 10px;
         right: 20px;
         z-index: 2;
         background: var(--panel-glass);
@@ -1178,7 +1172,7 @@
         .ca-tools button { padding: 0 clamp(3px, 1.1vw, 7px); min-height: 40px; }
         .ca-magnify { margin-left: 0; }
         .ca-tools { gap: 0; }
-        .ca-tune { flex: none; flex-wrap: nowrap; padding: 5px 10px; gap: 8px; }
+        .ca-tune { flex: none; flex-wrap: nowrap; padding: 2px 10px; gap: 8px; }
         .ca-cols { flex: 1 1 0; min-width: 0; }
         #ca-columns { min-width: 0; height: 40px; }
         #ca-columns-number { width: 54px; height: 38px; }
@@ -1196,14 +1190,16 @@
         .ca-tools #ca-redo::before { transform: scaleX(-1); }
         .ca-magnify button { min-width: 32px; }
         .ca-dock { flex: none; }
+        .ca-work { --adjust-height: 44dvh; }
         .ca-options {
           inset: auto 8px 8px auto;
-          max-height: 44dvh;
+          max-height: var(--adjust-height);
           width: min(370px, 100vw - 16px);
           transform-origin: bottom;
         }
-        .ca-work:has(.ca-options:popover-open) { padding-bottom: max(0px, calc(44dvh - 140px)); }
-        .ca-work:has(.ca-options:popover-open) :is(.ca-tune, .ca-dock, .ca-tools) { visibility: hidden; }
+        .ca-work:has(.ca-options:popover-open) { padding-bottom: calc(var(--adjust-height) + 12px); }
+        .ca-work:has(.ca-options:popover-open) :is(.ca-tune, .ca-dock, .ca-tools),
+        #ca-app[data-immersive] :is(.ca-tune, .ca-dock) { display: none; }
         canvas { min-height: 80px; }
         .ca-bar { gap: 6px; padding: 0 10px; }
         .ca-replace { padding-inline: 4px; }
@@ -1409,7 +1405,6 @@
         .ca-style { padding-inline: 7px; }
         .ca-style .ca-glyph { width: 36px; }
       }
-      .ca-style:has(input:checked) .ca-key { color: var(--amber); }
       @media (prefers-reduced-motion:no-preference) {
         #ca-app[data-drag] .ca-drop > div::before {
           animation: var(--grid-motion, none) 2.4s steps(12) infinite;
@@ -1546,8 +1541,7 @@
       }
       @media (max-height: 500px) and (max-width: 759px) {
         .ca-bar { height: 40px; }
-        .ca-dock, .ca-tune { padding-block: 2px; }
-        .ca-options { max-height: 65dvh; }
+        .ca-work { --adjust-height: min(65dvh, calc(100dvh - 180px)); }
       }
       #ca-app[data-keyboard] *, #ca-app[data-keyboard] *::after {
         transition-duration: 0s !important;
@@ -1561,13 +1555,14 @@
       .ca-boot, .ca-drop { text-align: center; }
       :is(.ca-dims,#ca-output,#ca-fit,#ca-state,#file-proof output,#studio output) { font-variant-numeric: tabular-nums; }
       @media (min-width: 760px) {
-        .ca-tools, .ca-tune { background: var(--charcoal); padding-block: 8px; }
+        .ca-tools, .ca-tune { background: var(--charcoal); padding-block: 4px; }
         .ca-tools #ca-original, .ca-magnify { border-left: 1px solid var(--line); }
         .ca-tune { gap: 12px; }
         #ca-columns-number { height: 36px; }
         .ca-dock { width: max-content; border-block: 1px solid var(--line); background: var(--charcoal); }
       }
       @media (min-width: 960px) {
+        .ca-options { top: 118px; max-height: max(160px, calc(100dvh - 188px)); }
         .ca-tools button { font-size: 12px; }
         .ca-magnify button { min-width: 34px; }
       }
@@ -1635,6 +1630,7 @@
   </head>
   <body>
     <div id="ca-app">
+    <div class="ca-top">
     <header class="ca-bar">
       <h1 class="ca-title"><img src="orbit.svg" alt="" width="26" height="26">Cosmic Archive</h1>
       <p id="ca-status" role="status" data-state="loading">
@@ -1687,6 +1683,7 @@
       <button type="button" id="ca-studio" aria-expanded="false" aria-pressed="false" aria-controls="studio" disabled>Finish</button>
       <button type="button" id="ca-motion" aria-pressed="false" aria-controls="studio" disabled>Motion</button>
     </nav>
+    </div>
     <main class="ca-work">
     <!-- The editor canvas captures Tab. It becomes inert while the inspector is open. -->
     <aside id="ca-panel" aria-label="Controls" aria-busy="true" data-state="empty"></aside>

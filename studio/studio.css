@@ -1,3 +1,4 @@
+.ca-top { flex:none; }
 #ca-modes {
   display:flex;
   flex:none;
@@ -14,6 +15,12 @@
   background:transparent;
   border:0;
   border-bottom:2px solid transparent;
+}
+@media(min-width:960px) {
+  .ca-top { display:flex; }
+  .ca-top .ca-bar { flex:1; min-width:0; }
+  #ca-modes { padding-right:12px; }
+  #ca-modes button { flex:none; padding-inline:clamp(10px,1.4vw,24px); }
 }
 #ca-modes button:enabled:hover { color:var(--cream); border-color:var(--cyan); }
 #ca-modes button:disabled { color:var(--dim); }

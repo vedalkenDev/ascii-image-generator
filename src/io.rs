@@ -513,12 +513,65 @@ pub fn cells_rgba_at(cols: u32, rows: u32, grid: &[Cell], w: u32, h: u32) -> Rgb
     area_preview(cols, rows, grid, w, h, None)
 }
 
+// The compact monochrome screen has identical red and green channels and
+// opaque pixels. Filter one scanline at a time instead of allocating a full
+// floating-point RGBA image, keeping the same triangle kernel and rounding.
+fn resize_ink(art: &RgbaImage, w: u32, h: u32) -> RgbaImage {
+    fn taps(input: u32, output: u32) -> Vec<(usize, Vec<f32>)> {
+        let ratio = input as f32 / output as f32;
+        let radius = ratio.max(1.);
+        (0..output).map(|i| {
+            let centre = (i as f32 + 0.5) * ratio;
+            let start = (centre - radius).floor() as u32;
+            let end = ((centre + radius).ceil() as u32).min(input);
+            let mut weights: Vec<_> = (start..end).map(|j| {
+                (1. - ((j as f32 - (centre - 0.5)) / radius).abs()).max(0.)
+            }).collect();
+            let sum: f32 = weights.iter().sum();
+            for weight in &mut weights { *weight /= sum; }
+            (start as usize, weights)
+        }).collect()
+    }
+    let xs = taps(art.width(), w);
+    let ys = taps(art.height(), h);
+    let width = art.width() as usize;
+    let mut row = vec![[0f32; 2]; width];
+    let mut out = RgbaImage::new(w, h);
+    for (line, (start, weights)) in out.as_mut().chunks_exact_mut(w as usize * 4).zip(ys) {
+        row.fill([0.; 2]);
+        for (y, weight) in weights.into_iter().enumerate() {
+            if weight == 0. { continue; }
+            let offset = (start + y) * width * 4;
+            let pixels = &art.as_raw()[offset..offset + width * 4];
+            for (v, p) in row.iter_mut().zip(pixels.chunks_exact(4)) {
+                v[0] += p[0] as f32 * weight;
+                v[1] += p[2] as f32 * weight;
+            }
+        }
+        for (p, (x, weights)) in line.chunks_exact_mut(4).zip(&xs) {
+            let mut rg = 0.;
+            let mut blue = 0.;
+            for (v, weight) in row[*x..].iter().zip(weights) {
+                rg += v[0] * weight;
+                blue += v[1] * weight;
+            }
+            let rg = rg.round() as u8;
+            p.copy_from_slice(&[rg, rg, blue.round() as u8, 255]);
+        }
+    }
+    out
+}
+
 /// A subpixel character cannot carry a legible outline. Measure each glyph
 /// once using the export font, then filter its average ink over the viewport.
 pub fn small_chars(cols: u32, rows: u32, grid: &[Cell], w: u32, h: u32) -> RgbaImage {
     if grid.first().is_some_and(|c| c.compact) && w > cols && h > rows {
         let size = cell_px_at(cols, rows, Mark::Chars, w.max(h).clamp(1024, 2560));
         if let Ok(art) = compact_preview(cols, rows, grid, size) {
+            let [r, g, _] = paper(grid);
+            if r == g && grid.iter().all(|c| c.color[0] == c.color[1]) {
+                return resize_ink(&art, w, h);
+            }
             return image::imageops::resize(&art, w, h, image::imageops::FilterType::Triangle);
         }
     }
@@ -1067,6 +1120,18 @@ mod tests {
             assert_eq!(String::from_utf8(svg).unwrap().contains("#202dd0"), !transparent);
         }
         assert!(to_html(2, 1, &grid).contains("background:#202dd0"));
+    }
+
+    #[test]
+    fn ink_filter_matches_triangle_at_fractional_scales() {
+        let ink = RgbaImage::from_fn(151, 93, |x, y| {
+            let v = ((x * 7) ^ (y * 13)) as u8;
+            Rgba([v, v, v.saturating_add(3), 255])
+        });
+        for (w,h) in [(151,93), (101,61), (79,55), (31,13), (220,157), (1,1)] {
+            let reference = image::imageops::resize(&ink, w, h, image::imageops::FilterType::Triangle);
+            assert_eq!(resize_ink(&ink, w, h).as_raw(), reference.as_raw());
+        }
     }
 
     #[test]

@@ -139,7 +139,7 @@ async function check(browser, dist, shots) {
   await drag("dragleave");
   await field("#ca-columns-number","180");
   await state("180 ×");
-  await click(".ca-more");
+  await click("#ca-adjust");
   await click('[aria-controls="adjust-shape"]');
   await click('input[name=medium][value="5"]');
   await page.waitForFunction(() => document.querySelector("#ca-style-note").textContent.includes("Lines"));
@@ -183,7 +183,7 @@ async function check(browser, dist, shots) {
   await page.emulateMedia({reducedMotion:"reduce"});
   await page.reload();
   await ready();
-  await click(".ca-more");
+  await click("#ca-adjust");
   assert.deepEqual(await page.evaluate(() => document.getAnimations().map(a=>a.animationName)), []);
   assert.deepEqual(await page.evaluate(() => window.startedAnimations), []);
   await click('.ca-look[aria-label="Apply Lines"]');
@@ -239,7 +239,7 @@ async function check(browser, dist, shots) {
     console.log("Amber", width, amber);
     assert(amber.peak > 100 && amber.warm > 100, "Amber CRT lost its highlights or hue");
     await shot("width-"+width);
-    await click(".ca-more");
+    await click("#ca-adjust");
     await shot("adjust-"+width);
     const bounds = await page.locator("#ca-options").boundingBox();
     assert(bounds.x >= 0 && bounds.x + bounds.width <= width && bounds.y >= 0 && bounds.y + bounds.height <= 844);
@@ -289,20 +289,20 @@ async function check(browser, dist, shots) {
   await touch.locator("#ca-toast[data-tone=error]").getByText(/Try a PNG/).waitFor();
   await touch.locator("#still-input").setInputFiles(path.resolve("sample.png"));
   await touch.locator('#ca-studio[data-name="sample.png"]').waitFor();
-  await touch.locator(".ca-more").tap();
+  await touch.locator("#ca-adjust").tap();
   await touch.locator("#ca-options").waitFor();
   assert(await touch.evaluate(() => [".ca-bar",".ca-tools","#ca-options"].every(s=>{
     const el=document.querySelector(s);
     return el.scrollWidth <= el.clientWidth;
   })), "touch overflow");
-  await touch.locator("#ca-options .ca-link").first().tap();
+  await touch.locator("#ca-adjust").tap();
   await touch.locator("#ca-options").waitFor({state:"hidden"});
   await touch.setViewportSize({width:390,height:844});
   assert(await touch.evaluate(() => [".ca-bar",".ca-tools",".ca-tune"].every(s=>{
     const el=document.querySelector(s);
     return el.scrollWidth <= el.clientWidth;
   })), "390px toolbar overflow");
-  assert(await touch.locator(".ca-tools button, .ca-more, #ca-columns").evaluateAll(controls =>
+  assert(await touch.locator(".ca-tools button, #ca-adjust, #ca-columns").evaluateAll(controls =>
     controls.every(el => el.getBoundingClientRect().height >= 44)), "short touch targets");
   await touch.close();
   console.log("Startup, reduced motion, drop hints, shortcuts, focused download, selected style and touch drawer passed.");

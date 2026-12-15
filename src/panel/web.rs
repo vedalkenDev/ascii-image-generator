@@ -473,9 +473,6 @@ fn write(doc: &Document, old: Option<&View>, view: &View, edited: &[String]) {
         set_flag(&el, "data-custom", view.custom);
     }
     let options = format!("Adjust · {}", view.style.name());
-    if let Some(el) = by_id("ca-options-label") {
-        set_text(&el, if view.custom { "Options •" } else { "Options" });
-    }
     if let Some(el) = by_id("ca-options-title") { set_text(&el, &options); }
     if let Some(el) = by_id("ca-style-note") {
         let note = if view.custom {
@@ -494,7 +491,7 @@ fn write(doc: &Document, old: Option<&View>, view: &View, edited: &[String]) {
     if let Some(help) = by_id("ca-dither-help") {
         let method = view.settings.dither;
         let note = match method {
-            Dither::Default => "Use the texture of the selected medium.".into(),
+            Dither::Default => "Use the texture of the selected pattern.".into(),
             Dither::Off => "Keep tones smooth without a pattern.".into(),
             _ => format!("Algorithm: {}", method.name()),
         };

@@ -56,7 +56,7 @@ async function check(page) {
     });
     await settled();
     const before = await recipe();
-    await page.click(".ca-more");
+    await page.click("#ca-adjust");
     await settled();
     const drawer = page.locator("#ca-options");
     assert(await drawer.evaluate(panel => {
@@ -102,7 +102,7 @@ async function check(page) {
 
   await page.click('[data-glyph="stipple"]');
   await wait("|stipple|");
-  await page.click(".ca-more");
+  await page.click("#ca-adjust");
   const visible = selector => page.locator(selector).waitFor({state:"visible"});
   const hidden = selector => page.locator(selector).waitFor({state:"hidden"});
   await page.click('[aria-controls="adjust-shape"]');

@@ -229,11 +229,10 @@ function projectFiles() {
   panel.append(input);
   line("Projects include your image. Styles save only the treatment and mask.","p");
 }
-const modes = document.getElementById("ca-modes");
 const adjust = document.getElementById("ca-adjust");
 const animate = document.getElementById("ca-motion");
 function selectMode(active) {
-  for (const mode of modes.children) mode.setAttribute("aria-pressed",String(mode===active));
+  for (const mode of [button,animate]) mode.setAttribute("aria-pressed",String(mode===active));
   button.setAttribute("aria-expanded",String(active===button));
   box.setAttribute("aria-label",active===animate ? "Motion controls" : "Finishing controls");
   $("nav").hidden = active===animate;
@@ -720,9 +719,10 @@ controls.addEventListener("click",event => {
   }
   document.getElementById("ca-options").scrollTop=0;
 });
-adjust.onclick = () => {
-  if (!box.hidden) closeStudio();
-  else document.getElementById("ca-options")?.togglePopover();
+adjust.onclick = event => {
+  if (box.hidden) return;
+  event.preventDefault();
+  closeStudio();
 };
 button.onclick = () => openStudio(false);
 animate.onclick = () => openStudio(true);

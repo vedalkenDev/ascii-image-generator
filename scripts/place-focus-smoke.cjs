@@ -10,7 +10,7 @@ async function check(page, mobile) {
   const applied = value => page.waitForFunction(expected =>
     document.querySelector("#ca-studio").dataset.recipe === expected, value);
   const pick = async () => {
-    await activate(".ca-more");
+    await activate("#ca-adjust");
     if (!await page.locator("#ca-focus-controls[open]").count()) await activate("#ca-focus-controls summary");
     await activate("#ca-pick-focus");
     await area.waitFor();

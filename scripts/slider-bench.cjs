@@ -29,7 +29,7 @@ async function benchmark(page) {
     return createHash("sha256").update(await page.screenshot({clip})).digest("hex");
   }
   await load("drag.png");
-  await page.click(".ca-more");
+  await page.click("#ca-adjust");
   const slider = page.locator("#ca-brightness");
   await slider.waitFor();
   await slider.scrollIntoViewIfNeeded();

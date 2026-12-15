@@ -28,7 +28,7 @@ async function check(page, mobile) {
   await page.waitForFunction(() => document.querySelector("#ca-studio").dataset.recipe.split("|")[2] === "64");
   const base = await recipe();
   const open = async () => {
-    await activate(".ca-more");
+    await activate("#ca-adjust");
     if (!await page.locator("#ca-focus-controls[open]").count()) await activate("#ca-focus-controls summary");
     await activate("#ca-brush-focus");
     await page.waitForSelector(".ca-focus-area");

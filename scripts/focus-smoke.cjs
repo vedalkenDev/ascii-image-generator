@@ -18,7 +18,7 @@ async function check(page) {
   await page.press("#ca-columns-number", "Enter");
   await page.waitForFunction(() => document.querySelector("#ca-studio").dataset.recipe.includes("|colour|64|"));
   const original = await recipe();
-  await page.click(".ca-more");
+  await page.click("#ca-adjust");
   await page.click("#ca-focus-controls summary");
   assert.equal(await page.locator("#ca-focus").evaluate(el => el.valueAsNumber), 0);
   await set("focus-radius", 0.25);
@@ -33,7 +33,7 @@ async function check(page) {
   await applied(positioned);
   await page.click("#ca-redo");
   await applied(focused);
-  await page.click(".ca-more");
+  await page.click("#ca-adjust");
   await page.fill("#ca-recipe-name", "Portrait");
   await page.click("#ca-recipe-save");
   const saved = page.getByRole("button", {name:"Apply Portrait", exact:true});
@@ -42,7 +42,7 @@ async function check(page) {
   await applied(original);
   await page.reload();
   await page.waitForSelector("#ca-studio[data-source]:enabled", {state:"attached"});
-  await page.click(".ca-more");
+  await page.click("#ca-adjust");
   await saved.click();
   await applied(focused);
   for (const [key, expected] of [["focus", 1], ["focus-radius", 0.25], ["focus-x", 0.75], ["focus-y", 0.25]]) {

@@ -508,33 +508,6 @@
       .ca-link[aria-disabled="true"] {
         color: var(--dim);
       }
-      .ca-more {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-        height: 32px;
-        padding: 0 10px;
-        border: 1px solid color-mix(in srgb, var(--sage) 36%, var(--panel));
-        background: var(--charcoal);
-        color: var(--cream);
-        font-size: 12px;
-        white-space: nowrap;
-        transition:
-          border-color 160ms var(--ease-out),
-          background-color 160ms var(--ease-out),
-          color 160ms var(--ease-out);
-      }
-      .ca-chev::after {
-        content: "▾";
-      }
-      #ca-app:has(#ca-options:popover-open) .ca-more {
-        border-color: var(--amber);
-        background: var(--selected);
-        color: var(--cream);
-      }
-      #ca-app:has(#ca-options:popover-open) .ca-chev::after {
-        content: "▴";
-      }
       #ca-app:has(#ca-export-menu:popover-open) .ca-caret {
         background: rgba(10, 11, 10, 0.14);
       }
@@ -1023,7 +996,6 @@
         .ca-split:hover:has(.ca-export:not(:disabled)) {
           background: #f0b04f;
         }
-        .ca-more:hover,
         .ca-secondary:hover:not(:disabled) {
           border-color: var(--sage);
         }
@@ -1082,9 +1054,6 @@
         .ca-cols {
           order: -2;
           flex: 1 1 auto;
-        }
-        .ca-more {
-          order: -1;
         }
         .ca-tune .ca-dial {
           flex: 1 1 140px;
@@ -1213,7 +1182,6 @@
         .ca-cols { flex: 1 1 0; min-width: 0; }
         #ca-columns { min-width: 0; height: 40px; }
         #ca-columns-number { width: 54px; height: 38px; }
-        .ca-more { height: 40px; padding-inline: 8px; }
         .ca-tools button { min-height: 42px; }
         .ca-tools #ca-fit { min-width: 40px; padding: 0 1px; }
         .ca-tools :is(#ca-undo,#ca-redo) { font-size: 0; width: 34px; padding: 0; }
@@ -1596,7 +1564,7 @@
         .ca-tools, .ca-tune { background: var(--charcoal); padding-block: 8px; }
         .ca-tools #ca-original, .ca-magnify { border-left: 1px solid var(--line); }
         .ca-tune { gap: 12px; }
-        .ca-more, #ca-columns-number { height: 36px; }
+        #ca-columns-number { height: 36px; }
         .ca-dock { width: max-content; border-block: 1px solid var(--line); background: var(--charcoal); }
       }
       @media (min-width: 960px) {
@@ -1606,14 +1574,13 @@
       @media (min-width: 760px) and (max-width: 959px) {
         .ca-tools, .ca-tune { padding-inline: 5px; gap: 0; }
         .ca-tools button { padding-inline: 5px; }
-        .ca-more { margin-left: 8px; }
       }
       @media (max-width: 759px) {
         .ca-tools { justify-content: space-evenly; padding-inline: 3px; }
         .ca-style { scroll-snap-align: start; min-height: 42px; }
         .ca-dock { scroll-snap-type: x proximity; }
         #ca-app .ca-bar :is(#ca-open,#ca-open-more,.ca-hint-key,#ca-exit,#ca-inbox,#ca-studio,.ca-export,.ca-caret) { min-height: 40px; }
-        .ca-tools button, .ca-more, #ca-auto-detail, #ca-columns, #ca-columns-number { min-height: 44px; }
+        .ca-tools button, #ca-auto-detail, #ca-columns, #ca-columns-number { min-height: 44px; }
         .ca-tools #ca-original { border-left: 1px solid var(--line); }
       }
       @media (min-width: 390px) and (max-width: 759px) {
@@ -1716,7 +1683,7 @@
     <button type="button" id="print" class="ca-export" aria-label="Download print PNG" hidden><span class="ca-wide">Download print </span>PNG</button>
     </header>
     <nav id="ca-modes" aria-label="Workspace">
-      <button type="button" id="ca-adjust" aria-controls="ca-panel" aria-pressed="true">Adjust</button>
+      <button type="button" id="ca-adjust" popovertarget="ca-options">Adjust</button>
       <button type="button" id="ca-studio" aria-expanded="false" aria-pressed="false" aria-controls="studio" disabled>Finish</button>
       <button type="button" id="ca-motion" aria-pressed="false" aria-controls="studio" disabled>Motion</button>
     </nav>

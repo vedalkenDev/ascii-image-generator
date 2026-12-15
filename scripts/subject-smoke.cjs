@@ -35,7 +35,7 @@ smoke(async page => {
   assert.match(lines,/^v5\|.*\|adaptive=true$/);
   assert.doesNotMatch(lines,/mask=|brush=/);
   const original = await rendered();
-  await page.click(".ca-more");
+  await page.click("#ca-adjust");
   await page.fill("#ca-recipe-name","Adaptive");
   await page.press("#ca-recipe-name","Enter");
   const saved = page.getByRole("button",{name:"Apply Adaptive",exact:true});
@@ -51,7 +51,7 @@ smoke(async page => {
   assert.notDeepEqual(original,second);
   await page.click('[data-glyph="hatch"]');
   await page.waitForFunction(()=>document.querySelector("#ca-studio").dataset.recipe.includes("|hatch|"));
-  await page.click(".ca-more");
+  await page.click("#ca-adjust");
   await saved.click();
   await page.waitForFunction(value=>document.querySelector("#ca-studio").dataset.recipe===value,subject);
   assert.deepEqual(await rendered(),second,"the saved look must reanalyse the new subject");

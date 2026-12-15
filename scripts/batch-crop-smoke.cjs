@@ -51,7 +51,7 @@ async function run(browser) {
   await edit(0);
   const adaptive = await page.getAttribute("#ca-studio","data-recipe");
   assert.match(adaptive,/^v5\|.*adaptive=true/);
-  await page.click(".ca-more");
+  await page.click("#ca-adjust");
   await page.fill("#ca-recipe-name","From another picture");
   await page.press("#ca-recipe-name","Enter");
   await page.getByRole("button",{name:"Apply From another picture",exact:true}).waitFor();

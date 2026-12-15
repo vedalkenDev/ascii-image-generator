@@ -13,7 +13,7 @@ async function check(page) {
   await page.press("#ca-columns-number", "Enter");
   await page.waitForFunction(() => document.querySelector("#ca-studio").dataset.recipe.includes("|700|"));
   const original = await recipe();
-  await page.click(".ca-more");
+  await page.click("#ca-adjust");
   const slider = page.locator("#ca-brightness");
   await slider.scrollIntoViewIfNeeded();
   await page.evaluate(() => {
@@ -49,7 +49,7 @@ async function check(page) {
     await page.waitForFunction(() => document.querySelector("#ca-studio").dataset.recipe.includes("|brightness=0.2|")
       && !document.querySelector("#ca-proof").disabled);
     const edited = await recipe();
-    if (interruption === "close") await page.click(".ca-more");
+    if (interruption === "close") await page.click("#ca-adjust");
     await slider.press("ArrowRight");
     await page.waitForFunction(old => document.querySelector("#ca-studio").dataset.recipe !== old, edited);
     await page.keyboard.press("Control+z");

@@ -30,7 +30,7 @@ async function upgrade(browser, previous, candidate) {
   await page.click('[data-glyph="terminal"]');
   await page.fill("#ca-columns-number","120");
   await page.press("#ca-columns-number","Enter");
-  await page.click(".ca-more");
+  await page.click("#ca-adjust");
   await page.click("#ca-focus-controls summary");
   await page.fill("#ca-focus-number","0.7");
   await page.press("#ca-focus-number","Enter");
@@ -59,7 +59,7 @@ async function upgrade(browser, previous, candidate) {
   await ready();
   await page.waitForSelector('#ca-studio[data-name="sample.png"]',{state:"attached"});
   assert.deepEqual(await artwork(),original);
-  await page.click(".ca-more");
+  await page.click("#ca-adjust");
   const savedLook = page.getByRole("button",{name:"Apply Pre-upgrade",exact:true});
   await savedLook.scrollIntoViewIfNeeded();
   await savedLook.locator("img").waitFor();

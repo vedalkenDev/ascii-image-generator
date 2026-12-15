@@ -82,7 +82,7 @@ async function run(browser) {
   });
   assert(fs.readFileSync(await (await fallback).path()).equals(bytes));
   console.log("Simulated decode error followed by immediate close retained identical bytes.");
-  await click(".ca-more");
+  await click("#ca-adjust");
   const recipe=()=>p.locator("#ca-studio").getAttribute("data-recipe");
   const initial=await recipe();
   for(const [key,changed] of Object.entries({brightness:0.22,contrast:1.65,grain:0.36,knob:0.48})) {

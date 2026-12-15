@@ -69,7 +69,7 @@ async function run(browser) {
   await page.waitForFunction(async()=> (await (await import("/studio/archive.js")).read("draft"))?.crop?.join(",")==="150,0,150,150");
   await page.reload();
   await frame(true);
-  await page.click(".ca-more");
+  await page.click("#ca-adjust");
   await page.click("#ca-focus-controls summary");
   await page.click("#ca-pick-focus");
   await page.locator(".ca-focus-area").waitFor({state:"visible"});

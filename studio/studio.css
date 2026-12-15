@@ -17,6 +17,7 @@
 }
 #ca-modes button:enabled:hover { color:var(--cream); border-color:var(--cyan); }
 #ca-modes button:disabled { color:var(--dim); }
+#ca-app:has(#ca-options:popover-open) #ca-adjust,
 #ca-modes button[aria-pressed=true] { color:var(--amber); border-color:currentColor; background:var(--selected); }
 #ca-app[data-immersive] #ca-modes { display:none; }
 #ca-app[data-interacting] :is(.ca-tools,.ca-dock,.ca-tune,#ca-toast) {
@@ -761,10 +762,8 @@
 }
 @media(max-width:759px) {
   #ca-adjust-groups button { min-height:44px; }
-  .ca-tune .ca-more { gap:4px; padding-inline:5px; }
 }
 @media(max-width:389px) {
-  .ca-tune .ca-chev { display:none; }
   .ca-tune .ca-cols { gap:3px; }
   .ca-tune #ca-columns-number { width:41px; }
   .ca-tune .ca-cols-label { margin-right:0; }

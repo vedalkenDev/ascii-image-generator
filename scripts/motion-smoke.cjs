@@ -80,7 +80,7 @@ async function check(browser, reduced) {
   await page.click("#ca-undo");
   await page.waitForFunction(() => document.querySelector("#ca-studio").dataset.recipe.includes("|terminal|"));
 
-  await page.click(".ca-more");
+  await page.click("#ca-adjust");
   const brightness = page.locator("#ca-brightness");
   await brightness.focus();
   for (const [key,value] of [["ArrowLeft",-.01],["ArrowRight",0],["ArrowRight",.01]]) {

@@ -30,7 +30,7 @@ async function check(browser, dist) {
     return page.screenshot({clip:{x:510, y:260, width:260, height:200}});
   };
   const original = await recipe();
-  await click(".ca-more");
+  await click("#ca-adjust");
   await click('[aria-controls="adjust-shape"]');
   await click("#ca-placement summary");
   const ramp = page.locator("#ca-ramp");
@@ -72,7 +72,7 @@ async function check(browser, dist) {
   await applied(beforeGradient);
   await click("#ca-redo");
   await applied("midtones=#d3452b");
-  await click(".ca-more");
+  await click("#ca-adjust");
   for (const [name, hex] of [["shadows","#102030"], ["midtones","#cc5522"], ["highlights","#ffeed1"]]) {
     await page.locator('input[name=' + name + ']').evaluate((el, hex) => {
       el.value = hex;
@@ -96,7 +96,7 @@ async function check(browser, dist) {
   await applied("dither=Floyd–Steinberg");
   await click("#ca-redo");
   await applied(custom);
-  await click(".ca-more");
+  await click("#ca-adjust");
   await click("#ca-reset");
   await applied(original);
   await page.keyboard.press("Escape");
@@ -104,7 +104,7 @@ async function check(browser, dist) {
   await applied(custom);
   await page.reload();
   await ready();
-  await click(".ca-more");
+  await click("#ca-adjust");
   await click('.ca-look[aria-label="Apply Contours"]');
   await applied(custom);
   assert.equal(await ramp.inputValue(), characters);

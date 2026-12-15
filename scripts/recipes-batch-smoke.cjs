@@ -16,7 +16,7 @@ async function run(browser) {
   const recipe = () => page.getAttribute("#ca-studio", "data-recipe");
   const waitRecipe = value => page.waitForFunction(value => document.querySelector("#ca-studio").dataset.recipe === value, value);
   const openRecipes = async () => {
-    await page.click(".ca-more");
+    await page.click("#ca-adjust");
     await page.waitForSelector("#ca-recipe-name");
   };
   const save = async name => {
@@ -42,7 +42,7 @@ async function run(browser) {
   await page.waitForFunction(first => document.querySelector("#ca-studio").dataset.recipe !== first, first);
   // Save an extended recipe. The ZIP check below compares each result against
   // a direct render with the full character ramp, palette and column count.
-  await page.click(".ca-more");
+  await page.click("#ca-adjust");
   await page.click('[aria-controls="adjust-shape"]');
   await page.click("#ca-placement summary");
   const ramp = " .-|/\\o#@";

@@ -36,7 +36,7 @@ async function run(browser) {
   await sender.press("#ca-columns-number", "Tab");
   await sender.waitForFunction(value => document.querySelector("#ca-studio").dataset.recipe.split("|")[2] === value, columns);
   const recipe = await sender.getAttribute("#ca-studio","data-recipe");
-  await sender.click(".ca-more");
+  await sender.click("#ca-adjust");
   await sender.fill("#ca-recipe-name", "Private name");
   await sender.click("#ca-recipe-save");
   await sender.click("#ca-share-look");

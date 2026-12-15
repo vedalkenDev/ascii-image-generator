@@ -1220,7 +1220,7 @@ pub fn panel_markup() -> String {
     }).collect();
     let dithers: String = Dither::ALL.into_iter().enumerate().map(|(i, method)| {
         let (name, texture) = match method {
-            Dither::Default => ("Medium default", "default"),
+            Dither::Default => ("Pattern default", "default"),
             Dither::Off => ("Off", "off"),
             Dither::Bayer => ("Grid", "grid"),
             Dither::FloydSteinberg => ("Fine grain", "fine"),
@@ -1233,7 +1233,7 @@ pub fn panel_markup() -> String {
         format!(r#"<label>{label}<input type="color" name="{key}"></label>"#)
     }).collect();
     format!(
-        "<div class=\"ca-tune\" role=\"group\" aria-label=\"Adjust\">\
+        "<div class=\"ca-tune\" role=\"group\" aria-label=\"Detail\">\
            <div class=\"ca-cols\">\
              <label class=\"ca-cols-label\" for=\"ca-columns\">Detail</label>\
              <button type=\"button\" name=\"auto-detail\" id=\"ca-auto-detail\" aria-pressed=\"true\" title=\"Fit detail to the image on screen\">Auto</button>\
@@ -1242,8 +1242,6 @@ pub fn panel_markup() -> String {
                inputmode=\"numeric\" aria-label=\"Detail value\" aria-describedby=\"ca-columns-hint\">\
              <p class=\"ca-hint\" id=\"ca-columns-hint\" aria-live=\"polite\"></p>\
            </div>\
-           <button type=\"button\" class=\"ca-more\" popovertarget=\"ca-options\">\
-             <span id=\"ca-options-label\">Options</span><span class=\"ca-chev\" aria-hidden=\"true\"></span></button>\
          </div>\
          <div class=\"ca-tools\" role=\"group\" aria-label=\"Explore\">\
          <div class=\"ca-undo-group\">\
@@ -1263,14 +1261,14 @@ pub fn panel_markup() -> String {
          <input type=\"hidden\" name=\"inspect\" id=\"ca-inspect\">\
          <input type=\"hidden\" name=\"original\" id=\"ca-source\">\
          <div class=\"ca-drawer ca-options\" id=\"ca-options\" popover aria-labelledby=\"ca-options-title\">\
-           <h2 class=\"ca-drawer-head\" ><span id=\"ca-options-title\">Options</span><button class=\"ca-link\" popovertarget=\"ca-options\" popovertargetaction=\"hide\">Done</button></h2>\
+           <h2 class=\"ca-drawer-head\" ><span id=\"ca-options-title\">Adjust</span><button class=\"ca-link\" popovertarget=\"ca-options\" popovertargetaction=\"hide\">Done</button></h2>\
            <p class=\"ca-help\" id=\"ca-style-note\"></p>\
            <div class=\"ca-edited\" id=\"ca-edited\"><span class=\"ca-dot\" aria-hidden=\"true\"></span>\
              <span id=\"ca-style-state\"></span>\
              <button type=\"button\" class=\"ca-link\" id=\"ca-reset\" name=\"reset\" aria-disabled=\"true\">Reset</button></div>\
            <div id=\"ca-adjust-groups\" role=\"group\" aria-label=\"Adjustments\">\
-             <button type=\"button\" aria-pressed=\"true\" aria-controls=\"adjust-light\">Basics</button>\
-             <button type=\"button\" aria-pressed=\"false\" aria-controls=\"adjust-shape\">Shape</button>\
+             <button type=\"button\" aria-pressed=\"true\" aria-controls=\"adjust-light\">Tone</button>\
+             <button type=\"button\" aria-pressed=\"false\" aria-controls=\"adjust-shape\">Style</button>\
              <button type=\"button\" aria-pressed=\"false\" aria-controls=\"adjust-colour\">Colour</button>\
              <button type=\"button\" aria-pressed=\"false\" aria-controls=\"adjust-texture\">Texture</button>\
            </div>\
@@ -1283,9 +1281,9 @@ pub fn panel_markup() -> String {
              <button type=\"button\" class=\"ca-link\" id=\"ca-brush-focus\" aria-haspopup=\"dialog\">Paint focus</button></div>{focus}</div></details>\
            </section>\
            <section id=\"adjust-shape\" hidden>\
-           <fieldset class=\"ca-group\"><legend>Medium</legend>\
+           <fieldset class=\"ca-group\"><legend>Pattern</legend>\
              <div class=\"ca-seg ca-wrap\">{media}</div></fieldset>\
-           <fieldset class=\"ca-group\"><legend>Mark</legend>\
+           <fieldset class=\"ca-group\"><legend>Cell type</legend>\
              <div class=\"ca-seg\">{marks}</div></fieldset>\
            <button type=\"button\" class=\"ca-link\" id=\"ca-letters\" name=\"letters\">Switch to editable characters</button>\
            <details class=\"ca-advanced\" id=\"ca-placement\"><summary>Characters</summary>\
@@ -1314,7 +1312,7 @@ pub fn panel_markup() -> String {
            <section id=\"adjust-texture\" hidden>\
            {grain}{texture}\
            <fieldset class=\"ca-group\"><legend>Dithering</legend><div class=\"ca-seg ca-wrap\">{dithers}</div>\
-             <p class=\"ca-help\" id=\"ca-dither-help\">Use the texture of the selected medium.</p></fieldset>\
+             <p class=\"ca-help\" id=\"ca-dither-help\">Use the texture of the selected pattern.</p></fieldset>\
            </section>\
            <div id=\"ca-looks\"></div>\
          </div>\

@@ -31,8 +31,13 @@ async function test(browser, dist) {
   assert(await page.locator(".ca-dock").isHidden());
   await page.mouse.up();
   await page.locator(".ca-dock").waitFor();
-  await page.click(".ca-more");
-  await page.waitForSelector("#ca-options:popover-open");
+  await page.click("#ca-adjust");
+  const drawer = page.locator("#ca-options");
+  await drawer.waitFor();
+  await page.click("#ca-adjust");
+  await drawer.waitFor({state:"hidden"});
+  await page.click("#ca-adjust");
+  await drawer.waitFor();
   await page.click("#ca-motion");
   assert.equal(await page.locator(":popover-open").count(),0);
   assert.equal(await page.getByRole("button",{name:"Motion",exact:true}).count(),1);
@@ -142,6 +147,10 @@ async function test(browser, dist) {
   assert.equal(await inspector.locator("[name=size]").inputValue(), "Story · 9∶16");
   await finish.click();
   assert(await inspector.isHidden());
+  await finish.click();
+  await page.click("#ca-adjust");
+  assert(await inspector.isHidden());
+  assert(await drawer.isHidden());
   const sourceFrame = async detail => {
     await page.fill("#ca-columns-number",detail);
     await page.press("#ca-columns-number","Enter");
@@ -155,6 +164,8 @@ async function test(browser, dist) {
       return [...new Uint8Array(await crypto.subtle.digest("SHA-256",data))];
     });
     await page.click("#ca-adjust");
+    assert(await inspector.isHidden());
+    assert(await drawer.isHidden());
     return hash;
   };
   assert.notDeepEqual(await sourceFrame("192"),await sourceFrame("256"),"Motion lost detail above 128 columns");

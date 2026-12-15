@@ -8,7 +8,7 @@ const formats = {
 export async function videoEncoder(format, canvas, fps) {
   const {codec,track,load}=formats[format];
   const width=canvas.width+(canvas.width%2), height=canvas.height+(canvas.height%2);
-  const config={codec,width,height,framerate:fps,bitrate:12000000,latencyMode:"realtime"};
+  const config={codec,width,height,framerate:fps,bitrate:12000000,latencyMode:"quality"};
   if (!window.VideoEncoder || !window.VideoFrame || !(await VideoEncoder.isConfigSupported(config)).supported)
     throw Error(format+" is unavailable at this size in this browser. Try GIF.");
   const {Muxer,ArrayBufferTarget}=await load();
@@ -18,6 +18,8 @@ export async function videoEncoder(format, canvas, fps) {
     ...(format==="MP4" ? {fastStart:"in-memory"} : {})
   });
   const surface=width===canvas.width && height===canvas.height ? canvas : new OffscreenCanvas(width,height);
+  const padding=surface===canvas ? null : surface.getContext("2d");
+  const time=index=>Math.round(index*1000000/fps);
   let failure, count=0;
   const encoder=new VideoEncoder({
     output(chunk,meta) {
@@ -33,9 +35,15 @@ export async function videoEncoder(format, canvas, fps) {
     close,
     async add(index) {
       if (failure) throw failure;
-      if (surface!==canvas) surface.getContext("2d").drawImage(canvas,0,0,width,height);
-      const duration=1000000/fps;
-      const frame=new VideoFrame(surface,{timestamp:index*duration,duration});
+      if (padding) {
+        // Extend the edge pixels without resampling the glyphs.
+        const {width:w,height:h}=canvas;
+        padding.drawImage(canvas,0,0);
+        if (width>w) padding.drawImage(canvas,w-1,0,1,h,w,0,1,h);
+        if (height>h) padding.drawImage(surface,0,h-1,width,1,0,h,width,1);
+      }
+      const timestamp=time(index);
+      const frame=new VideoFrame(surface,{timestamp,duration:time(index+1)-timestamp});
       try { encoder.encode(frame,{keyFrame:index===0}); }
       finally { frame.close(); }
       if (encoder.encodeQueueSize>3) await encoder.flush();

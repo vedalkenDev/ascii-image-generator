@@ -1252,7 +1252,7 @@ writeBlock_fn = function(chunk, canCreateNewCluster) {
   }
   // Local change: include the last video sample in Segment Duration.
   const end = chunk.trackNumber === VIDEO_TRACK_NUMBER && __privateGet(this, _options).video.frameRate
-    ? msTimestamp + 1000 / __privateGet(this, _options).video.frameRate : msTimestamp;
+    ? Math.round(chunk.timestamp / 1e3 + 1000 / __privateGet(this, _options).video.frameRate) : msTimestamp;
   __privateSet(this, _duration, Math.max(__privateGet(this, _duration), end));
 };
 _createCodecPrivateElement = new WeakSet();

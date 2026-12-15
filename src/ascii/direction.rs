@@ -23,7 +23,7 @@ impl Profile {
             Look::Blocks => (0.18, 0.18, 0.00, 0.08),
             Look::Visor => (0.12, 0.12, -0.12, 0.06),
             Look::Ansi => (0.24, 0.18, 0.12, 0.14),
-            Look::Crt => (0.16, 0.28, -0.10, 0.12),
+            Look::Crt => (0.44, 0.52, -0.14, 0.12),
             Look::Dither => (0.38, 0.38, 0.00, 0.10),
             Look::Hatch => (0.42, 0.12, -0.16, 0.12),
             // Carry strokes on the skipped rows into the visible scanlines.
@@ -82,17 +82,19 @@ impl<'a> Direction<'a> {
                     [[12, 5, 6, 13], [4, 0, 1, 7], [11, 3, 2, 8], [15, 10, 9, 14]];
                 (RANK[y as usize % 4][x as usize % 4] as f32 + 0.5) / 16.
             }
-            // Lay down parallel diagonals first, then cross the gaps.
-            // The two directions visit all 25 phase pairs once per tile.
+            // Cross the first hairline before thickening either stroke.
+            // Rows and columns are phases along the two diagonals.
             Look::Hatch => {
+                const RANK: [[u8; 5]; 5] = [
+                    [0, 3, 1, 4, 2],
+                    [5, 9, 11, 10, 12],
+                    [8, 14, 22, 19, 17],
+                    [6, 13, 20, 24, 21],
+                    [7, 15, 16, 23, 18],
+                ];
                 let along = (x + y) % 5;
                 let across = (x + 5 - y % 5) % 5;
-                let rank = if along < 2 {
-                    5 * along + across
-                } else {
-                    10 + 3 * across + along - 2
-                };
-                (rank as f32 + 0.5) / 25.
+                (RANK[along as usize][across as usize] as f32 + 0.5) / 25.
             }
             Look::Blocks if density == 0. => return Some(' '),
             _ => return None,
@@ -236,12 +238,32 @@ mod tests {
             convert_samples(&sample_grid(&img, &s, true), &s).2
         };
         let light = render(64);
+        let mid = render(104);
         let dense = render(160);
         for y in 0..5 {
             assert_eq!(light[y * 20 + (5 - y) % 5].ch, '█');
+            assert_eq!(mid[y * 20 + y].ch, '█');
             assert_eq!(dense[y * 20 + y].ch, '█');
         }
         assert_eq!(light[21].ch, ' ');
+        assert_eq!(mid[1].ch, ' ');
+    }
+
+    #[test]
+    fn amber_gives_a_fine_stroke_more_ink_than_an_equally_bright_field() {
+        let s = Style::AmberCrt.settings(32);
+        let img = RgbaImage::from_fn(32, 32, |x, _| {
+            let v = match x {
+                4 | 12..=20 => 180,
+                24..=31 => 255,
+                _ => 0,
+            };
+            Rgba([v, v, v, 255])
+        });
+        let cells = convert_samples(&sample_grid(&img, &s, true), &s).2;
+        assert_eq!(cells[4].ch, '#');
+        assert_eq!(cells[16].ch, '?');
+        assert_eq!(cells[5].ch, ' ');
     }
 
     #[test]

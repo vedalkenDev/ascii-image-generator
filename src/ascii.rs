@@ -737,6 +737,28 @@ pub fn convert_samples(samples: &Samples, s: &Settings) -> (u32, u32, Vec<Cell>)
     };
     let prepared = samples.tones(s);
     let cols = samples.cols as usize;
+    if shade_type {
+        // Automatic letters use only luminance. The same four neighbours
+        // determine both the edge adjustment and the light within a band.
+        let cells = prepared.iter().enumerate().map(|(i, &(_, y))| {
+            let adjacent = neighbours(&prepared, i, cols);
+            let detail = edge_detail(y, adjacent);
+            let step = if s.edge == 0. { y } else {
+                (y + s.edge * detail).clamp(0., 1.)
+            };
+            let (ch, coverage) = if ink_balance == 0. {
+                (Screen::solid_letter(step), 1.)
+            } else {
+                Screen::Type.glyph(0, 0, step)
+            };
+            let detail = if s.edge == 0. { detail } else { edge_detail(step, adjacent) };
+            let light = ((step + (0.65 * detail).clamp(-0.12, 0.12) - 0.08) / 0.71).clamp(0., 1.);
+            let shade = light * (1.0 + light * (1.0 - light));
+            let balanced = shade * (1.0 + ink_balance * (coverage - 1.0));
+            Cell { compact: true, paper, ch, color: [(255.0 * balanced).round() as u8; 3] }
+        }).collect();
+        return (samples.cols, samples.rows, cells);
+    }
     let source_steps = s.mark == Mark::Cells && s.shade_cells && s.color_kind == ColorKind::Source && s.color && !s.invert;
     let direction = match screen {
         Some(Screen::Type | Screen::Scan) => None,
@@ -788,27 +810,15 @@ pub fn convert_samples(samples: &Samples, s: &Settings) -> (u32, u32, Vec<Cell>)
                 }
                 _ => step,
             };
-            let (ch, coverage) = screen.glyph(x, y, step);
+            let ch = screen.glyph(x, y, step).0;
             let color = match (screen, ink) {
-                (Screen::Type, Some(_)) if shade_type => {
-                    // Adjacent letters can cover nearly identical areas. Preserve the
-                    // light within each band, especially at eyes and fine outlines.
-                    let detail = edge_detail(step, neighbours(&prepared, i, cols));
-                    // The ramp already thins the shadows. A second steep fade
-                    // would erase midtone features at ordinary viewing sizes.
-                    let light = (step + (0.65 * detail).clamp(-0.12, 0.12) - 0.08) / 0.71;
-                    let light = light.clamp(0.0, 1.0);
-                    let shade = light * (1.0 + light * (1.0 - light));
-                    let balanced = shade * (1.0 + ink_balance * (coverage - 1.0));
-                    [(255.0 * balanced).round() as u8; 3]
-                }
                 (Screen::Newsprint | Screen::Scan, Some(color)) if s.color_kind == ColorKind::Visor => {
                     lerp_u8(color, to_u8(rgb), s.spectrum_mix)
                 }
                 (_, Some(color)) => color,
                 _ => render_color(true, s, rgb, yv),
             };
-            out.push(Cell { compact: shade_type, paper, ch, color });
+            out.push(Cell { compact: false, paper, ch, color });
             continue;
         }
         let ch = if s.look == Look::Scan && y % 2 == 1 {

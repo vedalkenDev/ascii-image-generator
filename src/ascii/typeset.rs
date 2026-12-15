@@ -70,22 +70,41 @@ impl Screen {
         }
     }
 
+    const LETTERS: &[u8; 15] = b" .:~!?J7Y5PG#&B";
+
+    fn position(tone: f32) -> f32 {
+        ((tone - 0.045) / 0.955).clamp(0., 1.).powf(0.85) * (Self::LETTERS.len() - 1) as f32
+    }
+
+    // At high detail only the letter matters. A bin is safe to reuse if
+    // its endpoints agree. Resolve the few straddling bins at full precision.
+    pub(super) fn solid_letter(tone: f32) -> char {
+        static BINS: std::sync::OnceLock<[u8; 1024]> = std::sync::OnceLock::new();
+        let bins = BINS.get_or_init(|| std::array::from_fn(|i| {
+            let lo = Self::position(i as f32 / 1024.).round() as usize;
+            let hi = Self::position((i + 1) as f32 / 1024.).round() as usize;
+            if lo == hi { Self::LETTERS[lo] } else { 0 }
+        }));
+        match bins[((tone * 1024.) as usize).min(1023)] {
+            0 => Self::LETTERS[Self::position(tone).round() as usize] as char,
+            ch => ch as char,
+        }
+    }
+
     // A large jump in ink area (notably Y to 5) can draw a false contour
     // across a smooth slope. Ease into the new weight at the glyph boundary.
     fn letter(tone: f32) -> (char, f32) {
-        const RAMP: &[u8] = b" .:~!?J7Y5PG#&B";
         // Summed alpha in pixels at 160 px, Noto Sans Mono Regular.
         const AREA: [f32; 15] = [
             0., 358., 711., 922., 1578., 2089., 2104., 2471., 2496., 3256., 3404., 3760., 3927.,
             4209., 4370.,
         ];
-        let density = ((tone - 0.045) / 0.955).clamp(0., 1.).powf(0.85);
-        let position = density * (RAMP.len() - 1) as f32;
+        let position = Self::position(tone);
         let i = position.round() as usize;
         let lo = position.floor() as usize;
         let hi = position.ceil() as usize;
         let coverage = AREA[lo] + (AREA[hi] - AREA[lo]) * position.fract();
-        (RAMP[i] as char, coverage / AREA[i].max(1.))
+        (Self::LETTERS[i] as char, coverage / AREA[i].max(1.))
     }
 
     pub(super) fn glyph(self, x: u32, y: u32, tone: f32) -> (char, f32) {
@@ -116,6 +135,20 @@ mod tests {
     use super::*;
     use crate::ascii::{automatic_style, convert_samples, recolour, sample_grid};
     use image::{Rgba, RgbaImage};
+
+    #[test]
+    fn high_detail_letters_agree_at_every_rounding_boundary() {
+        for i in 1..1024 {
+            let cut = i as f32 / 1024.;
+            for tone in [cut.next_down(), cut, cut.next_up()] {
+                assert_eq!(Screen::solid_letter(tone), Screen::letter(tone).0);
+            }
+        }
+        for i in 0..=65535 {
+            let tone = i as f32 / 65535.;
+            assert_eq!(Screen::solid_letter(tone), Screen::letter(tone).0);
+        }
+    }
 
     #[test]
     fn print_palettes_keep_one_ink_and_one_ground_across_a_ramp() {

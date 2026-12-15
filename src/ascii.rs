@@ -419,6 +419,7 @@ pub struct Samples {
     web: bool,
     contours: Option<Vec<[u8; 16]>>,
     map: Option<std::sync::Arc<adaptive::Map>>,
+    weights: std::cell::OnceCell<adaptive::Weights>,
     levels: std::cell::OnceCell<Option<(f32, f32)>>,
     prepared: std::cell::RefCell<Option<(ToneKey, Vec<Tone>)>>,
 }
@@ -440,7 +441,7 @@ struct ToneKey {
 
 impl Samples {
     fn new(cols: u32, rows: u32, rgb: Vec<[f32; 3]>) -> Self {
-        Self { cols, rows, rgb, web: false, contours: None, map: None, levels: Default::default(), prepared: Default::default() }
+        Self { cols, rows, rgb, web: false, contours: None, map: None, weights: Default::default(), levels: Default::default(), prepared: Default::default() }
     }
 
     // One scratch buffer per sampling grid. Palette edits and changes to
@@ -484,9 +485,10 @@ impl Samples {
             }
             if scene.is_none() && s.adaptive && s.focus.strength == 0.0 {
                 if let Some(map) = &self.map {
-                    map.distribute(&mut values, self.cols, self.rows, s.invert);
+                    let weights = self.weights.get_or_init(|| map.weights(&self.rgb, self.cols as usize));
+                    weights.distribute(&mut values, self.cols, s.invert);
                     if automatic_ink {
-                        map.quiet_background(&self.rgb, &mut values, self.cols as usize);
+                        weights.quiet_background(&mut values);
                     }
                 }
             }

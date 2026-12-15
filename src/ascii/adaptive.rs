@@ -260,67 +260,93 @@ impl Map {
         Some(weight.max(face) + face * 0.35)
     }
 
-    // Measure the unadjusted neighbourhood. Exposure recovery can otherwise
-    // turn a few levels of sensor noise into a field of visible marks.
-    pub(super) fn quiet_background(&self, raw: &[[f32; 3]], values: &mut [Tone], cols: usize) {
+    // Geometry and local contrast belong to the sampling grid. Neither
+    // changes when a slider changes the light or the ink.
+    pub(super) fn weights(&self, raw: &[[f32; 3]], cols: usize) -> Weights {
         let rows = raw.len() / cols;
-        for (i, (_, tone)) in values.iter_mut().enumerate() {
-            let peak = raw[i].into_iter().fold(0.0, f32::max);
+        let mut cells = Vec::with_capacity(raw.len());
+        for (i, rgb) in raw.iter().enumerate() {
             let x = i % cols;
             let y = i / cols;
             let u = (x as f32 + 0.5) / cols as f32;
             let v = (y as f32 + 0.5) / rows as f32;
-            let weight = self.weight(u, v).unwrap_or(0.0);
-            if weight > 0.5 {
-                continue;
-            }
-            // Fade the low-confidence fringe outside a portrait without cutting a hard outline.
-            if self.people.is_some() {
-                *tone *= 0.5 + weight;
-            }
-            if peak >= 0.12 || *tone > 0.48 {
-                continue;
-            }
-            let mut contrast = 0.0_f32;
-            for row in y.saturating_sub(1)..=(y + 1).min(rows - 1) {
-                for col in x.saturating_sub(1)..=(x + 1).min(cols - 1) {
-                    let other = raw[row * cols + col];
-                    for k in 0..3 {
-                        contrast = contrast.max((raw[i][k] - other[k]).abs());
+            let subject = self.weight(u, v).unwrap_or(-1.);
+            let feature = self.landmarks.as_ref().map_or(0., |f| f.weight(u, v));
+            let peak = rgb.iter().copied().fold(0.0, f32::max);
+            let mut fade = 1.;
+            // A confident portrait mask lets us clear a wider range of flat
+            // midtones. Without it, restrict cleanup to deep shadows.
+            let limit = if self.people.is_some() { 0.55 } else { 0.24 };
+            if subject < 0.5 && peak < limit {
+                let mut contrast = 0.0_f32;
+                for row in y.saturating_sub(1)..=(y + 1).min(rows - 1) {
+                    for col in x.saturating_sub(1)..=(x + 1).min(cols - 1) {
+                        let other = raw[row * cols + col];
+                        for k in 0..3 {
+                            contrast = contrast.max((rgb[k] - other[k]).abs());
+                        }
                     }
                 }
+                // Fade flat, dark surroundings, retaining the one-cell border
+                // around a bright stroke and the soft fringe of the subject.
+                let quiet = ((0.045 - contrast) / 0.035).clamp(0., 1.);
+                let dark = ((limit - peak) / (limit - 0.08)).clamp(0., 1.);
+                fade -= quiet * dark * (1. - 2. * subject.max(0.));
             }
-            let quiet = ((0.035 - contrast) / 0.025).clamp(0.0, 1.0);
-            *tone *= 1.0 - quiet * ((0.12 - peak) / 0.08).min(1.0);
+            cells.push(CellWeight { subject, feature, fade });
+        }
+        Weights { cells, portrait: self.people.is_some(), features: self.landmarks.is_some() }
+    }
+}
+
+struct CellWeight {
+    subject: f32,
+    feature: f32,
+    fade: f32,
+}
+
+pub(super) struct Weights {
+    cells: Vec<CellWeight>,
+    portrait: bool,
+    features: bool,
+}
+
+impl Weights {
+    pub(super) fn quiet_background(&self, values: &mut [Tone]) {
+        for (w, (_, tone)) in self.cells.iter().zip(values) {
+            if self.portrait && w.subject < 0.5 {
+                // Leave bright accents visible. Suppress the middle values
+                // that otherwise print a second picture behind the subject.
+                let highlight = ((*tone - 0.5) * 2.).clamp(0., 1.);
+                let background = 0.2 + 0.3 * highlight;
+                *tone *= background + (1. - background) * (2. * w.subject);
+            }
+            if *tone <= 0.48 {
+                *tone *= w.fade;
+            }
         }
     }
 
-    pub(super) fn distribute(&self, values: &mut [Tone], cols: u32, rows: u32, invert: bool) {
-        // Use the same unmodified neighbours for both sides of each feature.
-        if let Some(features) = &self.landmarks {
-            let original = values.to_vec();
-            for (i, (rgb, tone)) in values.iter_mut().enumerate() {
-                let u = ((i as u32 % cols) as f32 + 0.5) / cols as f32;
-                let v = ((i as u32 / cols) as f32 + 0.5) / rows as f32;
-                let w = features.weight(u, v);
+    pub(super) fn distribute(&self, values: &mut [Tone], cols: u32, invert: bool) {
+        // Read only tone here and write RGB. Neighbouring tones stay intact.
+        if self.features {
+            for i in 0..values.len() {
+                let w = self.cells[i].feature;
                 if w == 0.0 {
                     continue;
                 }
-                let mean = super::neighbours(&original, i, cols as usize)
+                let mean = super::neighbours(values, i, cols as usize)
                     .iter()
                     .sum::<f32>()
                     * 0.25;
-                let delta = (*tone - mean).clamp(-0.16, 0.16) * w * 0.65;
-                *rgb = rgb.map(|c| (c + if invert { -delta } else { delta }).clamp(0.0, 1.0));
+                let delta = (values[i].1 - mean).clamp(-0.16, 0.16) * w * 0.65;
+                values[i].0 = values[i].0.map(|c| (c + if invert { -delta } else { delta }).clamp(0.0, 1.0));
             }
         }
         // Keep the grid aligned with the original. Shift ink coverage, not cell positions.
-        for (i, (rgb, tone)) in values.iter_mut().enumerate() {
-            let u = ((i as u32 % cols) as f32 + 0.5) / cols as f32;
-            let v = ((i as u32 / cols) as f32 + 0.5) / rows as f32;
-            let Some(weight) = self.weight(u, v) else {
-                continue;
-            };
+        for (cell, (rgb, tone)) in self.cells.iter().zip(values) {
+            let weight = cell.subject;
+            if weight < 0. { continue; }
             let y = luma(*rgb);
             let gain = 1.0 + (weight - 0.62) * 0.48 * (1.0 - y);
             *rgb = rgb.map(|c| (c * gain).min(1.0));
@@ -443,8 +469,23 @@ mod tests {
         let mut raw = [[0.03; 3]; 7];
         raw[3] = [0.8; 3];
         let mut values = [([0.3; 3], 0.3); 7];
-        map.quiet_background(&raw, &mut values, 7);
+        map.weights(&raw, 7).quiet_background(&mut values);
         assert_eq!(values.map(|v| v.1), [0., 0., 0.3, 0.3, 0.3, 0., 0.]);
+    }
+
+    #[test]
+    fn soft_shadow_noise_fades_while_a_thin_edge_keeps_its_ink() {
+        let map = Map::new(&RgbaImage::from_pixel(7, 1, Rgba([40, 40, 40, 255])));
+        let mut raw = [[0.16; 3]; 7];
+        raw[0] = [0.165; 3];
+        raw[3] = [0.3; 3];
+        let weights = map.weights(&raw, 7);
+        for level in [0.18, 0.35] {
+            let mut values = [([level; 3], level); 7];
+            weights.quiet_background(&mut values);
+            assert!(values[0].1 < level * 0.6);
+            assert_eq!(values[2..=4].iter().map(|v| v.1).collect::<Vec<_>>(), [level; 3]);
+        }
     }
 
     #[test]
@@ -456,9 +497,22 @@ mod tests {
                 .collect(),
         );
         let mut values = [([0.5; 3], 0.5); 4];
-        map.quiet_background(&[[0.5; 3]; 4], &mut values, 2);
+        map.weights(&[[0.5; 3]; 4], 2).quiet_background(&mut values);
         assert_eq!(values[0].1, 0.5);
         assert!(values[1].1 < values[0].1);
+        let mut flat = [([0.32; 3], 0.32); 4];
+        map.weights(&[[0.32; 3]; 4], 2).quiet_background(&mut flat);
+        assert_eq!(flat[0].1, 0.32);
+        assert!(flat[1].1 < 0.1);
+        let mut detail = [([0.32; 3], 0.32); 4];
+        let mut edge = [[0.32; 3]; 4];
+        edge[3] = [0.8; 3];
+        map.weights(&edge, 2).quiet_background(&mut detail);
+        assert!(detail[1].1 > flat[1].1);
+        assert!(detail[1].1 < 0.08);
+        let mut highlights = [([1.; 3], 1.); 4];
+        map.weights(&[[1.; 3]; 4], 2).quiet_background(&mut highlights);
+        assert_eq!(highlights[1].1, 0.5);
     }
 
     #[test]
@@ -470,7 +524,7 @@ mod tests {
             .collect();
         map.people = Some(mask);
         let mut values = [([0.4; 3], 0.4); 4];
-        map.distribute(&mut values, 2, 2, false);
+        map.weights(&[[0.4; 3]; 4], 2).distribute(&mut values, 2, false);
         assert!(values[0].1 > 0.4 && values[1].1 < 0.4);
         assert_eq!(values[0], values[2]);
         assert_eq!(values[1], values[3]);

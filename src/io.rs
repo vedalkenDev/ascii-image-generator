@@ -7,8 +7,10 @@ use resvg::{tiny_skia, usvg};
 
 use crate::ascii::{inked_px, Cell, Mark};
 
+const DEFAULT_PAPER: [u8; 3] = [5, 5, 8];
+
 pub fn paper(grid: &[Cell]) -> [u8; 3] {
-    grid.first().and_then(|c| c.paper).unwrap_or([5, 5, 8])
+    grid.first().and_then(|c| c.paper).unwrap_or(DEFAULT_PAPER)
 }
 
 /// Longest side kept in memory and on the GPU. Bigger stills are downscaled.
@@ -516,7 +518,7 @@ pub fn cells_rgba_at(cols: u32, rows: u32, grid: &[Cell], w: u32, h: u32) -> Rgb
 pub fn small_chars(cols: u32, rows: u32, grid: &[Cell], w: u32, h: u32) -> RgbaImage {
     if grid.first().is_some_and(|c| c.compact) && w > cols && h > rows {
         let size = cell_px_at(cols, rows, Mark::Chars, w.max(h).clamp(1024, 2560));
-        if let Ok(art) = stamp_glyphs_at(cols, rows, grid, size, false) {
+        if let Ok(art) = compact_preview(cols, rows, grid, size) {
             return image::imageops::resize(&art, w, h, image::imageops::FilterType::Triangle);
         }
     }
@@ -756,10 +758,56 @@ fn stamp_glyphs(cols: u32, rows: u32, grid: &[Cell]) -> Result<RgbaImage, String
     stamp_glyphs_at(cols, rows, grid, cell_px(cols, rows, Mark::Chars), false)
 }
 
-fn stamp_glyphs_at(cols: u32, rows: u32, grid: &[Cell], (cw, ch): (u32, u32), transparent: bool) -> Result<RgbaImage, String> {
-    let opt = svg_options();
-    let (group, _, baseline) = glyph_group(cw, ch, grid);
-    let mut stamps: Vec<(char, Vec<f32>)> = Vec::new();
+type GlyphMasks = Vec<(char, Vec<u8>)>;
+
+fn compact_preview(cols: u32, rows: u32, grid: &[Cell], size: (u32, u32)) -> Result<RgbaImage, String> {
+    thread_local! {
+        static MASKS: std::cell::RefCell<((u32, u32), GlyphMasks)> = const {
+            std::cell::RefCell::new(((0, 0), Vec::new()))
+        };
+    }
+    MASKS.with_borrow_mut(|(cached_size, masks)| {
+        if *cached_size != size {
+            masks.clear();
+            *cached_size = size;
+        }
+        let gray = (paper(grid) == DEFAULT_PAPER).then(gray_stamps);
+        let result = stamp_with_masks(cols, rows, grid, size, false, masks, gray);
+        // Keep at most 1 MiB of coverage between frames, even for very large cells.
+        if masks.len() > 128 || masks.len() as u64 * size.0 as u64 * size.1 as u64 > 1024 * 1024 {
+            *masks = Vec::new();
+        }
+        result
+    })
+}
+
+fn stamp_glyphs_at(cols: u32, rows: u32, grid: &[Cell], size: (u32, u32), transparent: bool) -> Result<RgbaImage, String> {
+    stamp_with_masks(cols, rows, grid, size, transparent, &mut Vec::new(), None)
+}
+
+fn glyph_alpha(coverage: u8) -> f32 {
+    let c = coverage as f32 / 255.0;
+    2.0 * c - c * c
+}
+
+fn gray_stamps() -> &'static [[u8; 4]] {
+    static TABLE: std::sync::OnceLock<Vec<[u8; 4]>> = std::sync::OnceLock::new();
+    TABLE.get_or_init(|| {
+        (0..65536).map(|i| {
+            let a = glyph_alpha(i as u8);
+            let [r, g, b] = DEFAULT_PAPER.map(|bg| {
+                ((i >> 8) as f32 * a + bg as f32 * (1.0 - a)).round() as u8
+            });
+            [r, g, b, 255]
+        }).collect()
+    })
+}
+
+fn stamp_with_masks(
+    cols: u32, rows: u32, grid: &[Cell], (cw, ch): (u32, u32), transparent: bool,
+    stamps: &mut GlyphMasks, gray: Option<&[[u8; 4]]>,
+) -> Result<RgbaImage, String> {
+    let mut font = None;
     let ground = paper(grid);
     let mut img = RgbaImage::from_pixel(cols * cw, rows * ch, image::Rgba(if transparent { [0; 4] } else { [ground[0], ground[1], ground[2], 255] }));
     for (i, cell) in grid.iter().enumerate() {
@@ -769,35 +817,41 @@ fn stamp_glyphs_at(cols: u32, rows: u32, grid: &[Cell], (cw, ch): (u32, u32), tr
         let k = match stamps.iter().position(|(c, _)| *c == cell.ch) {
             Some(k) => k,
             None => {
+                let (opt, (group, _, baseline)) = font.get_or_insert_with(|| {
+                    (svg_options(), glyph_group(cw, ch, grid))
+                });
                 let svg = format!(
                     "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{cw}\" height=\"{ch}\" viewBox=\"0 0 {cw} {ch}\">\n{group}<text x=\"0\" y=\"{baseline:.3}\" fill=\"#ffffff\" xml:space=\"preserve\">{}</text>\n</g>\n</svg>\n",
                     xml_escape(cell.ch)
                 );
-                let tree = usvg::Tree::from_data(svg.as_bytes(), &opt)
+                let tree = usvg::Tree::from_data(svg.as_bytes(), opt)
                     .map_err(|e| format!("Could not render export: {e}"))?;
                 let mut pixmap = tiny_skia::Pixmap::new(cw, ch).ok_or("Could not render export.")?;
                 resvg::render(&tree, tiny_skia::Transform::default(), &mut pixmap.as_mut());
-                let alpha = pixmap
-                    .pixels()
-                    .iter()
-                    .map(|p| {
-                        let c = p.alpha() as f32 / 255.0;
-                        2.0 * c - c * c
-                    })
-                    .collect();
+                let alpha = pixmap.pixels().iter().map(|p| p.alpha()).collect();
                 stamps.push((cell.ch, alpha));
                 stamps.len() - 1
             }
         };
         let alpha = &stamps[k].1;
+        let [r, g, b] = cell.color;
+        let shades = gray.filter(|_| r == g && g == b).map(|table| {
+            let start = r as usize * 256;
+            &table[start..start + 256]
+        });
         let (x0, y0) = ((i as u32 % cols) * cw, (i as u32 / cols) * ch);
         for dy in 0..ch {
             for dx in 0..cw {
-                let a = alpha[(dy * cw + dx) as usize];
-                if a <= 0.0 {
+                let coverage = alpha[(dy * cw + dx) as usize];
+                if coverage == 0 {
                     continue;
                 }
                 let px = img.get_pixel_mut(x0 + dx, y0 + dy);
+                if let Some(table) = shades {
+                    px.0 = table[coverage as usize];
+                    continue;
+                }
+                let a = glyph_alpha(coverage);
                 if transparent {
                     px.0 = [cell.color[0], cell.color[1], cell.color[2], (a * 255.0).round() as u8];
                 } else {
@@ -1013,6 +1067,24 @@ mod tests {
             assert_eq!(String::from_utf8(svg).unwrap().contains("#202dd0"), !transparent);
         }
         assert!(to_html(2, 1, &grid).contains("background:#202dd0"));
+    }
+
+    #[test]
+    fn compact_preview_matches_fresh_stamps_across_adjustments() {
+        let mut grid = ['M', ' ', 'A', 'M'].map(|ch| Cell { compact: true, ..export_cell(ch) });
+        for (size, tone, paper) in [
+            ((9, 16), 37, None),
+            ((9, 16), 231, None),
+            ((9, 16), 128, Some([14, 92, 203])),
+            ((10, 16), 255, None),
+            ((10, 17), 0, None),
+        ] {
+            grid[0].paper = paper;
+            grid[0].color = [tone; 3];
+            grid[2].color = [255 - tone; 3];
+            let expected = stamp_glyphs_at(2, 2, &grid, size, false).unwrap();
+            assert_eq!(compact_preview(2, 2, &grid, size).unwrap(), expected);
+        }
     }
 
     #[test]

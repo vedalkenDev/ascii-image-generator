@@ -88,6 +88,30 @@ impl Scene {
     }
 }
 
+// Isolated stripes can contain just as much black as a small silhouette.
+// Check for an interior about one percent of the picture away from the edge.
+fn solid_silhouette(gray: &[u8], width: usize, height: usize) -> bool {
+    let dark = gray.iter().filter(|&&v| v < 64).count();
+    if dark * 100 < gray.len() || dark * 8 > gray.len() {
+        return false;
+    }
+    let dx = (width / 96).max(1);
+    let dy = (height / 96).max(1) * width;
+    let mut core = 0;
+    for i in dy..gray.len() - dy {
+        if gray[i] < 64 && (dx..width - dx).contains(&(i % width))
+            && gray[i - dx] < 64 && gray[i + dx] < 64
+            && gray[i - dy] < 64 && gray[i + dy] < 64
+        {
+            core += 1;
+            if core * 4 >= dark {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 pub(super) struct Map {
     pub(super) scene: Option<Scene>,
     exposure: Exposure,
@@ -132,6 +156,7 @@ impl Map {
         let mut opaque = true;
         let mut low = 255;
         let mut high = 0;
+        let mut bright = 0usize;
         let gray: Vec<u8> = img
             .pixels()
             .map(|p| {
@@ -140,11 +165,16 @@ impl Map {
                     / (256 * 255)) as u8;
                 low = low.min(v);
                 high = high.max(v);
+                bright += usize::from(v >= 140);
                 v
             })
             .collect();
-        // Tiny icons and transparent art already have an explicit silhouette.
-        let people = if opaque && width.min(height) >= 64 && high.saturating_sub(low) >= 32 {
+        // On low-key landscapes the portrait model can mask the entire horizon.
+        // Require a face or a distinct foreground before dimming scarce highlights.
+        let subject = matches!(exposure.subject, Subject::Face(..) | Subject::Foreground(..));
+        let people = if (subject || bright * 10 >= gray.len())
+            && opaque && width.min(height) >= 64 && high.saturating_sub(low) >= 32
+        {
             let mask = person::segment(img);
             // Small detections on arches and shorelines can dim the whole scene.
             // Only accept a small mask when the face detector agrees.
@@ -168,11 +198,8 @@ impl Map {
             && people.is_none()
             && !matches!(exposure.subject, Subject::Structure | Subject::Face(..))
             && width.min(height) >= 32
-            && {
-                let dark = gray.iter().filter(|&&v| v < 64).count();
-                let bright = gray.iter().filter(|&&v| v >= 140).count();
-                dark * 100 >= gray.len() && dark * 8 <= gray.len() && bright * 5 >= gray.len() * 3
-            };
+            && bright * 5 >= gray.len() * 3
+            && solid_silhouette(&gray, width, height);
         let scene = if silhouette {
             Some(Scene::Silhouette)
         } else if opaque
@@ -350,6 +377,22 @@ mod tests {
         let fixed = convert_samples(&grid, &s).2;
         assert_eq!(auto[0].ch, ' ');
         assert!(auto[70].color[0] > fixed[70].color[0]);
+    }
+
+    #[test]
+    fn scattered_dark_stripes_keep_the_midtone_ground() {
+        let img = RgbaImage::from_fn(128, 128, |x, y| {
+            let v = match (x * 7 + y * 3) % 32 {
+                0 => 32,
+                1..=4 => 85,
+                5..=9 => 128,
+                _ => 172,
+            };
+            Rgba([v, v, v, 255])
+        });
+        let grid = super::super::sample_grid(&img, &automatic_style(128).1, true);
+        let cells = convert_samples(&grid, &automatic_style(128).1).2;
+        assert!(cells.iter().filter(|c| c.ch != ' ').count() > cells.len() / 2);
     }
 
     #[test]

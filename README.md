@@ -2,7 +2,7 @@
 
 Turn a still image into characters, blocks, lines or dots in the browser or desktop app.
 
-This is the ASCII generator for [Cosmic Archive](https://vedalken.dev): cream on near-black, visor colour as light, ASCII as the medium. It is not a photo editor.
+This is the ASCII generator for [Vedalken](https://vedalken.dev): cream on near-black, visor colour as light, ASCII as the medium. It is not a photo editor.
 
 ## Download
 
@@ -280,4 +280,4 @@ node extension/test/e2e.mjs --dist /tmp/dist \
 
 ## License
 
-Personal project for Cosmic Archive. All rights reserved unless a license file is added later.
+Personal project for Vedalken. All rights reserved unless a license file is added later.

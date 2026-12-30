@@ -1,0 +1,277 @@
+/// Draws the visible part of the artwork at screen resolution, fast enough to follow a slider.
+///
+/// The browser letters each character once, large. Those masters are shrunk to the size on screen
+/// at a few sub-pixel offsets and stamped from there. Downloads don't use any of this: they are
+/// lettered by the browser at full size.
+namespace studio.preview
+
+/// The font size of a master, and the box it is drawn in the middle of.
+pub const FONT: u32 = 64
+pub const WIDE: u64 = 40
+pub const HIGH: u64 = 64
+/// Sub-pixel offsets kept in each direction.
+const STEPS: u64 = 4
+/// Shades of each stamp, from clear to solid.
+const LEVELS: u64 = 64
+/// Stamps are drawn this many pixels at a time.
+const LANES: u64 = 16
+const MISSING: u32 = 0xffff_ffff
+
+/// Running sums over each master, so the ink under any rectangle takes four reads.
+pub struct Masters { sums: Vec<u32>, bounds: Vec<Bounds> }
+
+/// The part of a master that has ink.
+@derive(Copy)
+struct Bounds { left: u64, top: u64, right: u64, bottom: u64 }
+
+/// Reads `count` masters of `WIDE * HIGH` coverage bytes.
+pub fn Masters.from_coverage(coverage: [u8], count: u64) -> Masters
+    requires coverage.len() == count * WIDE * HIGH
+{
+    let across = WIDE + 1
+    let sums: Vec<u32> = Vec.filled(count * across * (HIGH + 1), 0)
+    let bounds: Vec<Bounds> = []
+    for g in 0..count {
+        let inked = Bounds { left: WIDE, top: HIGH, right: 0, bottom: 0 }
+        let base = g * across * (HIGH + 1)
+        for y in 0..HIGH {
+            let line: u32 = 0
+            for x in 0..WIDE {
+                let ink = coverage[(g * HIGH + y) * WIDE + x].to_u32()
+                if ink > 0 {
+                    inked.left = std.num.min(inked.left, x)
+                    inked.top = std.num.min(inked.top, y)
+                    inked.right = std.num.max(inked.right, x + 1)
+                    inked.bottom = y + 1
+                }
+                line += ink
+                let at = base + (y + 1) * across + x + 1
+                sums[at] = sums[at - across] + line
+            }
+        }
+        if inked.right == 0 { inked = Bounds { left: 0, top: 0, right: 0, bottom: 0 } }
+        bounds.push(inked)
+    }
+    Masters { sums, bounds }
+}
+
+/// The ink above and to the left of a point in a master.
+fn Masters.sum(m: Masters, glyph: u64, x: f64, y: f64) -> f64 {
+    let cx = std.f64.clamp(x, 0.0, WIDE.to_f64())
+    let cy = std.f64.clamp(y, 0.0, HIGH.to_f64())
+    let ix = std.num.min(cx.to_u64(), WIDE - 1)
+    let iy = std.num.min(cy.to_u64(), HIGH - 1)
+    let fx = cx - ix.to_f64()
+    let fy = cy - iy.to_f64()
+    let at = (glyph * (HIGH + 1) + iy) * (WIDE + 1) + ix
+    let below = at + WIDE + 1
+    let top = m.sums[at].to_f64() * (1.0 - fx) + m.sums[at + 1].to_f64() * fx
+    let bottom = m.sums[below].to_f64() * (1.0 - fx) + m.sums[below + 1].to_f64() * fx
+    top * (1.0 - fy) + bottom * fy
+}
+
+/// Characters at the size on screen, each made the first time it is needed.
+pub struct Stamps {
+    font: f64
+    shapes: Vec<Shape>
+    starts: Vec<u32>
+    ink: Vec<u8>
+    /// The largest stamp.
+    wide: u64
+    high: u64
+}
+
+/// A stamp's size in pixels, and where its corner sits in the master's box.
+@derive(Copy)
+struct Shape { x: f64, y: f64, wide: u64, high: u64 }
+
+/// Which version of a character. `dx` and `dy` count steps of `1 / STEPS` pixel.
+@derive(Copy)
+struct Cut { glyph: u64, level: u64, dx: u64, dy: u64 }
+
+@inline
+@overflow(wrap)
+fn Cut.slot(c: Cut) -> u64 { ((c.glyph * LEVELS + c.level) * STEPS + c.dy) * STEPS + c.dx }
+
+pub fn Stamps.new(font: f64, masters: Masters) -> Stamps {
+    let scale = font / FONT.to_f64()
+    let shapes: Vec<Shape> = []
+    let wide: u64 = 0
+    let high: u64 = 0
+    for b in masters.bounds {
+        let shape = Shape {
+            x: b.left.to_f64() * scale
+            y: b.top.to_f64() * scale
+            wide: (((b.right - b.left).to_f64() * scale).to_u64() + 1 + LANES) / LANES * LANES
+            high: ((b.bottom - b.top).to_f64() * scale).to_u64() + 2
+        }
+        wide = std.num.max(wide, shape.wide)
+        high = std.num.max(high, shape.high)
+        shapes.push(shape)
+    }
+    Stamps { font, starts: Vec.filled(shapes.len() * LEVELS * STEPS * STEPS, MISSING), shapes, ink: [], wide, high }
+}
+
+/// Where a stamp's ink starts.
+@inline
+fn Stamps.find(mut s: Stamps, masters: Masters, cut: Cut) -> u64 {
+    if s.starts[cut.slot()] == MISSING {
+        let solid = Cut { level: LEVELS - 1, ..cut }
+        if s.starts[solid.slot()] == MISSING { s.cut(masters, solid) }
+        if cut.level < solid.level { s.fade(solid, cut) }
+    }
+    s.starts[cut.slot()].to_u64()
+}
+
+/// Makes a fainter copy of a solid stamp.
+@inline(never)
+@overflow(wrap)
+fn Stamps.fade(mut s: Stamps, solid: Cut, cut: Cut) {
+    let shape = s.shapes[cut.glyph]
+    let from = s.starts[solid.slot()].to_u64()
+    let share = (cut.level * 65536 / solid.level).to_u32()
+    s.starts[cut.slot()] = s.ink.len().to_u32()
+    for i in from..from + shape.wide * shape.high {
+        let faded = (s.ink[i].to_u32() * share + 32768) >> 16
+        s.ink.push(faded.to_u8())
+    }
+}
+
+/// Makes a solid stamp from its master.
+@inline(never)
+fn Stamps.cut(mut s: Stamps, masters: Masters, cut: Cut) {
+    s.starts[cut.slot()] = s.ink.len().to_u32()
+    let shape = s.shapes[cut.glyph]
+    let bounds = masters.bounds[cut.glyph]
+    let step = FONT.to_f64() / s.font
+    let left = (cut.dx.to_f64() + 0.5) / STEPS.to_f64()
+    let top = (cut.dy.to_f64() + 0.5) / STEPS.to_f64()
+    let area = step * step
+    let above: Vec<f64> = Vec.filled(shape.wide + 1, 0.0)
+    for y in 0..shape.high {
+        let bottom = bounds.top.to_f64() + (y.to_f64() + 1.0 - top) * step
+        let before: f64 = 0.0
+        for x in 0..shape.wide {
+            let sum = masters.sum(cut.glyph, bounds.left.to_f64() + (x.to_f64() + 1.0 - left) * step, bottom)
+            let mean = (sum - before - above[x + 1] + above[x]) / area
+            s.ink.push(std.f64.clamp(mean + 0.5, 0.0, 255.0).to_u8())
+            // The next pixel still needs this column's old total.
+            above[x] = before
+            before = sum
+        }
+        above[shape.wide] = before
+    }
+}
+
+/// What part of the sheet to draw, in screen pixels.
+@derive(Copy)
+pub struct Window { pub left: f64, pub top: f64, pub width: u64, pub height: u64 }
+
+/// One byte of ink per pixel, with a margin so that characters at the edges need no clipping.
+pub struct Sheet {
+    ink: Vec<u8> = []
+    stride: u64 = 0
+    /// Where the window's first pixel is.
+    start: u64 = 0
+}
+
+/// Draws every character in the window.
+@overflow(wrap)
+pub fn draw(
+    grid: studio.picture.Grid, tone: studio.picture.Tone, cell: (f64, f64), window: Window, masters: Masters,
+    mut stamps: Stamps, mut out: Sheet,
+) {
+    let (w, h) = cell
+    // A character starts at most a cell outside the window and reaches one stamp further.
+    let margin_x = stamps.wide + w.to_u64() + 2
+    let margin_y = stamps.high + h.to_u64() + 2
+    let stride = window.width + margin_x * 2
+    out.stride = stride
+    out.start = margin_y * stride + margin_x
+    out.ink.clear()
+    out.ink.resize_u8(stride * (window.height + margin_y * 2), 0)
+
+    let pen = tone.pen()
+    let scale = stamps.font / FONT.to_f64()
+    let inset_x = w / 2.0 - WIDE.to_f64() * scale / 2.0 - window.left + margin_x.to_f64()
+    let inset_y = h / 2.0 - HIGH.to_f64() * scale / 2.0 - window.top + margin_y.to_f64()
+    let first_col = (window.left / w).to_u64()
+    let first_row = (window.top / h).to_u64()
+    let end_col = std.num.min(grid.cols, ((window.left + window.width.to_f64()) / w).to_u64() + 1)
+    let end_row = std.num.min(grid.rows, ((window.top + window.height.to_f64()) / h).to_u64() + 1)
+    let shades = (LEVELS - 1).to_f64()
+    for row in first_row..end_row {
+        let line = row * grid.cols
+        for col in first_col..end_col {
+            if grid.mark(line + col, pen) is .Some(m) {
+                let shape = stamps.shapes[m.glyph]
+                let (x, dx) = split(col.to_f64() * w + inset_x + shape.x)
+                let (y, dy) = split(row.to_f64() * h + inset_y + shape.y)
+                let level = (m.opacity * shades + 0.5).to_u64()
+                let start = stamps.find(masters, Cut { glyph: m.glyph, level, dx, dy })
+                stamp(stamps.ink, start, shape, y * stride + x, stride, mut out.ink)
+            }
+        }
+    }
+}
+
+/// A position as a whole pixel and the step after it.
+@inline
+fn split(at: f64) -> (u64, u64) {
+    let whole = at.to_u64()
+    (whole, ((at - whole.to_f64()) * STEPS.to_f64()).to_u64())
+}
+
+/// Adds one character's ink.
+@inline
+@overflow(wrap)
+fn stamp(ink: [u8], start: u64, shape: Shape, at: u64, stride: u64, mut out: [u8]) {
+    let from = start
+    let to = at
+    for _ in 0..shape.high {
+        let x: u64 = 0
+        while x < shape.wide {
+            let sum = std.simd.u8x16.sat_add(std.simd.u8x16.load_slice(ink, from + x), std.simd.u8x16.load_slice(out, to + x))
+            std.simd.u8x16.store_slice(sum, mut out, to + x)
+            x += LANES
+        }
+        from += shape.wide
+        to += stride
+    }
+}
+
+/// Reads `#rrggbb`.
+pub fn colour(hex: str) -> [u32; 3] requires hex.len() == 7 {
+    let value: u32 = 0
+    for i in 1..7u64 {
+        let c = hex.byte(i).to_u32()
+        value = value * 16 + (if c >= 97 { c - 87 } else { c - 48 })
+    }
+    [value >> 16, value >> 8 & 255, value & 255]
+}
+
+/// Turns a sheet's window into opaque RGBA pixels between two colours.
+@overflow(wrap)
+pub fn Sheet.pixels(sheet: Sheet, window: Window, paper: str, ink: str, mut out: Vec<u32>) {
+    let a = colour(paper)
+    let b = colour(ink)
+    let shades: [u32; 256] = [0u32; 256]
+    for c in 0..256u32 {
+        let pixel: u32 = 255
+        for i in 0..3u64 {
+            let channel = 2 - i
+            pixel = pixel << 8 | (a[channel] * (255 - c) + b[channel] * c + 127) / 255
+        }
+        shades[c.to_u64()] = pixel
+    }
+    if out.len() != window.width * window.height { out = Vec.filled(window.width * window.height, 0) }
+    for y in 0..window.height {
+        let from = sheet.start + y * sheet.stride
+        shade(shades, sheet.ink.view_of()[from..from + window.width], mut out.items.slice_mut(y * window.width, (y + 1) * window.width))
+    }
+}
+
+@inline
+fn shade(shades: [u32; 256], ink: [u8], mut out: [u32]) requires ink.len() == out.len() {
+    for i in 0..ink.len() { out[i] = shades[ink[i].to_u64()] }
+}

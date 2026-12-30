@@ -1,0 +1,36 @@
+/// The browser, as a service. `bridge.js` implements each call and holds no decisions of its own.
+/// Elements are named by CSS selector.
+namespace studio.page
+
+pub extern service Page {
+    /// Sets an element's text.
+    fn text(at: [u8], value: [u8]) = "page_text"
+    fn attr(at: [u8], name: [u8], value: [u8]) = "page_attr"
+    fn style(at: [u8], name: [u8], value: [u8]) = "page_style"
+    /// Reads a property as a number. Booleans are 0 or 1.
+    fn get(at: [u8], name: [u8]) -> f64 = "page_get"
+    fn put(at: [u8], name: [u8], value: f64) = "page_put"
+    /// The index of the checked radio button in a group.
+    fn choice(group: [u8]) -> u32 = "page_choice"
+    fn click(at: [u8]) = "page_click"
+    /// Asks for one `frame` event before the next repaint.
+    fn frame() = "page_frame"
+
+    /// Decodes the picture in hand, or the bundled sample, then calls `studio_decoded`.
+    fn decode(request: u32, sample: u32) = "page_decode"
+    /// Copies the decoded picture to the source canvas and the thumbnail.
+    fn place(width: u32, height: u32) = "page_place"
+    /// Reads the source canvas scaled to `width` by `height`, as RGBA.
+    fn pixels(width: u32, height: u32, mut out: [u8]) = "page_pixels"
+
+    /// Letters each character of `ramp` in white, centred in its own box, and reads its coverage.
+    fn masters(ramp: [u8], width: u32, height: u32, font: u32, mut out: [u8]) = "page_masters"
+    /// Shows RGBA pixels as the preview.
+    fn show(width: u32, height: u32, pixels: [u32]) = "page_show"
+
+    /// Starts a full-size sheet for download.
+    fn sheet(width: u32, height: u32, fill: [u8], ink: [u8], font: f64) = "page_sheet"
+    fn mark(code: u32, opacity: f64, x: f64, y: f64, max: f64) = "page_mark"
+    /// Downloads the sheet as a PNG. Sends `save-failed` if it can't.
+    fn save(name: [u8]) = "page_save"
+}

@@ -1,0 +1,155 @@
+/// Turns pixels into characters. Everything here is pure and tested without a browser.
+namespace studio.picture
+
+@derive(Copy, Eq, Show)
+pub struct Size { pub width: u32, pub height: u32 }
+
+/// What the renderer needs from a picture at one level of detail.
+pub struct Grid {
+    pub cols: u64
+    pub rows: u64
+    pub values: Vec<f32>
+    pub alpha: Vec<u8>
+    /// A nearly uniform cutout, drawn from its alpha because its tones say nothing.
+    pub silhouette: bool
+}
+
+@derive(Copy, Eq, Show)
+pub enum Alphabet { Classic, Letters, Symbols }
+
+@derive(Copy)
+pub struct Tone {
+    pub alphabet: Alphabet = .Classic
+    pub paper: bool = false
+    pub light: f64 = 0.0
+    pub contrast: f64 = 30.0
+}
+
+@derive(Copy)
+pub struct Mark {
+    /// Its place in the alphabet's ramp.
+    pub glyph: u64
+    pub opacity: f64
+}
+
+/// A tone's settings, worked out once for a whole redraw.
+@derive(Copy)
+pub struct Pen { gain: f64, lift: f64, last: f64, paper: bool }
+
+/// Character cells are taller than they are wide.
+const CELL_ASPECT: f64 = 1.68
+
+pub fn Alphabet.ramp(a: Alphabet) -> str {
+    match a {
+        .Classic => " .:;-+=!oxOX%#@",
+        .Letters => " iltrcvunazkZAHMW",
+        .Symbols => " .:;!+*%#",
+    }
+}
+
+/// Rounds halves up. Inputs are never negative.
+pub fn round(x: f64) -> u32 { (x + 0.5).to_u32() }
+
+/// Scales a picture so its longer edge is `edge`.
+pub fn Size.with_edge(s: Size, edge: u32) -> Size {
+    let scale = edge.to_f64() / std.num.max(s.width, s.height).to_f64()
+    Size {
+        width: std.num.max(1u32, round(s.width.to_f64() * scale))
+        height: std.num.max(1u32, round(s.height.to_f64() * scale))
+    }
+}
+
+/// Sizes by the longer edge so portrait photos keep the same glyph scale.
+pub fn Size.cells(s: Size, detail: u32) -> Size {
+    let fitted = s.with_edge(detail)
+    Size { width: fitted.width, height: std.num.max(1u32, round(fitted.height.to_f64() / CELL_ASPECT)) }
+}
+
+/// The first tone with more than `share` of the counted pixels at or below it.
+priv fn percentile(histogram: [u64], count: u64, share: f64) -> f64 {
+    let total: u64 = 0
+    for y in 0..histogram.len() {
+        total += histogram[y]
+        if total.to_f64() > count.to_f64() * share { return y.to_f64() }
+    }
+    0.0
+}
+
+/// Reads RGBA pixels, one per cell.
+@overflow(wrap)
+pub fn Grid.from_pixels(cells: Size, pixels: [u8]) -> Grid
+    requires pixels.len() == cells.width.to_u64() * cells.height.to_u64() * 4
+{
+    let cols = cells.width.to_u64()
+    let rows = cells.height.to_u64()
+    let len = cols * rows
+    let tones: Vec<f32> = Vec.with_capacity(len)
+    let alpha: Vec<u8> = Vec.with_capacity(len)
+    let histogram: Vec<u64> = Vec.filled(256, 0)
+    let count: u64 = 0
+    for i in 0..len {
+        let p = i << 2
+        let y = 0.26 * pixels[p].to_f64() + 0.64 * pixels[p + 1].to_f64() + 0.1 * pixels[p + 2].to_f64()
+        tones.push(y.to_f32())
+        alpha.push(pixels[p + 3])
+        if pixels[p + 3] > 32 {
+            histogram[round(y).to_u64()] += 1
+            count += 1
+        }
+    }
+    let dark = percentile(histogram, count, 0.02)
+    let bright = percentile(histogram, count, 0.98)
+    // Limit expansion on flat or noisy images. Preserve solid black and white.
+    let low = std.f64.min(80.0, dark)
+    let high = std.f64.max(175.0, bright)
+    let values: Vec<f32> = Vec.with_capacity(len)
+    for i in 0..len {
+        let y = tones[i].to_f64()
+        let x = i % cols
+        let left = if x > 0 { tones[i - 1].to_f64() } else { y }
+        let right = if x + 1 < cols { tones[i + 1].to_f64() } else { y }
+        let up = if i >= cols { tones[i - cols].to_f64() } else { y }
+        let down = if i + cols < len { tones[i + cols].to_f64() } else { y }
+        let mean = (left + right + up + down) / 4.0
+        values.push(((y + 0.65 * (y - mean) - low) / (high - low)).to_f32())
+    }
+    Grid { cols, rows, values, alpha, silhouette: count > 0 && count < len && bright - dark < 12.0 }
+}
+
+/// `2^x`, for the small exponents a contrast slider makes. `std` has no `pow` yet.
+pub fn exp2(x: f64) -> f64 requires x > -60.0 && x < 60.0 {
+    let whole = if x < 0.0 { (x - 0.5).to_i64() } else { (x + 0.5).to_i64() }
+    let t = (x - whole.to_f64()) * 0.6931471805599453
+    let sum: f64 = 1.0
+    let n: f64 = 18.0
+    while n > 0.0 {
+        sum = 1.0 + sum * t / n
+        n = n - 1.0
+    }
+    let power = (1u64 << (if whole < 0 { -whole } else { whole }).to_u64()).to_f64()
+    if whole < 0 { sum / power } else { sum * power }
+}
+
+pub fn Tone.pen(t: Tone) -> Pen {
+    Pen {
+        gain: exp2(t.contrast / 55.0)
+        lift: t.light / 100.0
+        last: (t.alphabet.ramp().len() - 1).to_f64()
+        paper: t.paper
+    }
+}
+
+/// The character for one cell, or `.None` where the background shows through.
+@inline
+pub fn Grid.mark(g: Grid, i: u64, pen: Pen) -> Option<Mark> {
+    let value = if !g.silhouette { g.values[i].to_f64() } else if pen.paper { 0.15 } else { 0.85 }
+    let v = std.f64.clamp((value - 0.5) * pen.gain + 0.5 + pen.lift, 0.0, 1.0)
+    let density = if pen.paper { 1.0 - v } else { v }
+    let glyph = round(density * pen.last).to_u64()
+    // Every ramp starts with a space.
+    if glyph == 0 { return .None }
+    .Some(Mark { glyph, opacity: g.alpha[i].to_f64() / 255.0 * (0.48 + density * 0.52) })
+}
+
+/// The font size that fits a cell.
+pub fn font_size(w: f64, h: f64) -> f64 { std.f64.min(w * 1.62, h * 1.05) }

@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ASCII Studio · Cosmic Archive</title>
+<link rel="icon" href="../../assets/orbit.svg">
+<link rel="stylesheet" href="../style.css">
+<script defer src="render.js"></script>
+<script defer src="../demo.js"></script>
+<script defer src="app.js"></script>
+</head>
+<body>
+<header>
+  <h1><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 0v32M0 16h32M5 5l22 22M5 27L27 5" stroke="currentColor" stroke-width="5"/></svg>ASCII Studio</h1>
+  <span class="brand">Cosmic Archive</span>
+  <button id="open"><svg viewBox="0 0 24 24"><path d="M12 16V3m-6 6 6-6 6 6M4 14v6h16v-6"/></svg>Open image</button>
+  <input type="file" hidden id="file" accept="image/png,image/jpeg,image/webp,image/avif,image/bmp,image/gif">
+</header>
+<main>
+<section aria-label="Artwork">
+  <div class="toolbar">
+    <img id="thumb" alt=""><strong id="filename">White tiger.jpg</strong>
+    <div class="switch"><button id="original" aria-pressed="false">Original</button><button id="ascii" aria-pressed="true">ASCII</button></div>
+  </div>
+  <div id="stage">
+    <div id="viewport" tabindex="0" aria-label="Image preview"><canvas id="art"></canvas><canvas id="source" hidden></canvas></div>
+  </div>
+  <div class="toolbar foot">
+    <span id="grid"></span>
+    <button id="minus" aria-label="Zoom out">−</button><button id="fit" title="Fit to window">Fit</button><button id="plus" aria-label="Zoom in">+</button>
+  </div>
+  <p id="status" role="status">Drop an image here or paste from your clipboard</p>
+  <small id="credit"><a href="https://commons.wikimedia.org/wiki/File:Looking_into_the_eyes.jpg">Looking into the eyes</a> · Shreemit27 · <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a></small>
+</section>
+<form id="controls">
+  <div class="row"><h2>Adjustments</h2><button type="reset" id="reset"><svg viewBox="0 0 24 24"><path d="M3 4v6h6M4 10a8 8 0 1 1 1 8"/></svg>Reset</button></div>
+  <fieldset><legend>Characters</legend>
+  <div id="sets">
+    <label><input type="radio" name="set" value="classic" checked><b>@#%</b>Classic</label>
+    <label><input type="radio" name="set" value="type"><b>AaZ</b>Letters</label>
+    <label><input type="radio" name="set" value="dots"><b>.:*</b>Symbols</label>
+  </div></fieldset>
+  <div id="sliders">
+    <label>Detail <output for="detail"></output><input id="detail" type="range" min="32" max="300" value="188"></label>
+    <label>Brightness <output for="light"></output><input id="light" type="range" min="-100" max="100" value="0"></label>
+    <label>Contrast <output for="contrast"></output><input id="contrast" type="range" min="-100" max="100" value="30"></label>
+  </div>
+  <fieldset><legend>Ink colour</legend><div id="inks"></div></fieldset>
+  <label class="row">Light background<input type="checkbox" id="paper"></label>
+  <div class="export">
+    <label class="row">PNG size<select id="size" aria-label="PNG long edge"><option>1600</option><option selected>2400</option><option>3600</option></select></label>
+    <button id="save" disabled><svg viewBox="0 0 24 24"><path d="M12 3v13m-6-6 6 6 6-6M4 16v5h16v-5"/></svg>Download PNG</button>
+  </div>
+</form>
+</main>
+</body></html>

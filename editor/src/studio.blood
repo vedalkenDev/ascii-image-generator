@@ -1,0 +1,355 @@
+/// The editor: what each event changes, and what the page shows afterwards.
+namespace studio
+
+/// Where the picture being opened came from.
+@derive(Copy, Eq)
+pub enum Origin { Sample, File, Unsupported }
+
+pub struct State {
+    source: Option<picture.Size> = .None
+    grid: Option<picture.Grid> = .None
+    name: str = ""
+    /// The name of the picture being opened. It replaces `name` only if that works.
+    opening: str = ""
+    origin: Origin = .Sample
+    request: u32 = 0
+    zoom: u32 = 1
+    frame_due: bool = false
+    tone: picture.Tone = picture.Tone {}
+    ink: str = ""
+    /// The artwork's size on screen, in device pixels.
+    shown: picture.Size = picture.Size { width: 1, height: 1 }
+    /// Device pixels per CSS pixel.
+    density: f64 = 1.0
+    /// The part scrolled into view. Asking the page on every redraw would force extra layouts.
+    window: preview.Window = preview.Window { left: 0.0, top: 0.0, width: 1, height: 1 }
+    /// The alphabet `masters` holds.
+    lettered: Option<picture.Alphabet> = .None
+    masters: preview.Masters = preview.Masters.from_coverage([], 0)
+    stamps: preview.Stamps = preview.Stamps.new(1.0, preview.Masters.from_coverage([], 0))
+    sheet: preview.Sheet = preview.Sheet {}
+    pixels: Vec<u32> = []
+}
+
+struct Ink { name: str, on_dark: str, on_paper: str }
+
+const SAMPLE_NAME: str = "White tiger.jpg"
+const HINT: str = "Drop an image here or paste from your clipboard"
+const MAX_PIXELS: f64 = 80000000.0
+const MAX_EDGE: u32 = 4096
+const MAX_ZOOM: u32 = 4
+const EDGES: [u32; 3] = [1600, 2400, 3600]
+
+fn ink(i: u64) -> Ink {
+    match i {
+        0 => Ink { name: "Ivory", on_dark: "#fff0cf", on_paper: "#201e19" }
+        1 => Ink { name: "Amber", on_dark: "#ff923e", on_paper: "#bd4600" }
+        2 => Ink { name: "Mint", on_dark: "#81f4bc", on_paper: "#007c55" }
+        3 => Ink { name: "Blue", on_dark: "#79bfff", on_paper: "#1658b2" }
+        4 => Ink { name: "Lavender", on_dark: "#c6a2ff", on_paper: "#6733a9" }
+        _ => Ink { name: "Rose", on_dark: "#ff859c", on_paper: "#ba2048" }
+    }
+}
+
+fn Ink.colour(i: Ink, paper: bool) -> str { if paper { i.on_paper.clone() } else { i.on_dark.clone() } }
+
+fn background(paper: bool) -> str { if paper { "#fffaf0" } else { "#101010" } }
+
+fn flag(b: bool) -> f64 { if b { 1.0 } else { 0.0 } }
+
+// Showing state
+
+fn say(message: str) needs { page.Page } { page.Page.text("#status", message) }
+
+fn compare(original: bool) needs { page.Page } {
+    page.Page.put("#source", "hidden", flag(!original))
+    page.Page.put("#sheet", "hidden", flag(original))
+    page.Page.attr("#original", "aria-pressed", "$original")
+    page.Page.attr("#ascii", "aria-pressed", "${!original}")
+}
+
+/// Sizes the artwork to the window and zoom.
+fn State.fit(mut s: State) needs { page.Page } {
+    let .Some(source) = s.source else { return }
+    let density = page.Page.get("html", "devicePixelRatio")
+    s.density = density
+    let width = source.width.to_f64()
+    let height = source.height.to_f64()
+    let across = page.Page.get("#viewport", "clientWidth") / width
+    let down = page.Page.get("#viewport", "clientHeight") / height
+    let scale = std.f64.min(across, down) * s.zoom.to_f64()
+    page.Page.style("#source", "width", "${width * scale}px")
+    page.Page.style("#source", "height", "${height * scale}px")
+    s.shown = picture.Size {
+        width: std.num.max(1u32, picture.round(width * scale * density))
+        height: std.num.max(1u32, picture.round(height * scale * density))
+    }
+    page.Page.style("#sheet", "width", "${s.shown.width.to_f64() / density}px")
+    page.Page.style("#sheet", "height", "${s.shown.height.to_f64() / density}px")
+    page.Page.text("#fit", if s.zoom == 1 { "Fit" } else { "${s.zoom * 100}%" })
+    page.Page.put("#minus", "disabled", flag(s.zoom == 1))
+    page.Page.put("#plus", "disabled", flag(s.zoom == MAX_ZOOM))
+}
+
+fn State.magnify(mut s: State, zoom: u32) needs { page.Page } {
+    s.zoom = std.num.clamp(zoom, 1u32, MAX_ZOOM)
+    s.fit()
+    let across = page.Page.get("#viewport", "scrollWidth") - page.Page.get("#viewport", "clientWidth")
+    let down = page.Page.get("#viewport", "scrollHeight") - page.Page.get("#viewport", "clientHeight")
+    page.Page.put("#viewport", "scrollLeft", across / 2.0)
+    page.Page.put("#viewport", "scrollTop", down / 2.0)
+    s.look()
+    s.paint()
+}
+
+/// Finds the part of the artwork that is scrolled into view.
+fn State.look(mut s: State) needs { page.Page } {
+    let room_x = (page.Page.get("#viewport", "clientWidth") * s.density).to_u32()
+    let room_y = (page.Page.get("#viewport", "clientHeight") * s.density).to_u32()
+    let width = std.num.max(1u32, std.num.min(s.shown.width, room_x))
+    let height = std.num.max(1u32, std.num.min(s.shown.height, room_y))
+    let left = page.Page.get("#viewport", "scrollLeft") * s.density
+    let top = page.Page.get("#viewport", "scrollTop") * s.density
+    s.window = preview.Window {
+        left: std.f64.clamp(left, 0.0, (s.shown.width - width).to_f64())
+        top: std.f64.clamp(top, 0.0, (s.shown.height - height).to_f64())
+        width: width.to_u64()
+        height: height.to_u64()
+    }
+    page.Page.style("#art", "width", "${width.to_f64() / s.density}px")
+    page.Page.style("#art", "height", "${height.to_f64() / s.density}px")
+}
+
+/// Draws the visible part of the artwork.
+fn State.paint(mut s: State) needs { page.Page } {
+    let .Some(grid) = s.grid else { return }
+    let alphabet = s.tone.alphabet
+    let ramp = alphabet.ramp()
+    let fresh = s.lettered != .Some(alphabet)
+    if fresh {
+        let coverage: Vec<u8> = Vec.filled(ramp.len() * preview.WIDE * preview.HIGH, 0)
+        page.Page.masters(ramp, preview.WIDE.to_u32(), preview.HIGH.to_u32(), preview.FONT, mut coverage)
+        s.masters = preview.Masters.from_coverage(coverage, ramp.len())
+        s.lettered = .Some(alphabet)
+    }
+    let w = s.shown.width.to_f64() / grid.cols.to_f64()
+    let h = s.shown.height.to_f64() / grid.rows.to_f64()
+    let font = picture.font_size(w, h)
+    if fresh || s.stamps.font != font { s.stamps = preview.Stamps.new(font, s.masters) }
+    preview.draw(grid, s.tone, (w, h), s.window, s.masters, mut s.stamps, mut s.sheet)
+    s.sheet.pixels(s.window, background(s.tone.paper), s.ink, mut s.pixels)
+    page.Page.show(s.window.width.to_u32(), s.window.height.to_u32(), s.pixels)
+}
+
+fn show_inks(paper: bool) needs { page.Page } {
+    for i in 0..6u64 {
+        let ink = ink(i)
+        let at = "#ink$i"
+        let name = if i == 0 && paper { "Black" } else { ink.name.clone() }
+        page.Page.style(at, "background", ink.colour(paper))
+        page.Page.attr(at, "title", name)
+        page.Page.attr(at, "aria-label", name)
+    }
+}
+
+fn show_slider(id: str) needs { page.Page } {
+    let at = "#$id"
+    let value = page.Page.get(at, "value")
+    let min = page.Page.get(at, "min")
+    let max = page.Page.get(at, "max")
+    page.Page.text("output[for=$id]", "${value.to_i64()}")
+    page.Page.style(at, "--amount", "${100.0 * (value - min) / (max - min)}%")
+}
+
+/// Reads the controls and redraws everything that depends on them.
+fn State.render(mut s: State) needs { page.Page } {
+    s.frame_due = false
+    let paper = page.Page.get("#paper", "checked") > 0.0
+    page.Page.style("#stage", "background", background(paper))
+    show_inks(paper)
+    show_slider("detail")
+    show_slider("light")
+    show_slider("contrast")
+    let .Some(source) = s.source else { return }
+    for i in 0..EDGES.len() {
+        let size = source.with_edge(EDGES[i])
+        page.Page.text("#size option:nth-child(${i + 1})", "${size.width} × ${size.height}")
+    }
+    if s.grid.is_none() {
+        let cells = source.cells(page.Page.get("#detail", "value").to_u32())
+        let pixels: Vec<u8> = Vec.filled(cells.width.to_u64() * cells.height.to_u64() * 4, 0)
+        page.Page.pixels(cells.width, cells.height, mut pixels)
+        s.grid = .Some(picture.Grid.from_pixels(cells, pixels))
+    }
+    s.tone = picture.Tone {
+        alphabet: match page.Page.choice("set") { 0 => .Classic, 1 => .Letters, _ => .Symbols }
+        paper
+        light: page.Page.get("#light", "value")
+        contrast: page.Page.get("#contrast", "value")
+    }
+    s.ink = ink(page.Page.choice("ink").to_u64()).colour(paper)
+    if s.grid is .Some(grid) { page.Page.text("#grid", "${grid.cols} × ${grid.rows} characters") }
+    s.paint()
+}
+
+/// Letters the whole artwork at its download size.
+fn State.letter(s: State) needs { page.Page } {
+    let .Some(source) = s.source else { return }
+    let .Some(grid) = s.grid else { return }
+    let size = source.with_edge(EDGES[page.Page.get("#size", "selectedIndex").to_u64()])
+    let w = size.width.to_f64() / grid.cols.to_f64()
+    let h = size.height.to_f64() / grid.rows.to_f64()
+    page.Page.sheet(size.width, size.height, background(s.tone.paper), s.ink, picture.font_size(w, h))
+    let pen = s.tone.pen()
+    let ramp = s.tone.alphabet.ramp()
+    for i in 0..grid.values.len() {
+        if grid.mark(i, pen) is .Some(m) {
+            let x = ((i % grid.cols).to_f64() + 0.5) * w
+            let y = ((i / grid.cols).to_f64() + 0.5) * h
+            page.Page.mark(ramp.byte(m.glyph).to_u32(), m.opacity, x, y, w)
+        }
+    }
+}
+
+fn State.render_soon(mut s: State) needs { page.Page } {
+    compare(false)
+    if !s.frame_due {
+        s.frame_due = true
+        page.Page.frame()
+    }
+}
+
+// Opening and saving
+
+fn is_supported(kind: str) -> bool {
+    match std.text.ascii_lower_str(kind) {
+        "image/png" | "image/jpeg" | "image/webp" | "image/avif" | "image/bmp" | "image/gif" => true
+        _ => false
+    }
+}
+
+fn State.open(mut s: State, move name: str, origin: Origin) needs { page.Page } {
+    s.request += 1
+    s.opening = name
+    s.origin = origin
+    say("Opening image…")
+    page.Page.put("#save", "disabled", 1.0)
+    match origin {
+        .Sample => page.Page.decode(s.request, 1)
+        .File => page.Page.decode(s.request, 0)
+        .Unsupported => s.refuse()
+    }
+}
+
+fn State.refuse(s: State) needs { page.Page } {
+    say("Could not open image. Try a PNG, JPEG or WebP up to 80 MP.")
+    page.Page.put("#save", "disabled", flag(s.source.is_none()))
+}
+
+/// The size to work at, or `.None` for a picture too large or empty to open.
+fn working_size(width: u32, height: u32) -> Option<picture.Size> {
+    if width == 0 || height == 0 || width.to_f64() * height.to_f64() > MAX_PIXELS { return .None }
+    let size = picture.Size { width, height }
+    .Some(if std.num.max(width, height) > MAX_EDGE { size.with_edge(MAX_EDGE) } else { size })
+}
+
+fn State.decoded(mut s: State, request: u32, width: u32, height: u32) needs { page.Page } {
+    // A newer picture has been chosen since.
+    if request != s.request { return }
+    let .Some(size) = working_size(width, height) else {
+        s.refuse()
+        return
+    }
+    page.Page.place(size.width, size.height)
+    s.source = .Some(size)
+    s.grid = .None
+    s.name = s.opening.clone()
+    page.Page.text("#filename", s.name)
+    page.Page.put("#credit", "hidden", flag(s.origin != .Sample))
+    compare(false)
+    s.render()
+    s.magnify(1)
+    say(HINT)
+    page.Page.put("#save", "disabled", 0.0)
+}
+
+/// `holiday.photo.jpg` becomes `holiday.photo-ascii.png`.
+fn export_name(name: str) -> str {
+    let end = name.len()
+    for i in 0..name.len() {
+        if name.byte(i) == '.' { end = i }
+    }
+    "${name[0..end]}-ascii.png"
+}
+
+fn State.on(mut s: State, event: str) needs { page.Page } {
+    match event {
+        "click open" => page.Page.click("#file")
+        "click original" => compare(true)
+        "click ascii" => compare(false)
+        "click minus" => s.magnify(s.zoom / 2)
+        "click plus" => s.magnify(s.zoom * 2)
+        "click fit" => s.magnify(1)
+        "input detail" | "reset" => {
+            s.grid = .None
+            s.render_soon()
+        }
+        "input" => s.render_soon()
+        "frame" => if s.frame_due { s.render() }
+        "resize" => {
+            s.fit()
+            s.look()
+            s.paint()
+        }
+        "scroll" => {
+            s.look()
+            s.paint()
+        }
+        "drag" => page.Page.attr("body", "class", "drag")
+        "drag-end" => page.Page.attr("body", "class", "")
+        "submit" => {
+            compare(false)
+            s.render()
+            s.letter()
+            page.Page.save(export_name(s.name))
+        }
+        "save-failed" => say("PNG export failed. Try a smaller size.")
+        _ => {}
+    }
+}
+
+// What the bridge calls. The page keeps the state's handle between events.
+
+@export("studio_start")
+pub fn start() -> u64 {
+    provide { page.Page } {
+        let s = State {}
+        s.render()
+        s.open(SAMPLE_NAME.clone(), .Sample)
+        std.hot.box_new<State>(move s)
+    }
+}
+
+@export("studio_event")
+pub fn event(handle: u64, name: [u8]) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    provide { page.Page } { s.on(std.text.from_utf8_slice(name) ?? "") }
+    std.hot.box_put<State>(handle, move s)
+}
+
+@export("studio_open")
+pub fn open(handle: u64, name: [u8], kind: [u8]) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    provide { page.Page } {
+        let supported = is_supported(std.text.from_utf8_slice(kind) ?? "")
+        s.open(std.text.from_utf8_slice(name) ?? "image", if supported { .File } else { .Unsupported })
+    }
+    std.hot.box_put<State>(handle, move s)
+}
+
+@export("studio_decoded")
+pub fn decoded(handle: u64, request: u32, width: u32, height: u32) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    provide { page.Page } { s.decoded(request, width, height) }
+    std.hot.box_put<State>(handle, move s)
+}

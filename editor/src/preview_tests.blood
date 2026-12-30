@@ -1,0 +1,69 @@
+namespace studio.preview
+
+/// One master, solid across its middle half.
+fn block() -> Masters {
+    let coverage: Vec<u8> = Vec.filled(WIDE * HIGH, 0)
+    for y in 16..48u64 {
+        for x in 10..30u64 { coverage[y * WIDE + x] = 255 }
+    }
+    Masters.from_coverage(coverage, 1)
+}
+
+test "shrinking a character keeps its share of ink at every offset" {
+    let masters = block()
+    for font in [5.0f64, 7.4, 16.0, 40.0] {
+        let scale = font / 64.0
+        let want = 20.0 * 32.0 * 255.0 * scale * scale
+        let stamps = Stamps.new(font, masters)
+        for dy in 0..STEPS {
+            for dx in 0..STEPS {
+                let start = stamps.find(masters, Cut { glyph: 0, level: 63, dx, dy })
+                let ink: f64 = 0.0
+                for i in start..stamps.ink.len() { ink = ink + stamps.ink[i].to_f64() }
+                assert ink > want * 0.95 && ink < want * 1.05
+            }
+        }
+    }
+}
+
+test "a scrolled window shows the same pixels as the whole sheet" {
+    let pixels: Vec<u8> = []
+    for i in 0..96u64 {
+        for _ in 0..3u64 { pixels.push((i * 37 % 256).to_u8()) }
+        pixels.push(255)
+    }
+    let grid = studio.picture.Grid.from_pixels(studio.picture.Size { width: 12, height: 8 }, pixels)
+    let coverage: Vec<u8> = []
+    for g in 0..15u64 {
+        for i in 0..WIDE * HIGH { coverage.push(if (i + g) % 3 == 0 { 0 } else { (g * 17).to_u8() }) }
+    }
+    let masters = Masters.from_coverage(coverage, 15)
+    let cell: (f64, f64) = (9.25, 15.5)
+    let font = studio.picture.font_size(9.25, 15.5)
+    let tone = studio.picture.Tone {}
+    let stamps = Stamps.new(font, masters)
+    let window = Window { left: 0.0, top: 0.0, width: 111, height: 124 }
+    let sheet = Sheet {}
+    draw(grid, tone, cell, window, masters, mut stamps, mut sheet)
+    let whole: Vec<u32> = []
+    sheet.pixels(window, "#000000", "#ffffff", mut whole)
+    let corner = Window { left: 23.0, top: 41.0, width: 50, height: 60 }
+    draw(grid, tone, cell, corner, masters, mut stamps, mut sheet)
+    let part: Vec<u32> = []
+    sheet.pixels(corner, "#000000", "#ffffff", mut part)
+    let marked: u64 = 0
+    for y in 0..60u64 {
+        for x in 0..50u64 {
+            assert part[y * 50 + x] == whole[(y + 41) * 111 + x + 23]
+            if part[y * 50 + x] > 0xff000000 { marked += 1 }
+        }
+    }
+    assert marked > 500
+}
+
+test "ink runs from the paper colour to the ink colour" {
+    let sheet = Sheet { ink: [9u8, 0, 255, 9].to_vec(), stride: 4, start: 1 }
+    let out: Vec<u32> = []
+    sheet.pixels(Window { left: 0.0, top: 0.0, width: 2, height: 1 }, "#101010", "#fff0cf", mut out)
+    assert out[0] == 0xff101010 && out[1] == 0xffcff0ff
+}

@@ -1,0 +1,12 @@
+/// ASCII Studio: the browser editor, compiled to one WebAssembly module.
+Package {
+    name: "studio"
+    src: "src"
+    toolchain: "0.0.28"
+    caps: []
+    test_caps: []
+    ffi: Ffi {
+        symbols: ["page_*", "studio_*"]
+        common: Link { ld_flags: ["--allow-undefined"] }
+    }
+}

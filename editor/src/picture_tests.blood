@@ -1,0 +1,68 @@
+namespace studio.picture
+
+/// Grey pixels, all with the same alpha.
+fn greys(tones: [u8], alpha: u8) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for t in tones {
+        for _ in 0..3u64 { out.push(t) }
+        out.push(alpha)
+    }
+    out
+}
+
+test "sizes follow the longer edge and never reach zero" {
+    let wide = Size { width: 400, height: 100 }
+    assert wide.with_edge(1600) == Size { width: 1600, height: 400 }
+    assert Size { width: 100, height: 400 }.with_edge(1600) == Size { width: 400, height: 1600 }
+    assert Size { width: 4096, height: 1 }.with_edge(32) == Size { width: 32, height: 1 }
+    assert wide.cells(168) == Size { width: 168, height: 25 }
+}
+
+test "exp2 matches exact powers and roots" {
+    assert exp2(0.0) == 1.0 && exp2(3.0) == 8.0 && exp2(-2.0) == 0.25
+    for i in 0..201i64 {
+        let x = (i - 100).to_f64() / 55.0
+        let product = exp2(x) * exp2(-x)
+        assert product > 1.0 - 0.000000000000001 && product < 1.0 + 0.000000000000001
+    }
+    let root = exp2(0.5)
+    assert root * root > 1.999999999999999 && root * root < 2.000000000000001
+}
+
+test "brighter cells get denser marks, and paper reverses that" {
+    let grid = Grid.from_pixels(Size { width: 3, height: 1 }, greys([0u8, 128, 255], 255))
+    assert !grid.silhouette
+    let dark = Tone { contrast: 0.0 }.pen()
+    assert grid.mark(0, dark).is_none()
+    assert grid.mark(2, dark) is .Some(m) && m.glyph == 14
+    let paper = Tone { paper: true, contrast: 0.0 }.pen()
+    assert grid.mark(2, paper).is_none()
+    assert grid.mark(0, paper) is .Some(m) && m.glyph == 14
+}
+
+test "a flat cutout is drawn from its alpha" {
+    let pixels = greys([0u8, 0, 0], 255)
+    pixels[3] = 0
+    let grid = Grid.from_pixels(Size { width: 3, height: 1 }, pixels)
+    assert grid.silhouette
+    assert grid.mark(0, Tone { contrast: 0.0 }.pen()) is .Some(m) && m.opacity == 0.0
+    assert grid.mark(1, Tone { contrast: 0.0 }.pen()) is .Some(m) && m.opacity > 0.9
+}
+
+test "every pixel, alphabet and setting maps to a printable mark" (seed: u64, mut random: std.Tape) {
+    let cells = Size { width: 1 + random.pick(6).to_u32(), height: 1 + random.pick(6).to_u32() }
+    let pixels = [random.pick(256).to_u8() for _ in 0..cells.width.to_u64() * cells.height.to_u64() * 4]
+    let grid = Grid.from_pixels(cells, pixels)
+    for alphabet in [Alphabet.Classic, .Letters, .Symbols] {
+        for step in 0..9u64 {
+            let tone = Tone { alphabet, paper: step % 2 == 0, light: step.to_f64() * 25.0 - 100.0, contrast: step.to_f64() * 25.0 - 100.0 }
+            for i in 0..grid.values.len() {
+                let ok = match grid.mark(i, tone.pen()) {
+                    .Some(m) => alphabet.ramp().byte(m.glyph) > ' ' && alphabet.ramp().byte(m.glyph) < 127 && m.opacity >= 0.0 && m.opacity <= 1.0
+                    .None => true
+                }
+                assert ok
+            }
+        }
+    }
+}

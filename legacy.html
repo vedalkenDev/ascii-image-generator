@@ -1,0 +1,2016 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#121311" />
+    <script>
+      if (/^#ascii-pick(?:=|$)/.test(location.hash)) {
+        document.documentElement.setAttribute("data-transferring", "");
+        import("./studio/pick-session.js").catch(() => document.documentElement.removeAttribute("data-transferring"));
+      }
+    </script>
+    <title>Cosmic Archive · Image studio</title>
+    <meta name="description" content="Turn a photo into ASCII, stipple or newsprint. Compare styles and export images, vectors or text. Processing stays in your browser." />
+    <meta property="og:title" content="Cosmic Archive · ASCII image studio" />
+    <meta property="og:description" content="Eight ways to print a photo in characters, dots and lines. Try them on the opening artwork or bring your own." />
+    <meta property="og:site_name" content="Cosmic Archive" />
+    <meta property="og:url" content="https://vedalkendev.github.io/ascii-image-generator/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:image" content="https://vedalkendev.github.io/ascii-image-generator/archive-card.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Cosmic Archive with a gold ringed planet rendered in blocks" />
+    <meta name="twitter:image" content="https://vedalkendev.github.io/ascii-image-generator/archive-card.png" />
+    <meta name="twitter:image:alt" content="Cosmic Archive beside a ringed planet printed in gold and cream blocks" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link data-trunk rel="copy-file" href="assets/orbit.svg" />
+    <link data-trunk rel="copy-file" href="assets/archive-card.png" />
+    <link rel="icon" type="image/svg+xml" href="orbit.svg" />
+    <link data-trunk rel="copy-file" href="assets/IBMPlexMono-Regular.ttf" />
+    <link data-trunk rel="copy-file" href="assets/IBMPlexMono-SemiBold.ttf" />
+    <link data-trunk rel="copy-file" href="assets/IBMPlexMono-OFL.txt" />
+    <style>
+      @font-face {
+        font-family: "IBM Plex Mono";
+        src: url("IBMPlexMono-Regular.ttf") format("truetype");
+        font-weight: 400;
+        font-display: swap;
+      }
+      @font-face {
+        font-family: "IBM Plex Mono";
+        src: url("IBMPlexMono-SemiBold.ttf") format("truetype");
+        font-weight: 600;
+        font-display: swap;
+      }
+      :root {
+        --stage: #0a0b0a;
+        --charcoal: #121311;
+        --panel: #181a17;
+        --panel-glass: rgba(24, 26, 23, 0.95);
+        --selected: #1e1c15;
+        --cream: #ece4cf;
+        --sage: #a2af99;
+        --dim: #899280;
+        --amber: #e9a23b;
+        --amber-ink: #4a3410;
+        --cyan: #62c3c0;
+        --line: #2b2e2a;
+        --error: #f18072;
+        --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+        color-scheme: dark;
+      }
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: var(--stage);
+        overflow: hidden;
+      }
+      body {
+        color: var(--cream);
+        font: 12px/1.45 "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace;
+      }
+      html[data-transferring] body { visibility: hidden; }
+      html[data-transferring]::before {
+        content: "Sending picture to ASCII…";
+        position: fixed;
+        inset: 0;
+        z-index: 10;
+        display: grid;
+        place-items: center;
+        background: var(--stage);
+        color: var(--sage);
+        font: 12px ui-monospace, monospace;
+      }
+      ::selection {
+        background: var(--cyan);
+        color: var(--stage);
+      }
+      button,
+      input,
+      select {
+        font: inherit;
+        color: inherit;
+      }
+      button {
+        cursor: pointer;
+        border-radius: 0;
+      }
+      button:disabled,
+      button[aria-disabled="true"] {
+        cursor: default;
+      }
+      :focus-visible {
+        outline: 1.5px solid var(--cyan);
+        outline-offset: 2px;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      .ca-sr,
+      .ca-tune .ca-help {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        margin: -1px;
+        padding: 0;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+        border: 0;
+      }
+      #still-input {
+        position: absolute;
+        width: 0;
+        height: 0;
+        opacity: 0;
+        pointer-events: none;
+      }
+
+      #ca-app {
+        display: flex;
+        flex-direction: column;
+        height: 100%;
+      }
+
+      /* Header: name, the image, and the one primary action. */
+      .ca-bar {
+        position: relative;
+        flex: none;
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        height: 44px;
+        padding: 0 20px;
+        border-bottom: 1px solid var(--line);
+        background: var(--charcoal);
+        box-sizing: border-box;
+      }
+      .ca-title {
+        position: relative;
+        --planet: 26px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex: none;
+        margin: 0;
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--cream);
+      }
+      #ca-status {
+        flex: 0 1 auto;
+        min-width: 0;
+        margin: 0;
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+        font-size: 11px;
+        color: var(--sage);
+      }
+      #ca-status[data-state="empty"],
+      #ca-status[data-state="loading"] {
+        color: var(--dim);
+      }
+      #ca-status[data-state="error"] {
+        color: var(--error);
+      }
+      /* Indeterminate: a light runs along the header's rule while busy. */
+      .ca-bar::after {
+        content: "";
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: -1px;
+        height: 1px;
+        background: linear-gradient(90deg, transparent, var(--amber), transparent) no-repeat;
+        background-size: 40% 100%;
+        opacity: 0;
+        transition: opacity 200ms var(--ease-out);
+      }
+      #ca-app:has(#ca-status[data-state="busy"]) .ca-bar::after {
+        opacity: 1;
+        animation: ca-busy 1.2s linear infinite;
+      }
+      @keyframes ca-busy {
+        from {
+          background-position: -70% 0;
+        }
+        to {
+          background-position: 170% 0;
+        }
+      }
+      .ca-replace,
+      #ca-inbox {
+        flex: none;
+        padding: 6px 10px;
+        border: 0;
+        background: none;
+        font-size: 11px;
+        transition: color 160ms var(--ease-out);
+      }
+      .ca-replace:disabled {
+        color: var(--dim);
+      }
+      #ca-head {
+        display: contents;
+      }
+
+      /* Export: the action, its size, and a caret for the drawer. */
+      .ca-split {
+        flex: none;
+        display: flex;
+        height: 32px;
+        background: var(--amber);
+        transition: background-color 160ms var(--ease-out);
+      }
+      .ca-export {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 0 16px;
+        border: 0;
+        background: none;
+        color: var(--stage);
+        font-size: 12px;
+        font-weight: 600;
+        white-space: nowrap;
+        transition: transform 140ms var(--ease-out);
+      }
+      .ca-dims {
+        font-size: 11px;
+        font-weight: 400;
+        color: var(--amber-ink);
+        font-variant-numeric: tabular-nums;
+      }
+      .ca-caret {
+        width: 32px;
+        padding: 0;
+        border: 0;
+        border-left: 1px solid rgba(74, 52, 16, 0.4);
+        background: none;
+        color: var(--stage);
+        anchor-name: --ca-caret;
+      }
+      .ca-split:has(.ca-export:disabled) {
+        background: var(--line);
+      }
+      .ca-split:has(.ca-export:disabled) :is(.ca-export, .ca-dims, .ca-caret) {
+        color: var(--dim);
+      }
+      .ca-split:has(.ca-export:disabled) .ca-caret {
+        border-left-color: var(--charcoal);
+      }
+      .ca-export[aria-busy="true"] {
+        cursor: progress;
+      }
+      .ca-export:active:not(:disabled),
+      .ca-download:active:not(:disabled),
+      .ca-secondary:active:not(:disabled) {
+        transform: scale(0.97);
+      }
+
+      /* Stage: the canvas fills it; the controls float over it. */
+      .ca-work {
+        position: relative;
+        flex: 1 1 0;
+        min-height: 0;
+        display: flex;
+      }
+
+      canvas {
+        display: block;
+        flex: 1 1 0;
+        min-width: 0;
+        min-height: 0;
+        outline: none;
+      }
+      #ca-panel {
+        display: contents;
+      }
+      .ca-tune,
+      .ca-dock {
+        position: absolute;
+        z-index: 2;
+        box-sizing: border-box;
+        border: 1px solid var(--line);
+        background: var(--panel-glass);
+        transition:
+          opacity 200ms var(--ease-out),
+          visibility 0s;
+      }
+      #ca-panel[data-state="empty"] > :is(.ca-tune, .ca-dock) {
+        opacity: 0.35;
+      }
+      #ca-panel[data-state="empty"] > :is(.ca-tune, .ca-dock):is(:hover, :focus-within) {
+        opacity: 1;
+      }
+      #ca-app[data-immersive] :is(.ca-tune, .ca-dock, #ca-toast) {
+        opacity: 0 !important;
+        visibility: hidden;
+        transition:
+          opacity 200ms var(--ease-out),
+          visibility 0s 200ms;
+      }
+
+      /* Adjust strip: columns, tone, what changed, the style's options. */
+      .ca-tune {
+        top: 10px;
+        left: 20px;
+        max-width: calc(100% - 40px);
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px 22px;
+        padding: 10px 14px;
+      }
+      .ca-cols {
+        position: relative;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .ca-cols-label {
+        margin-right: 6px;
+        font-size: 12px;
+        font-weight: 600;
+        line-height: 1.25;
+        color: var(--cream);
+      }
+      #ca-auto-detail {
+        min-height: 32px;
+        padding: 0 6px;
+        border: 1px solid var(--line);
+        background: transparent;
+        color: var(--sage);
+        font: inherit;
+        font-size: 12px;
+        cursor: pointer;
+      }
+      #ca-auto-detail[aria-pressed="true"] {
+        background: var(--selected);
+        border-color: var(--cyan);
+        color: var(--cyan);
+      }
+      #ca-columns {
+        width: 120px;
+        min-width: 80px;
+        height: 32px;
+      }
+      #ca-columns-number {
+        width: 60px;
+        height: 32px;
+        box-sizing: border-box;
+        padding: 0;
+        border: 1px solid var(--amber);
+        border-radius: 0;
+        background: var(--stage);
+        color: var(--amber);
+        font-size: 14px;
+        font-weight: 600;
+        text-align: center;
+        font-variant-numeric: tabular-nums;
+        -moz-appearance: textfield;
+        appearance: textfield;
+      }
+      input[type="number"]::-webkit-inner-spin-button,
+      input[type="number"]::-webkit-outer-spin-button {
+        -webkit-appearance: none;
+        margin: 0;
+      }
+      .ca-hint {
+        position: absolute;
+        top: 100%;
+        right: 0;
+        margin: 4px 0 0;
+        padding: 2px 6px;
+        background: var(--panel);
+        font-size: 10px;
+        color: var(--amber);
+        white-space: nowrap;
+      }
+      .ca-hint:empty {
+        display: none;
+      }
+
+      /* Dials: label and exact value over a hairline track. */
+      .ca-dial {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        min-width: 0;
+      }
+      .ca-tune .ca-dial {
+        width: 120px;
+      }
+      .ca-dial-head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 8px;
+        font-size: 12px;
+        color: var(--cream);
+      }
+      .ca-exact {
+        width: 6ch;
+        padding: 0;
+        border: 0;
+        border-bottom: 1px solid transparent;
+        border-radius: 0;
+        background: none;
+        color: var(--amber);
+        font-size: 12px;
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+        -moz-appearance: textfield;
+        appearance: textfield;
+      }
+      .ca-exact:hover,
+      .ca-exact:focus {
+        border-bottom-color: var(--line);
+      }
+      input[type="range"] {
+        --fill: 50%;
+        -webkit-appearance: none;
+        appearance: none;
+        width: 100%;
+        height: 14px;
+        margin: 0;
+        background: transparent;
+        cursor: pointer;
+      }
+      input[type="range"]::-webkit-slider-runnable-track {
+        height: 2px;
+        background:
+          linear-gradient(var(--amber), var(--amber)) 0 / var(--fill) 100% no-repeat,
+          var(--line);
+      }
+      input[type="range"]::-webkit-slider-thumb {
+        -webkit-appearance: none;
+        width: 10px;
+        height: 10px;
+        margin-top: -4px;
+        border: 0;
+        border-radius: 0;
+        background: var(--cream);
+      }
+      input[type="range"]::-moz-range-track {
+        height: 2px;
+        background: var(--line);
+      }
+      input[type="range"]::-moz-range-progress {
+        height: 2px;
+        background: var(--amber);
+      }
+      input[type="range"]::-moz-range-thumb {
+        width: 10px;
+        height: 10px;
+        border: 0;
+        border-radius: 0;
+        background: var(--cream);
+      }
+      input[type="range"]:focus-visible {
+        outline-offset: 4px;
+      }
+
+      .ca-edited {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 11px;
+        color: var(--cream);
+      }
+      .ca-edited:not([data-custom]):not(:focus-within) {
+        display: none;
+      }
+      .ca-dot {
+        display: none;
+        width: 6px;
+        height: 6px;
+        background: var(--amber);
+      }
+      .ca-edited[data-custom] .ca-dot {
+        display: block;
+      }
+      .ca-link {
+        padding: 6px 0;
+        border: 0;
+        background: none;
+        color: var(--cyan);
+        font-size: 11px;
+        white-space: nowrap;
+      }
+      #ca-reset::after {
+        content: " ↺";
+      }
+      .ca-link[aria-disabled="true"] {
+        color: var(--dim);
+      }
+      #ca-app:has(#ca-export-menu:popover-open) .ca-caret {
+        background: rgba(10, 11, 10, 0.14);
+      }
+
+      /* Drawers: the export choices and a style's options, in the top layer. */
+      .ca-drawer {
+        position: fixed;
+        inset: auto;
+        box-sizing: border-box;
+        margin: 0;
+        max-height: calc(100dvh - 72px);
+        overflow: auto;
+        overscroll-behavior: contain;
+        flex-direction: column;
+        gap: 12px;
+        padding: 14px;
+        border: 1px solid var(--line);
+        background: var(--panel);
+        color: var(--cream);
+        scrollbar-color: var(--line) transparent;
+        opacity: 1;
+        transform: none;
+        transform-origin: top;
+        transition:
+          opacity 160ms var(--ease-out),
+          transform 160ms var(--ease-out),
+          display 160ms allow-discrete,
+          overlay 160ms allow-discrete;
+      }
+      .ca-drawer:popover-open {
+        display: flex;
+      }
+      .ca-drawer:not(:popover-open) {
+        opacity: 0;
+        transform: translateY(-4px);
+      }
+      @starting-style {
+        .ca-drawer:popover-open {
+          opacity: 0;
+          transform: translateY(-4px);
+        }
+      }
+      .ca-export-menu {
+        width: 340px;
+        max-width: calc(100vw - 16px);
+        top: 52px;
+        right: 20px;
+        transform-origin: top right;
+      }
+      #ca-size > div + div { margin-top: 8px; }
+      #ca-custom {
+        display: grid;
+        grid-template-columns: 1fr auto 1fr;
+        align-items: end;
+        gap: 8px;
+        font-size: 12px;
+        color: var(--sage);
+      }
+      #ca-custom label { min-width: 0; }
+      #ca-custom span { line-height: 40px; }
+      #ca-custom input {
+        display: block;
+        box-sizing: border-box;
+        width: 100%;
+        height: 40px;
+        margin-top: 4px;
+        padding-inline: 8px;
+        background: var(--stage);
+        border: 1px solid var(--line);
+        color: var(--cream);
+        font: inherit;
+        font-size: 16px;
+      }
+      #ca-output[data-error] { color: var(--error); }
+      .ca-options {
+        width: var(--adjust-width);
+        max-width: calc(100vw - 16px);
+        top: 162px;
+        left: 20px;
+        transform-origin: top left;
+        scroll-padding-block: 64px 16px;
+      }
+      .ca-work { --adjust-width: 324px; }
+      @media (min-width:760px) {
+        .ca-work:has(#ca-options:popover-open) #the_canvas_id:not([inert]) {
+          margin-left: calc(var(--adjust-width) + 20px);
+        }
+      }
+      @supports (anchor-name: --a) {
+        .ca-export-menu {
+          position-anchor: --ca-caret;
+          top: calc(anchor(bottom) + 8px);
+          right: anchor(right);
+        }
+      }
+      .ca-drawer-head {
+        margin: 0;
+        font-size: 11px;
+        font-weight: 600;
+        letter-spacing: 1px;
+        text-transform: uppercase;
+        color: var(--cream);
+      }
+      .ca-drawer .ca-help {
+        margin: 0;
+        font-size: 11px;
+        color: var(--sage);
+      }
+      .ca-group {
+        min-width: 0;
+        margin: 0;
+        padding: 0;
+        border: 0;
+      }
+      .ca-group > legend {
+        padding: 0;
+        margin-bottom: 6px;
+        font-size: 12px;
+        color: var(--cream);
+      }
+      .ca-seg {
+        display: flex;
+        border: 1px solid var(--line);
+      }
+      .ca-wrap {
+        flex-wrap: wrap;
+      }
+      .ca-seg-item {
+        position: relative;
+        flex: 1 1 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 0;
+        height: 30px;
+        padding: 0 6px;
+        font-size: 11px;
+        color: var(--sage);
+        white-space: nowrap;
+        cursor: pointer;
+        transition:
+          background-color 160ms var(--ease-out),
+          color 160ms var(--ease-out);
+      }
+      .ca-wrap .ca-seg-item {
+        flex: 1 0 25%;
+        box-sizing: border-box;
+      }
+      .ca-seg-item input,
+      .ca-style input {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        opacity: 0;
+        cursor: pointer;
+      }
+      .ca-seg-item:has(input:checked) {
+        background: var(--selected);
+        outline: 1px solid var(--amber);
+        outline-offset: -1px;
+        color: var(--cream);
+      }
+      .ca-seg-item:has(input:focus-visible),
+      .ca-style:has(input:focus-visible) {
+        outline: 1.5px solid var(--cyan);
+        outline-offset: -1.5px;
+      }
+      .ca-output {
+        margin: 0;
+        padding: 10px 0;
+        border-block: 1px solid var(--line);
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--amber);
+        font-variant-numeric: tabular-nums;
+      }
+      .ca-download {
+        height: 40px;
+        border: 0;
+        background: var(--amber);
+        color: var(--stage);
+        font-size: 12px;
+        font-weight: 600;
+        transition: transform 140ms var(--ease-out);
+      }
+      .ca-download:disabled {
+        background: var(--line);
+        color: var(--dim);
+      }
+      .ca-copies {
+        display: flex;
+        gap: 8px;
+      }
+      .ca-secondary {
+        flex: 1;
+        height: 36px;
+        border: 1px solid var(--line);
+        background: none;
+        color: var(--cream);
+        font-size: 12px;
+        transition:
+          border-color 160ms var(--ease-out),
+          transform 140ms var(--ease-out);
+      }
+      .ca-secondary:disabled {
+        color: var(--dim);
+      }
+      .ca-artifact {
+        margin: 0;
+        font-size: 11px;
+        color: var(--sage);
+        overflow-wrap: anywhere;
+      }
+      .ca-artifact a,
+      #ca-toast-text a {
+        color: var(--cyan);
+      }
+      .ca-foot {
+        margin: 0;
+        font-size: 10px;
+        color: var(--dim);
+      }
+      .ca-switch label,
+      .ca-colour-field {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 11px;
+        color: var(--sage);
+      }
+      .ca-switch .ca-help {
+        margin-top: 4px;
+        font-size: 10px;
+        color: var(--dim);
+      }
+      .ca-colour-field {
+        justify-content: space-between;
+      }
+      input[type="checkbox"] {
+        margin: 0;
+        accent-color: var(--amber);
+      }
+      input[type="color"] {
+        width: 44px;
+        height: 24px;
+        padding: 0;
+        border: 1px solid var(--line);
+        background: none;
+      }
+      .ca-advanced summary {
+        cursor: pointer;
+        font-size: 12px;
+        color: var(--cyan);
+      }
+      #ca-placement label[for="ca-ramp"], #ca-gradient label {
+        font-size: 12px;
+        color: var(--cream);
+      }
+      #ca-ramp {
+        display: block;
+        box-sizing: border-box;
+        width: 100%;
+        margin-top: 6px;
+        padding: 8px;
+        border: 1px solid var(--line);
+        color: var(--cream);
+        background: var(--panel);
+        font: 16px monospace;
+        caret-color: var(--cyan);
+      }
+      #ca-ramp[aria-invalid=true] { border-color: var(--amber); }
+      #ca-ramp-error { color: var(--amber); font-size: 12px; margin: 0; }
+      #ca-ramp-error:not(:empty) { margin-top: 6px; }
+      #ca-gradient:not([hidden]) {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 8px;
+      }
+      .ca-samples, .ca-contours {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 6px;
+      }
+      #ca-gradient .ca-samples { grid-column: 1 / -1; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .ca-samples button {
+        min-width: 0;
+        min-height: 48px;
+        padding: 5px;
+        background: var(--stage);
+        border: 1px solid var(--line);
+        color: var(--sage);
+        font-size: 12px;
+      }
+      .ca-samples button[aria-pressed=true] { border-color: var(--amber); background: var(--selected); color: var(--cream); }
+      .ca-samples button:focus-visible { outline: 2px solid var(--cyan); outline-offset: 1px; }
+      @media (hover:hover) and (pointer:fine) {
+        .ca-samples button:hover { border-color: var(--cyan); }
+      }
+      @media (prefers-reduced-motion:no-preference) {
+        .ca-samples button { transition: transform 140ms var(--ease-out); }
+        .ca-samples button:active { transform: scale(.97); }
+      }
+      .ca-samples button span { display: block; height: 16px; margin-bottom: 4px; }
+      .ca-samples code, .ca-contours code {
+        display: block;
+        white-space: pre;
+        font: 14px/1 monospace;
+        margin-top: 4px;
+        color: var(--cream);
+      }
+      .ca-ramp-label { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+      #ca-placement .ca-switch label { min-height: 36px; font-size: 13px; color: var(--cream); cursor: pointer; }
+      .ca-contours span { text-align: center; background: var(--stage); padding: 6px; font-size: 12px; color: var(--sage); }
+      .ca-switch:has(:checked) .ca-contours span:last-child,
+      .ca-switch:has(:not(:checked)[type=checkbox]) .ca-contours span:first-child { color: var(--amber); background: var(--selected); }
+      #ca-direction-help { font-size: 12px; color: var(--sage); }
+      .ca-options .ca-seg-item:has(input[name=dither]) { gap: 6px; min-height: 38px; }
+      .ca-options .ca-seg-item:has(input[name=dither]):first-child { flex-basis: 100%; }
+      .ca-texture { width: 30px; height: 18px; flex: none; color: var(--cream); }
+      .ca-texture.default { background: linear-gradient(90deg, var(--stage), currentColor); }
+      .ca-texture.off { background: var(--sage); }
+      .ca-texture.grid { background: conic-gradient(currentColor 25%, transparent 0 50%, currentColor 0 75%, transparent 0) 0 0 / 6px 6px; }
+      .ca-texture.fine, .ca-texture.bold {
+        background: radial-gradient(circle at 20% 20%, currentColor 13%, transparent 16%),
+          radial-gradient(circle at 75% 50%, currentColor 14%, transparent 17%),
+          radial-gradient(circle at 36% 80%, currentColor 11%, transparent 15%);
+        background-size: 7px 6px;
+      }
+      .ca-texture.bold { background-size: 12px 10px; }
+      @media (pointer:coarse) {
+        .ca-options .ca-seg-item:has(input[name=dither]), #ca-placement .ca-switch label, #ca-gradient input[type=color] { min-height: 44px; }
+      }
+      #ca-gradient-strip { grid-column: 1 / -1; height: 10px; }
+      #ca-gradient input { display: block; width: 100%; margin-top: 4px; height: 32px; }
+      .ca-drawer .ca-seg-item:has(input[name=colour]) { flex-basis: 33.33%; }
+      .ca-drawer .ca-seg-item:has(input[name=dither]) { flex-basis: 50%; }
+      #ca-advanced-changed:not(:empty) {
+        margin-left: 6px;
+        color: var(--amber);
+      }
+      .ca-advanced > div {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        margin-top: 12px;
+      }
+
+      .ca-focus-actions { display: flex; }
+      .ca-focus-actions button { flex: 1; min-height: 40px; }
+
+      /* Style dock: every style, numbered for the keyboard. */
+      .ca-dock {
+        left: 50%;
+        bottom: 10px;
+        transform: translateX(-50%);
+        max-width: calc(100% - 40px);
+        min-width: 0;
+        display: flex;
+        gap: 2px;
+        margin: 0;
+        padding: 2px 8px;
+        overflow-x: auto;
+        scrollbar-width: none;
+      }
+      .ca-style {
+        position: relative;
+        flex: none;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 8px 12px;
+        border-bottom: 2px solid transparent;
+        white-space: nowrap;
+        cursor: pointer;
+        transition: background-color 160ms var(--ease-out);
+      }
+      .ca-key { display: none; }
+      .ca-glyph {
+        font-size: 11px;
+        color: var(--cream);
+      }
+      .ca-name {
+        font-size: 12px;
+        color: var(--sage);
+      }
+      .ca-style:has(input:checked) {
+        background: var(--selected);
+      }
+      .ca-style:has(input:checked)::after {
+        content: "";
+        position: absolute;
+        inset: auto 0 -2px;
+        height: 2px;
+        background: var(--amber);
+        animation: select-style 180ms var(--ease-out);
+      }
+      @keyframes select-style { from { transform: scaleX(.2); } }
+      .ca-style:has(input:checked) .ca-name {
+        color: var(--cream);
+        font-weight: 600;
+      }
+      [data-glyph="terminal"] .ca-glyph {
+        color: var(--cyan);
+      }
+      [data-glyph="amber-crt"] .ca-glyph {
+        color: var(--amber);
+      }
+
+      /* Toast: what just finished, over the artwork. */
+      .ca-toast {
+        position: absolute;
+        z-index: 3;
+        left: 50%;
+        bottom: 92px;
+        transform: translateX(-50%);
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        box-sizing: border-box;
+        max-width: calc(100% - 40px);
+        padding: 10px 14px;
+        border: 1px solid var(--line);
+        background: var(--panel);
+        font-size: 12px;
+        color: var(--cream);
+        transition:
+          opacity 200ms var(--ease-out),
+          transform 200ms var(--ease-out),
+          visibility 0s;
+      }
+      @starting-style {
+        .ca-toast {
+          opacity: 0;
+          transform: translate(-50%, 8px);
+        }
+      }
+      .ca-toast[data-gone] {
+        opacity: 0;
+        transform: translate(-50%, 8px);
+        visibility: hidden;
+        transition:
+          opacity 200ms var(--ease-out),
+          transform 200ms var(--ease-out),
+          visibility 0s 200ms;
+      }
+      .ca-toast-mark::before {
+        content: "✓";
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--cyan);
+      }
+      .ca-toast[data-tone="error"] .ca-toast-mark::before {
+        content: "!";
+        color: var(--error);
+      }
+      #ca-toast-text {
+        min-width: 0;
+        margin: 0;
+        overflow-wrap: anywhere;
+      }
+      #ca-toast-text span {
+        color: var(--sage);
+      }
+      .ca-toast-close {
+        padding: 0 4px;
+        border: 0;
+        background: none;
+        color: var(--sage);
+        font-size: 14px;
+      }
+
+      @media (hover: hover) and (pointer: fine) {
+        .ca-replace:hover:not(:disabled),
+        .ca-link:hover:not([aria-disabled="true"]) {
+          color: var(--cream);
+        }
+        #ca-inbox:hover,
+        .ca-toast-close:hover {
+          color: var(--cream);
+        }
+        .ca-split:hover:has(.ca-export:not(:disabled)) {
+          background: #f0b04f;
+        }
+        .ca-secondary:hover:not(:disabled) {
+          border-color: var(--sage);
+        }
+        .ca-seg-item:hover,
+        .ca-style:hover .ca-name {
+          color: var(--cream);
+        }
+        .ca-style:hover:not(:has(input:checked)) {
+          background: rgba(236, 228, 207, 0.04);
+        }
+        .ca-download:hover:not(:disabled) {
+          background: #f0b04f;
+        }
+      }
+
+      /* Phone: the stage on top, then the strip, then the dock, in flow. */
+      @media (max-width: 759px) {
+        .ca-bar {
+          height: 44px;
+          gap: 10px;
+          padding: 0 16px;
+        }
+        #ca-status,
+        .ca-wide {
+          display: none;
+        }
+        .ca-split {
+          height: 36px;
+        }
+        .ca-export {
+          gap: 8px;
+          padding: 0 12px;
+        }
+        .ca-work {
+          flex-direction: column;
+        }
+        canvas {
+          order: 1;
+          min-height: 200px;
+        }
+        .ca-tune,
+        .ca-dock {
+          position: static;
+          max-width: none;
+          border-width: 1px 0 0;
+          background: var(--panel);
+        }
+        .ca-tune {
+          order: 2;
+          gap: 12px 16px;
+          padding: 12px 16px;
+        }
+        #ca-columns {
+          flex: 1;
+        }
+        .ca-cols {
+          order: -2;
+          flex: 1 1 auto;
+        }
+        .ca-tune .ca-dial {
+          flex: 1 1 140px;
+          width: auto;
+        }
+        .ca-dock {
+          order: 3;
+          transform: none;
+          gap: 4px;
+          padding: 2px 8px;
+          overscroll-behavior-x: contain;
+          scroll-snap-type: x proximity;
+        }
+        .ca-style {
+          height: 44px;
+          box-sizing: border-box;
+          gap: 6px;
+          padding: 0 12px;
+          scroll-snap-align: start;
+        }
+        .ca-toast {
+          top: 12px;
+          bottom: auto;
+        }
+        .ca-drawer {
+          max-height: calc(100dvh - 120px);
+        }
+      }
+      @media (max-width: 479px) {
+        .ca-title {
+          font-size: 12px;
+        }
+      }
+      .ca-tools {
+        display: flex;
+        align-items: center;
+        position: absolute;
+        top: 10px;
+        right: 20px;
+        z-index: 2;
+        background: var(--panel-glass);
+        border: 1px solid var(--line);
+        padding: 8px;
+        gap: 2px;
+      }
+      .ca-tools button {
+        border: 0;
+        background: transparent;
+        color: var(--cream);
+        padding: 0 9px;
+        min-height: 36px;
+        font-size: 11px;
+        white-space: nowrap;
+        transition: color 120ms, background-color 120ms;
+      }
+      .ca-tools button:disabled { color: var(--dim); opacity: 1; }
+      .ca-tools button:enabled:active, .ca-tools [aria-pressed="true"] {
+        background: var(--selected);
+        color: var(--amber);
+      }
+      .ca-magnify { display: flex; margin-left: 4px; border-left: 1px solid var(--line); }
+      #ca-fit { min-width: 46px; color: var(--cyan); padding: 0 4px; }
+      #ca-original { touch-action: none; }
+      #ca-original, .ca-seg-item:has(input[name=colour]), button[name=gradient] {
+        user-select: none;
+        -webkit-touch-callout: none;
+      }
+      #ca-app[data-immersive] .ca-tools { display: none; }
+      .ca-options { max-height: max(160px, calc(100dvh - 226px)); }
+      .ca-options :is(.ca-link, .ca-help, .ca-seg-item, .ca-drawer-head) { font-size: 12px; }
+      .ca-options .ca-drawer-head { color: var(--amber); }
+      .ca-options :is(.ca-copies, .ca-advanced) { padding-top: 12px; border-top: 1px solid var(--line); }
+      .ca-options #ca-style-note { margin-top: -6px; }
+      .ca-drawer > * { flex-shrink: 0; }
+      .ca-group .ca-help { margin-top: 6px; }
+      .ca-options .ca-drawer-head {
+        position: sticky;
+        top: -14px;
+        z-index: 2;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        background: var(--panel);
+        margin: -14px -14px 0;
+        padding: 6px 14px;
+        border-bottom: 1px solid var(--line);
+      }
+      #ca-looks { border-top: 1px solid var(--line); padding-top: 14px; }
+      #ca-alpha { display: flex; align-items: center; gap: 8px; min-height: 32px; }
+      .ca-drawer .ca-seg + .ca-seg { margin-top: 6px; }
+      .ca-drawer .ca-seg-item:has(input[name=medium]) { flex-basis: 24%; }
+      .ca-tools button:focus-visible { outline-offset: -2px; }
+      .ca-drawer .ca-secondary[aria-disabled=true] { color: var(--sage); }
+      .ca-drawer .ca-edited { justify-content: flex-start; }
+      @media (hover: hover) and (pointer: fine) {
+        .ca-tools button:enabled:hover, .ca-seg-item:has(input:enabled:not(:checked)):hover {
+          background: color-mix(in srgb, var(--cream) 10%, var(--panel));
+        }
+        .ca-advanced summary:hover { color: var(--cream); }
+      }
+      @media (min-width: 760px) and (max-width: 920px) {
+        .ca-tools { padding: 8px 4px; right: 12px; gap: 0; }
+        .ca-tools button { padding: 0 5px; }
+        .ca-tune { padding-inline: 8px; gap: 8px; left: 12px; }
+        #ca-columns { width: 90px; }
+      }
+      @media (max-width: 759px) {
+        .ca-tools {
+          position: static;
+          order: 2;
+          border: 0;
+          border-top: 1px solid var(--line);
+          overflow-x: auto;
+          flex: none;
+          padding: 0 8px;
+          justify-content: safe center;
+          scrollbar-width: thin;
+        }
+        .ca-tools button { padding: 0 clamp(3px, 1.1vw, 7px); min-height: 40px; }
+        .ca-magnify { margin-left: 0; }
+        .ca-tools { gap: 0; }
+        .ca-tune { flex: none; flex-wrap: nowrap; padding: 2px 10px; gap: 8px; }
+        .ca-cols { flex: 1 1 0; min-width: 0; }
+        #ca-columns { min-width: 0; height: 40px; }
+        #ca-columns-number { width: 54px; height: 38px; }
+        .ca-tools button { min-height: 42px; }
+        .ca-tools #ca-fit { min-width: 40px; padding: 0 1px; }
+        .ca-tools :is(#ca-undo,#ca-redo) { font-size: 0; width: 34px; padding: 0; }
+        .ca-tools :is(#ca-undo,#ca-redo)::before {
+          content: "";
+          display: inline-block;
+          width: 18px;
+          height: 18px;
+          background: currentColor;
+          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M7 4 3 8l4 4M3 8h9a5 5 0 0 1 5 5v2' stroke='black' stroke-width='1.6' fill='none'/%3E%3C/svg%3E") center/contain;
+        }
+        .ca-tools #ca-redo::before { transform: scaleX(-1); }
+        .ca-magnify button { min-width: 32px; }
+        .ca-dock { flex: none; }
+        .ca-work { --adjust-height: 44dvh; }
+        .ca-options {
+          inset: auto 8px 8px auto;
+          max-height: var(--adjust-height);
+          width: min(370px, 100vw - 16px);
+          transform-origin: bottom;
+        }
+        .ca-work:has(.ca-options:popover-open) { padding-bottom: calc(var(--adjust-height) + 12px); }
+        .ca-work:has(.ca-options:popover-open) :is(.ca-tune, .ca-dock, .ca-tools),
+        #ca-app[data-immersive] :is(.ca-tune, .ca-dock) { display: none; }
+        canvas { min-height: 80px; }
+        .ca-bar { gap: 6px; padding: 0 10px; }
+        .ca-replace { padding-inline: 4px; }
+        .ca-title { font-size: 11px; }
+        .ca-export { padding-inline: 8px; }
+      }
+      @media (max-width: 360px) {
+        .ca-dims { display: none; }
+        .ca-tools button { font-size: 10px; }
+      }
+      /* Opening plate. The first rendered frame dismisses it immediately. */
+      .ca-boot, .ca-drop {
+        position: absolute;
+        inset: 0;
+        z-index: 4;
+        display: grid;
+        place-content: center;
+        justify-items: center;
+        gap: 12px;
+        background: var(--stage);
+        pointer-events: none;
+      }
+      .ca-boot { color: var(--sage); }
+      .ca-boot span { letter-spacing: .08em; }
+      .ca-boot svg { width: 112px; color: var(--amber); }
+      .ca-boot path { stroke-dasharray: 1; animation: orbit-trace 850ms var(--ease-out) both; }
+      @keyframes orbit-trace { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+      .ca-boot a { color: var(--cyan); pointer-events: auto; }
+      #ca-app:has(#ca-status:not([data-state="loading"])) .ca-boot { display: none; }
+      @media (prefers-reduced-motion: no-preference) {
+        /* Reveal the actual sample through a sheet of glyphs, without a second render. */
+        #ca-app[data-intro] .ca-work:has(#ca-panel[data-demo])::after {
+          content: "";
+          position: absolute;
+          inset: 0;
+          pointer-events: none;
+          background: var(--stage);
+          mask: linear-gradient(black 0 0), url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='24'%3E%3Ctext font-family='monospace' font-weight='bold' font-size='11'%3E%3Ctspan x='0' y='10'%3E.%2B%23%40%3A*%2B%3C/tspan%3E%3Ctspan x='0' y='22'%3E%23%3A*%2B%40.%2B%3C/tspan%3E%3C/text%3E%3C/svg%3E");
+          mask-composite: exclude;
+          animation: plate-in 460ms var(--ease-out) both;
+        }
+        @keyframes plate-in { from { opacity: .88; } to { opacity: 0; } }
+      }
+      .ca-sample-status { display: none; }
+      #ca-app:has(#ca-panel[data-demo]) #ca-status[data-state=ready] {
+        flex: 1;
+      }
+      #ca-app:has(#ca-panel[data-demo]) #ca-status[data-state=ready] #ca-state { display: none; }
+      #ca-app:has(#ca-panel[data-demo]) #ca-status[data-state=ready] .ca-sample-status { display: block; }
+      .ca-sample-status strong { color: var(--amber); }
+      .ca-open-group { display: flex; flex: none; margin-left: auto; }
+      .ca-replace, #ca-open-more {
+        color: var(--cyan);
+        background: color-mix(in srgb, var(--cyan) 9%, var(--charcoal));
+        box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--cyan) 35%, transparent);
+      }
+      .ca-replace {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        min-height: 32px;
+        padding-inline: 12px;
+      }
+      #ca-open-more { width: 34px; padding: 0; border: 0; margin-left: -1px; }
+      #ca-open-more:hover { color: var(--cream); }
+      .ca-replace::before { content: "↑"; font-size: 15px; line-height: 1; }
+      .ca-replace:disabled::before { content: none; }
+      #ca-inbox {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 7px;
+        min-height: 32px;
+        padding-inline: 12px;
+        color: var(--sage);
+        box-shadow: inset 0 0 0 1px var(--line);
+      }
+      #ca-inbox b i { font-style: normal; }
+      #ca-inbox svg { flex: none; width: 14px; height: 14px; }
+      #ca-inbox { position: relative; }
+      #ca-inbox b { color: var(--amber); font-weight: 600; font-variant-numeric: tabular-nums; }
+      /* The Inbox is looking at the clipboard whenever this tab is returned to. */
+      #ca-inbox[data-watching]::after {
+        content: "";
+        position: absolute;
+        top: -3px;
+        right: -3px;
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: var(--cyan);
+      }
+      @media (max-width: 840px) {
+        #ca-inbox { min-width: 36px; padding-inline: 9px; }
+        #ca-inbox span { display: none; }
+      }
+      @media (min-width: 760px) and (max-width: 1080px) {
+        #ca-inbox b i { display:none; }
+        #ca-inbox { padding-inline: 8px; }
+      }
+      /* The number sits under the icon, so the button keeps its width while it counts. */
+      @media (max-width: 560px) {
+        #ca-inbox { flex-direction: column; gap: 2px; padding-inline: 3px; }
+        #ca-inbox b { font-size: 10px; line-height: 1; }
+        #ca-inbox b i { display: none; }
+      }
+      .ca-title { letter-spacing: -.03em; }
+      .ca-title img { width: var(--planet); height: var(--planet); }
+      @media (hover:hover) and (pointer:fine) and (min-width:351px) and (prefers-reduced-motion:no-preference) {
+        .ca-title img { transition: transform 240ms var(--ease-out); }
+        .ca-title:hover img { transform: rotate(-14deg) scale(1.09); }
+        .ca-title:hover::after {
+          content: "+" / "";
+          position: absolute;
+          left: 0;
+          width: var(--planet);
+          text-align: center;
+          font: 600 11px/1 monospace;
+          color: var(--cyan);
+          pointer-events: none;
+          animation: satellite 620ms linear both;
+        }
+        @keyframes satellite {
+          0%   { opacity: 0; transform: translate(-56%, -3px) scale(.6); }
+          25%  { opacity: 1; transform: translate(-47%, -11px); }
+          50%  { opacity: 1; transform: translate(-12%, -16px); }
+          75%  { opacity: 1; transform: translate(27%, -16px); }
+          100% { opacity: 0; transform: translate(58%, -10px) scale(.6); }
+        }
+      }
+      @media (min-width: 760px) {
+        .ca-bar { height: 52px; }
+        .ca-title { padding-right: 16px; border-right: 1px solid var(--line); }
+      }
+      @media (max-width: 759px) {
+        .ca-replace { min-height: 36px; padding-inline: 9px; }
+        .ca-title { gap: 5px; --planet: 21px; }
+      }
+      .ca-drop {
+        visibility: hidden;
+        grid-template-rows: minmax(0, 1fr) clamp(76px, 24%, 164px) auto;
+        justify-items: stretch;
+        justify-content: stretch;
+        gap: 10px;
+        padding: 10px 10px 16px;
+        text-align: center;
+      }
+      #ca-app[data-drag] .ca-drop { visibility: visible; }
+      .ca-drop > div {
+        position: relative;
+        display: grid;
+        place-content: center;
+        gap: 6px;
+        color: var(--cream);
+        border: 1px dashed var(--sage);
+      }
+      .ca-drop > div::before {
+        content: "";
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        opacity: var(--grid-opacity, .13);
+        background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='48'%3E%3Cg font-family='monospace' font-size='12' fill='%2362c3c0'%3E%3Ctext y='14'%3E+ . : . + .%3C/text%3E%3Ctext y='38'%3E. : . x . :%3C/text%3E%3C/g%3E%3C/svg%3E");
+        mask-image: radial-gradient(ellipse 195px 66px at center, transparent 70%, black);
+      }
+      .ca-drop strong { font-size: 16px; }
+      .ca-drop span { font-size: 12px; }
+      .ca-drop small { color: var(--sage); font-size: 11px; }
+      #ca-app[data-drag] #ca-drop-save { pointer-events: auto; }
+      #ca-drop-save > * { pointer-events: none; }
+      #ca-app[data-drag="many"] .ca-drop { grid-template-rows: 1fr; }
+      #ca-app[data-drag="many"] :is(.ca-drop-edit,.ca-drop small),
+      #ca-app:has(#ca-panel[data-demo]) .ca-drop .replace,
+      #ca-app:not(:has(#ca-panel[data-demo])) .ca-drop .first { display: none; }
+      #ca-app[data-drag="many"] #ca-drop-save,
+      #ca-app[data-drag-save] #ca-drop-save,
+      #ca-app[data-drag=""]:not([data-drag-save]) .ca-drop-edit {
+        --grid-opacity: .44;
+        --grid-motion: drop-grid;
+        color: var(--cyan);
+        border: 1px solid;
+        background: color-mix(in srgb, var(--cyan) 9%, transparent);
+      }
+      @media (max-width:759px) and (pointer:coarse) {
+        #ca-inbox svg { display:none; }
+        #ca-inbox span { display:inline; }
+        #ca-inbox { min-width:54px; }
+      }
+      .ca-dock { scroll-padding-inline: 10px; }
+      .ca-style { gap: 7px; min-height: 42px; padding: 4px 9px; box-sizing: border-box; }
+      .ca-style .ca-glyph {
+        display: block;
+        width: 44px;
+        height: 32px;
+        object-fit: cover;
+        border-radius: 3px;
+        background: var(--stage);
+        text-align: center;
+        line-height: 32px;
+        transition: translate 150ms var(--ease-out);
+      }
+      @media (max-width: 759px) {
+        .ca-style { padding-inline: 7px; }
+        .ca-style .ca-glyph { width: 36px; }
+      }
+      @media (prefers-reduced-motion:no-preference) {
+        #ca-app[data-drag] .ca-drop > div::before {
+          animation: var(--grid-motion, none) 2.4s steps(12) infinite;
+          transition: opacity 120ms ease;
+        }
+        @keyframes drop-grid { to { background-position: 0 48px; } }
+        #ca-toast[data-tone="done"]:has(a[download]) .ca-toast-mark::before {
+          animation: render-check 360ms step-end;
+        }
+        @keyframes render-check {
+          0% { content: "."; color: var(--amber); }
+          25% { content: ":"; }
+          50% { content: "+"; }
+          75% { content: "#"; }
+        }
+        #ca-toast[data-tone="done"]:not([data-gone]) .ca-toast-mark {
+          animation: confirm-action 200ms var(--ease-out);
+        }
+        @keyframes confirm-action {
+          from { opacity: 0; transform: translateY(3px) scale(.8); }
+        }
+      }
+      @media (hover:hover) {
+        .ca-style:hover .ca-glyph { translate: 0 -2px; }
+      }
+      .ca-style:active .ca-glyph { translate: 0 1px; }
+      /* Reserve a larger grab area without thickening the track. */
+      .ca-drawer input[type="range"] { min-height: 26px; }
+      input[type="range"]::-webkit-slider-thumb { transition: box-shadow 120ms var(--ease-out); }
+      input[type="range"]::-moz-range-thumb { transition: box-shadow 120ms var(--ease-out); }
+      input[type="range"]:is(:hover,:active)::-webkit-slider-thumb {
+        box-shadow: 0 0 0 4px color-mix(in srgb, var(--amber) 24%, transparent);
+      }
+      input[type="range"]:is(:hover,:active)::-moz-range-thumb {
+        box-shadow: 0 0 0 4px color-mix(in srgb, var(--amber) 24%, transparent);
+      }
+      input[type="number"] { caret-color: var(--cyan); font-variant-numeric: tabular-nums; }
+      .ca-cols:has(:active) #ca-columns-number { background: var(--selected); }
+      #ca-exit { display: none; }
+      #ca-app[data-immersive] #ca-exit { display: block; }
+      #ca-app[data-immersive] .ca-hint-key { display: none; }
+      .ca-hint-key, #ca-exit {
+        border: 1px solid var(--line);
+        background: transparent;
+        color: var(--sage);
+        width: 30px;
+        height: 30px;
+      }
+      .ca-hint-key:is(:hover,:focus-visible), .ca-bar:has(#ca-keys:popover-open) .ca-hint-key {
+        color: var(--cream);
+        border-color: var(--sage);
+      }
+      #ca-keys {
+        inset: 60px 20px auto auto;
+        width: min(320px, 100vw - 32px);
+        gap: 8px;
+      }
+      #ca-immersive { flex: none; min-height: 40px; }
+      #ca-keys div { display: flex; align-items: center; justify-content: space-between; }
+      #ca-keys kbd { font: inherit; color: var(--amber); }
+      #ca-keys p { margin: 4px 0 0; color: var(--sage); }
+      #ca-keys h2 { margin: 0 0 6px; }
+      .ca-original-label {
+        display: none;
+        position: absolute;
+        left: 50%;
+        bottom: 96px;
+        translate: -50% 0;
+        padding: 6px 12px;
+        background: var(--cream);
+        color: var(--stage);
+        pointer-events: none;
+        font-weight: 600;
+      }
+      #ca-app:has(#ca-original[aria-pressed="true"]) .ca-original-label { display: block; }
+      #ca-app:has(#ca-original[aria-pressed="true"]) .ca-toast { visibility: hidden; }
+      #ca-fit { font-variant-numeric: tabular-nums; }
+      @media (max-width: 759px) {
+        .ca-original-label { bottom: 170px; }
+      }
+      .ca-drawer { box-shadow: 0 12px 28px rgb(0 0 0 / .32); }
+      .ca-drawer-head { font-weight: 600; }
+      .ca-drawer .ca-group { padding-block: 3px; }
+      .ca-drawer .ca-seg-item:active { background: var(--selected); }
+      .ca-drawer, .ca-toast { overflow-wrap: anywhere; }
+      @media (max-width: 759px) {
+        .ca-options:not(:popover-open) { transform: translateY(10px); }
+        @starting-style {
+          .ca-options:popover-open { transform: translateY(10px); }
+        }
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        :where(.ca-bar, .ca-tools, .ca-tune, .ca-drawer) button:enabled {
+          transition: scale 120ms var(--ease-out), background-color 140ms var(--ease-out), color 140ms var(--ease-out);
+        }
+        :where(.ca-bar, .ca-tools, .ca-tune, .ca-drawer) button:enabled:active { scale: .97; }
+      }
+      #ca-export[aria-busy=true], #ca-download[aria-busy=true] { cursor: progress; }
+      .ca-toast { width: max-content; border-left: 2px solid var(--cyan); }
+      .ca-toast[data-tone=error] { border-left-color: var(--error); }
+      .ca-toast-close { min-width: 32px; min-height: 32px; }
+      .ca-toast[data-tone=busy] .ca-toast-mark::before { content: "…"; }
+      #ca-import p { min-width: 0; margin: 0; }
+      #ca-import button { flex: none; min-height: 32px; font-size: 12px; }
+      #ca-import .ca-secondary { padding-inline: 12px; }
+      #ca-app:has(#ca-import:not([hidden])) #ca-toast { display: none; }
+      #ca-toast-text a, #ca-artifact a { text-underline-offset: 3px; }
+      @media (max-width: 759px) {
+        .ca-toast { gap: 8px; max-width: calc(100% - 24px); padding: 6px 8px; }
+      }
+      @media (min-width: 760px) and (max-width: 1180px) {
+        .ca-bar { padding-inline: 12px; gap: 8px; }
+        .ca-dims { display: none; }
+        .ca-bar button { padding-inline: 7px; }
+      }
+      @media (min-width: 760px) and (max-width: 980px) {
+        .ca-title { font-size: 0; gap: 0; padding-right: 8px; }
+      }
+      @media (max-width: 540px) {
+        .ca-dims { display: none; }
+      }
+      @media (max-width: 350px) {
+        .ca-title img, .ca-replace::before { display: none; }
+        .ca-tools { padding-inline: 2px; }
+        .ca-tools button { padding-inline: 2px; }
+      }
+      @media (pointer: coarse) {
+        .ca-drawer input[type="number"], #ca-columns-number { font-size: 16px; }
+        .ca-seg-item, .ca-link, .ca-options .ca-secondary { min-height: 44px; }
+        .ca-drawer input[type="range"] { min-height: 40px; }
+        .ca-advanced summary { padding-block: 12px; }
+        input[type="range"]::-webkit-slider-thumb { width: 16px; height: 16px; margin-top: -7px; }
+        input[type="range"]::-moz-range-thumb { width: 16px; height: 16px; }
+      }
+      @media (max-height: 500px) and (max-width: 759px) {
+        .ca-bar { height: 40px; }
+        .ca-work { --adjust-height: min(65dvh, calc(100dvh - 180px)); }
+      }
+      #ca-app[data-keyboard] *, #ca-app[data-keyboard] *::after {
+        transition-duration: 0s !important;
+        transition-delay: 0s !important;
+      }
+      @media (max-width: 540px) {
+        #ca-toast-text span { display: block; font-size: 11px; }
+        .ca-toast { width: calc(100% - 24px); }
+        .ca-toast-close { margin-left: auto; }
+      }
+      .ca-boot, .ca-drop { text-align: center; }
+      :is(.ca-dims,#ca-output,#ca-fit,#ca-state,#file-proof output,#studio output) { font-variant-numeric: tabular-nums; }
+      @media (min-width: 760px) {
+        .ca-tools, .ca-tune { background: var(--charcoal); padding-block: 4px; }
+        .ca-tools #ca-original, .ca-magnify { border-left: 1px solid var(--line); }
+        .ca-tune { gap: 12px; }
+        #ca-columns-number { height: 36px; }
+        .ca-dock { width: max-content; border-block: 1px solid var(--line); background: var(--charcoal); }
+      }
+      @media (min-width: 960px) {
+        .ca-options { top: 118px; max-height: max(160px, calc(100dvh - 188px)); }
+        .ca-tools button { font-size: 12px; }
+        .ca-magnify button { min-width: 34px; }
+      }
+      @media (min-width: 760px) and (max-width: 959px) {
+        .ca-tools, .ca-tune { padding-inline: 5px; gap: 0; }
+        .ca-tools button { padding-inline: 5px; }
+      }
+      @media (max-width: 759px) {
+        .ca-tools { justify-content: space-evenly; padding-inline: 3px; }
+        .ca-style { scroll-snap-align: start; min-height: 42px; }
+        .ca-dock { scroll-snap-type: x proximity; }
+        #ca-app .ca-bar :is(#ca-open,#ca-open-more,.ca-hint-key,#ca-exit,#ca-inbox,#ca-studio,.ca-export,.ca-caret) { min-height: 40px; }
+        .ca-tools button, #ca-auto-detail, #ca-columns, #ca-columns-number { min-height: 44px; }
+        .ca-tools #ca-original { border-left: 1px solid var(--line); }
+      }
+      @media (min-width: 390px) and (max-width: 759px) {
+        .ca-tools button { font-size: 12px; padding-inline: 4px; }
+        .ca-tools :is(#ca-undo,#ca-redo), .ca-magnify button { min-width: 36px; }
+      }
+      @media (max-width: 374px) {
+        .ca-tools :is(#ca-undo,#ca-redo), .ca-magnify button { min-width: 27px; width: 27px; }
+        .ca-tools button { padding-inline: 2px; }
+        .ca-tools { padding-inline: 0; }
+        .ca-cols-label { margin-right: 0; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        *, *::before, *::after {
+          transition: none !important;
+          animation: none !important;
+          scroll-behavior: auto !important;
+        }
+        .ca-style:hover .ca-glyph, .ca-style:active .ca-glyph { translate: none; }
+        input[type="range"]::-webkit-slider-thumb { transition: none; }
+        input[type="range"]::-moz-range-thumb { transition: none; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .ca-drawer,
+        .ca-drawer:not(:popover-open) {
+          transform: none;
+        }
+        .ca-toast,
+        .ca-toast[data-gone] {
+          transform: translateX(-50%);
+        }
+        @starting-style {
+          .ca-drawer:popover-open {
+            transform: none;
+          }
+          .ca-toast {
+            transform: translateX(-50%);
+          }
+        }
+        #ca-app:has(#ca-status[data-state="busy"]) .ca-bar::after {
+          animation: none;
+          background: var(--amber);
+          opacity: 0.6;
+        }
+        .ca-export:active,
+        .ca-download:active,
+        .ca-secondary:active {
+          transform: none !important;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="ca-app">
+    <div class="ca-top">
+    <header class="ca-bar">
+      <h1 class="ca-title"><img src="orbit.svg" alt="" width="26" height="26">Cosmic Archive</h1>
+      <p id="ca-status" role="status" data-state="loading">
+        <span class="ca-sample-status"><strong>Sample</strong></span>
+        <span id="ca-state">Loading</span> <span id="ca-notice" class="ca-sr"></span>
+      </p>
+      <div class="ca-open-group" role="group" aria-label="Image import">
+        <button id="ca-open" class="ca-replace" type="button" name="open" title="Open one image to edit or select several to add to your Library" disabled>Open image</button>
+        <button id="ca-open-more" type="button" popovertarget="ca-open-menu" aria-label="More ways to open an image" title="Bookmark picker and screen crop">▾</button>
+      </div>
+      <div id="ca-open-menu" class="ca-drawer" popover role="group" aria-label="More ways to open an image">
+        <section aria-labelledby="ca-picker-title">
+          <a id="ca-picker" draggable="true" aria-describedby="ca-picker-help"><span id="ca-picker-title">Pick for ASCII</span></a>
+          <small id="ca-picker-help">Drag to your bookmarks bar. On Pinterest or Cosmos, click the bookmark once, then pick pictures until you press Esc.</small>
+          <details>
+            <summary>Bookmark help &amp; copy code</summary>
+            <small>Replace an older bookmark once to keep picking. The first picture opens in the editor. Later picks go to your Library. Can’t drag? Paste the code as the bookmark’s address.</small>
+            <button type="button" id="ca-picker-copy">Copy code</button>
+          </details>
+          <small role="status"></small>
+        </section>
+        <button type="button" data-capture popovertarget="ca-open-menu" popovertargetaction="hide"><strong>Share screen to crop</strong><small>Crop a tab, window or screen.</small></button>
+      </div>
+      <button id="ca-inbox" type="button" aria-haspopup="dialog" aria-label="Library" title="Save images for later, import a board or cluster, and compare styles">
+        <svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M1 1h4.5v4.5H1zM8.5 1H13v4.5H8.5zM1 8.5h4.5V13H1zM8.5 8.5H13V13H8.5z"/></svg><span>Library</span><b hidden></b>
+      </button>
+      <button id="ca-exit" type="button" aria-label="Show controls" title="Show controls (Esc)" aria-keyshortcuts="Escape">✕</button>
+      <button type="button" class="ca-hint-key" aria-label="Keyboard shortcuts" aria-keyshortcuts="?" title="Keyboard shortcuts (?)" popovertarget="ca-keys">?</button>
+    <section id="ca-keys" class="ca-drawer" popover aria-labelledby="ca-keys-title">
+      <h2 class="ca-drawer-head" id="ca-keys-title">Keyboard shortcuts</h2>
+      <div>Open a copied picture or link <kbd>Ctrl / ⌘ V</kbd></div>
+      <div>Remove from the Library <kbd>Del</kbd></div>
+      <div>Select a style <kbd>1 – 8</kbd></div>
+      <div>Hold for original <kbd>O</kbd></div>
+      <div>Pan when zoomed <kbd>Space + drag</kbd></div>
+      <div>Reset slider <kbd>Alt + Home</kbd></div>
+      <button id="ca-immersive" type="button" class="ca-secondary" aria-keyshortcuts="H"><span>Hide controls</span> <kbd>H</kbd></button>
+      <div>Undo <kbd>Ctrl / ⌘ Z</kbd></div>
+      <div>Redo <kbd>Ctrl / ⌘ Shift Z</kbd></div>
+      <div>Close <kbd>Esc</kbd></div>
+      <p>Scroll or pinch to zoom. Drag to pan when zoomed. Hold the artwork for the original. Double-click the artwork to zoom or fit, or a slider to reset it.</p>
+      <p>Drop or paste several pictures, a list of links, or a public Pinterest board or Cosmos cluster address to collect them in the Library.</p>
+      <p>Cosmos can block dragging its pictures. Open the element, copy its web address and paste it here, or use the arrow beside Open image to crop your screen. Pinterest pin addresses work too.</p>
+    </section>
+    <div id="ca-head"></div>
+    <button type="button" id="print" class="ca-export" aria-label="Download print PNG" hidden><span class="ca-wide">Download print </span>PNG</button>
+    </header>
+    <nav id="ca-modes" aria-label="Workspace">
+      <button type="button" id="ca-adjust" popovertarget="ca-options">Adjust</button>
+      <button type="button" id="ca-studio" aria-expanded="false" aria-pressed="false" aria-controls="studio" disabled>Finish</button>
+      <button type="button" id="ca-motion" aria-pressed="false" aria-controls="studio" disabled>Motion</button>
+    </nav>
+    </div>
+    <main class="ca-work">
+    <!-- The editor canvas captures Tab. It becomes inert while the inspector is open. -->
+    <aside id="ca-panel" aria-label="Controls" aria-busy="true" data-state="empty"></aside>
+    <div id="ca-import" class="ca-toast" hidden>
+      <span class="ca-toast-mark" aria-hidden="true"></span>
+      <p role="status"></p>
+      <button type="button" class="ca-secondary" data-capture hidden>Capture</button>
+      <button type="button" class="ca-toast-close">Cancel</button>
+    </div>
+    <input
+      id="still-input" multiple
+      type="file"
+      tabindex="-1"
+      aria-label="Open an image or add several to Library"
+      accept="image/*,.svg,.png,.jpg,.jpeg,.webp,.gif,.bmp,.tif,.tiff"
+    />
+    <div class="ca-drop" aria-hidden="true">
+      <div class="ca-drop-edit">
+        <strong class="first">Open in editor</strong>
+        <strong class="replace">Replace current image</strong>
+        <span id="ca-drop-treatment">Choose a style automatically</span>
+      </div>
+      <div id="ca-drop-save">
+        <strong>Add to Library</strong>
+        <span>Keep your current image open</span>
+      </div>
+      <small>Boards, clusters and multiple images always go to Library.</small>
+    </div>
+    <div class="ca-boot">
+      <svg viewBox="0 0 112 74" fill="none" aria-hidden="true">
+        <circle cx="56" cy="37" r="26" fill="currentColor"/>
+        <g transform="rotate(-24 56 37)">
+          <path d="M32 27C-10 31 -4 50 56 50S122 31 80 27" pathLength="1" stroke="var(--stage)" stroke-width="8"/>
+          <path d="M32 27C-10 31 -4 50 56 50S122 31 80 27" pathLength="1" stroke="var(--cream)" stroke-width="2"/>
+        </g>
+      </svg>
+      <span>Opening the studio…</span>
+      <a id="ca-retry" href="" hidden>Taking too long? Reload</a>
+      <noscript>Enable JavaScript to open the editor.</noscript>
+    </div>
+    <canvas id="the_canvas_id" aria-label="Archive preview"></canvas>
+    <div id="stage" hidden><canvas aria-label="Print preview"></canvas></div>
+    <aside id="studio" aria-label="Finishing controls" hidden>
+      <nav aria-label="Finishing tools"></nav>
+      <div class="studio-scroll"><div id="controls"></div></div>
+      <footer><span role="status"></span><button type="button" id="save">Save edition</button></footer>
+    </aside>
+    <span class="ca-original-label" aria-hidden="true">Original</span>
+    </main>
+    <dialog id="history-dialog" aria-labelledby="history-title">
+      <form method="dialog"><strong id="history-title">Edit history</strong><button>Close</button></form>
+      <div id="history-strip"></div>
+    </dialog>
+    </div>
+    <dialog id="file-proof" aria-labelledby="proof-title">
+      <form method="dialog"><strong id="proof-title">File preview</strong><button autofocus>Close</button></form>
+      <section></section>
+      <footer><output aria-live="polite"></output><a hidden>Download file</a></footer>
+    </dialog>
+    <script>
+      // Page-only state: immersive view, style keys, toast timing, drag outline.
+      // Everything the app knows lives in Rust; this only moves focus and attributes.
+      (() => {
+        const app = document.getElementById("ca-app");
+        const panel = document.getElementById("ca-panel");
+        const status = document.getElementById("ca-status");
+        const ready = new MutationObserver(() => {
+          if (status.dataset.state === "loading") return;
+          ready.disconnect();
+          clearTimeout(slow);
+          if (status.dataset.state === "ready" && panel.hasAttribute("data-demo")) {
+            app.setAttribute("data-intro", "");
+            setTimeout(() => app.removeAttribute("data-intro"), 500);
+          }
+        });
+        ready.observe(status, {attributes:true, attributeFilter:["data-state"]});
+        const slow = setTimeout(() => {
+          document.getElementById("ca-retry").hidden = false;
+        }, 12000);
+        // Keyboard shortcuts, imports and history can all select an offscreen style.
+        function revealStyle() {
+          const dock = panel.querySelector(".ca-dock");
+          const chosen = dock?.querySelector(".ca-style:has(input:checked)");
+          if (!chosen || !dock.clientWidth) return;
+          const item = chosen.getBoundingClientRect(), frame = dock.getBoundingClientRect();
+          if (item.left < frame.left || item.right > frame.right) {
+            dock.scrollLeft += item.left - frame.left - 8;
+          }
+        }
+        new MutationObserver(revealStyle).observe(panel, {attributeFilter:["data-style"]});
+        window.addEventListener("resize", revealStyle);
+        const keys = document.getElementById("ca-keys");
+        const immersive = document.getElementById("ca-immersive");
+        window.addEventListener("keydown", event => {
+          if (event.key !== "?" || event.repeat || event.ctrlKey || event.metaKey ||
+              event.altKey || typing(event.target) || document.querySelector("dialog[open]")) return;
+          event.preventDefault();
+          if (keys.togglePopover()) immersive.focus();
+        }, true);
+        window.addEventListener("keydown", () => app.setAttribute("data-keyboard", ""), true);
+        window.addEventListener("pointerdown", () => app.removeAttribute("data-keyboard"), true);
+        const exit = document.getElementById("ca-exit");
+        const help = document.querySelector(".ca-hint-key");
+        const typing = (el) =>
+          el instanceof HTMLElement &&
+          (el.isContentEditable || el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && !["radio", "checkbox", "range", "button"].includes(el.type)));
+        const setImmersive = (on) => {
+          app.toggleAttribute("data-immersive", on);
+          immersive.querySelector("span").textContent = on ? "Show controls" : "Hide controls";
+          (on ? exit : help).focus();
+          window.dispatchEvent(new Event("resize"));
+        };
+        immersive.addEventListener("click", () => {
+          keys.hidePopover();
+          setImmersive(!app.hasAttribute("data-immersive"));
+        });
+        exit.addEventListener("click", () => setImmersive(false));
+        panel.addEventListener("toggle", event => {
+          if (event.target.id === "ca-options") {
+            event.target.scrollTop = 0;
+            window.dispatchEvent(new Event("resize"));
+          }
+        }, true);
+        const sendFlag = (id, on) => {
+          const field = document.getElementById(id);
+          if (!field) return;
+          field.value = String(on);
+          field.dispatchEvent(new Event("change", { bubbles: true }));
+        };
+        const detents = new Map([
+          ["focus-x", .5], ["focus-y", .5], ["brightness", 0],
+          ["contrast", 1], ["gamma", 1], ["shift", 0], ["range", 1]
+        ]);
+        const positions = new WeakMap();
+        panel.addEventListener("pointerdown", ({target}) => {
+          if (target.type === "range") positions.set(target, target.valueAsNumber);
+        }, true);
+        panel.addEventListener("input", ({target}) => {
+          if (target.type !== "range" || !detents.has(target.name)) return;
+          const point = detents.get(target.name);
+          const previous = positions.get(target), value = target.valueAsNumber;
+          positions.set(target, value);
+          const crossed = (value - point) * (previous - point) < 0;
+          if (previous === value || (value !== point && !crossed)) return;
+          if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+          const readout = document.getElementById(target.id + "-number");
+          readout?.animate([
+            {color:"var(--cyan)", borderColor:"var(--cyan)", offset:0},
+            {color:"var(--cyan)", borderColor:"var(--cyan)", offset:.45},
+            {color:"var(--amber)", borderColor:"transparent"}
+          ], 320);
+        }, true);
+        // Rust drains all input before drawing once per frame. Send values in
+        // event order so a shortcut or export never overtakes a delayed input.
+        let drag = null;
+        panel.addEventListener("input", event => {
+          const field = event.target;
+          if (field !== drag?.field) return;
+          const number = panel.querySelector('input[type="number"][name="' + field.name + '"]');
+          if (number) number.value = field.value;
+          const value = (field.valueAsNumber - Number(field.min)) / (Number(field.max) - Number(field.min));
+          field.style.setProperty("--fill", (100 * value) + "%");
+        }, true);
+        const finishDrag = () => {
+          if (!drag) return;
+          drag = null;
+          sendFlag("ca-gesture", false);
+        };
+        window.addEventListener("pointerdown", finishDrag, true);
+        document.addEventListener("visibilitychange", finishDrag);
+        window.addEventListener("pagehide", finishDrag);
+        panel.addEventListener("beforetoggle", event => {
+          if (drag && event.newState === "closed" && event.target.contains(drag.field)) finishDrag();
+        }, true);
+        let original = false;
+        const showSource = (on) => {
+          if (original === on) return;
+          original = on;
+          sendFlag("ca-source", on);
+        };
+        panel.addEventListener("pointerdown", (event) => {
+          if (event.button !== 0) return;
+          if (event.target.id === "ca-original") {
+            event.target.setPointerCapture(event.pointerId);
+            showSource(true);
+          } else if (event.target.matches('input[type="range"]')) {
+            drag = {id:event.pointerId, field:event.target};
+            sendFlag("ca-gesture", true);
+          }
+        });
+        const release = (event) => {
+          if (event.type === "blur" || event.pointerId === drag?.id) finishDrag();
+          showSource(false);
+        };
+        for (const type of ["pointerup", "pointercancel"]) window.addEventListener(type, release, true);
+        window.addEventListener("lostpointercapture", event => {
+          if (event.pointerId === drag?.id) finishDrag();
+        }, true);
+        // A canvas losing focus to a slider is the start of a drag.
+        window.addEventListener("blur", release);
+        panel.addEventListener("focusout", event => {
+          if (event.target.id === "ca-original") showSource(false);
+        });
+        const holdsOriginal = event => event.target.id === "ca-original" && (event.key === " " || event.key === "Enter");
+        panel.addEventListener("click", (event) => {
+          if (event.target.id === "ca-original" && event.detail === 0) showSource(!original);
+        });
+        window.addEventListener("keyup", (event) => {
+          if (event.key.toLowerCase() === "o" || holdsOriginal(event)) showSource(false);
+        }, true);
+        window.addEventListener("keydown", (event) => {
+          if (typing(event.target) || document.querySelector("dialog[open]")) return;
+          if (event.key === "Escape" || event.key === "Tab" || /^[1-8hH]$/.test(event.key)
+              || ((event.metaKey || event.ctrlKey) && /^[zZyY]$/.test(event.key))) finishDrag();
+          if (holdsOriginal(event)) {
+            event.preventDefault();
+            showSource(true);
+          }
+          const key = event.key.toLowerCase();
+          if ((event.metaKey || event.ctrlKey) && (key === "z" || key === "y")) {
+            event.preventDefault();
+            document.getElementById(event.shiftKey || key === "y" ? "ca-redo" : "ca-undo")?.click();
+          }
+          if (key === "o" && event.target.tagName !== "SELECT" && !event.altKey && !event.ctrlKey && !event.metaKey) showSource(true);
+        }, true);
+        window.addEventListener("keydown", (event) => {
+          if (event.metaKey || event.ctrlKey || event.altKey) return;
+          if (event.key !== "Escape" && (typing(event.target) || event.target.tagName === "SELECT")) return;
+          if (document.querySelector("dialog[open], .ca-drawer:popover-open")) return;
+          if (event.key === "Escape" && app.hasAttribute("data-immersive")) {
+            setImmersive(false);
+          } else if (event.key === "Escape" && !document.getElementById("studio").hidden) {
+            document.getElementById("ca-adjust").click();
+          } else if (!event.repeat && (event.key === "h" || event.key === "H")) {
+            setImmersive(!app.hasAttribute("data-immersive"));
+          } else if (/^[1-8]$/.test(event.key)) {
+            const style = panel.querySelectorAll('input[name="style"]')[Number(event.key) - 1];
+            if (!style) return;
+            style.click();
+          } else {
+            return;
+          }
+          event.preventDefault();
+        }, { capture: true });
+
+        let timer = 0;
+        let hovered = false;
+        let focused = false;
+        const toast = () => document.getElementById("ca-toast");
+        const arm = () => {
+          clearTimeout(timer);
+          const el = toast();
+          if (!el || el.hidden || hovered || focused || el.dataset.tone === "error") return;
+          timer = setTimeout(() => el.setAttribute("data-gone", ""), 5000);
+        };
+        new MutationObserver((changes) => {
+          if (changes.some((c) => c.target.id === "ca-toast" && c.attributeName === "data-key")) {
+            const el = toast();
+            if (!el) return;
+            el.removeAttribute("data-gone");
+            // Consecutive exports can reuse a visible toast.
+            if (el.dataset.tone === "done" && el.querySelector("a[download]")) {
+              const mark = el.querySelector(".ca-toast-mark");
+              mark.replaceWith(mark.cloneNode(false));
+            }
+            hovered = el.matches(":hover");
+            focused = el.matches(":focus-within");
+            arm();
+          }
+        }).observe(panel, { subtree: true, attributes: true, attributeFilter: ["data-key"] });
+        const hold = (on) => (event) => {
+          if (!event.target.closest?.("#ca-toast")) return;
+          if (event.relatedTarget instanceof Node && toast().contains(event.relatedTarget)) return;
+          if (event.type.startsWith("focus")) focused = on;
+          else hovered = on;
+          arm();
+        };
+        panel.addEventListener("pointerover", hold(true));
+        panel.addEventListener("pointerout", hold(false));
+        panel.addEventListener("focusin", hold(true));
+        panel.addEventListener("focusout", hold(false));
+        panel.addEventListener("click", (event) => {
+          if (!event.target.closest("[data-dismiss]")) return;
+          const el = toast();
+          const inside = el.contains(document.activeElement);
+          el.setAttribute("data-gone", "");
+          hovered = focused = false;
+          if (inside) document.getElementById("ca-export")?.focus();
+        });
+
+        let depth = 0;
+        const files = (event) => event.dataTransfer?.types?.some(type =>
+          ["Files", "text/uri-list", "text/x-moz-url", "text/html"].includes(type));
+        window.addEventListener("dragenter", (event) => {
+          if (!files(event) || depth++ > 0) return;
+          const many = [...event.dataTransfer.items ?? []].filter(item => item.kind === "file").length > 1;
+          app.setAttribute("data-drag", many ? "many" : "");
+        });
+        const save = document.getElementById("ca-drop-save");
+        window.addEventListener("dragover", event => {
+          app.toggleAttribute("data-drag-save", event.target === save || event.target.closest?.("#ca-inbox") != null);
+        }, true);
+        window.addEventListener("dragleave", () => {
+          if (depth > 0 && --depth === 0) {
+            app.removeAttribute("data-drag");
+            app.removeAttribute("data-drag-save");
+          }
+        });
+        for (const type of ["drop", "dragend", "blur"]) {
+          window.addEventListener(type, () => {
+            depth = 0;
+            app.removeAttribute("data-drag-save");
+            app.removeAttribute("data-drag");
+          }, type === "drop"); // The drop handlers stop it before it bubbles here.
+        }
+      })();
+    </script>
+    <link data-trunk rel="copy-dir" href="downloads" />
+    <link data-trunk rel="copy-dir" href="studio" />
+    <link rel="stylesheet" href="studio/studio.css" />
+    <link rel="stylesheet" href="studio/history.css" />
+    <script type="module" src="studio/history.js"></script>
+    <script type="module" src="studio/import.js"></script>
+    <script type="module" src="studio/capture.js"></script>
+    <script type="module" src="studio/inbox.js"></script>
+    <script type="module" src="studio/finish.js"></script>
+    <script type="module" src="studio/studio.js"></script>
+    <link data-trunk rel="rust" data-wasm-opt="0" />
+  </body>
+</html>

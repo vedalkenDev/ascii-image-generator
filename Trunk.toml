@@ -1,4 +1,4 @@
 [build]
-target = "index.html"
+target = "legacy.html"
 dist = "dist"
 public_url = "./"

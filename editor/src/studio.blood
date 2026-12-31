@@ -5,17 +5,6 @@ namespace studio
 @derive(Copy, Eq)
 pub enum Origin { Sample, File, Unsupported }
 
-/// A picture sent by the Send to ASCII extension.
-struct Transfer {
-    id: str
-    /// The `State.request` that decodes it.
-    request: u32 = 0
-    /// How many times the extension has asked and not been answered.
-    waiting: u32 = 0
-    /// Why it was refused, or empty.
-    error: str = ""
-}
-
 pub struct State {
     source: Option<picture.Size> = .None
     grid: Option<picture.Grid> = .None
@@ -40,8 +29,6 @@ pub struct State {
     stamps: preview.Stamps = preview.Stamps.new(1.0, preview.Masters.from_coverage([], 0))
     sheet: preview.Sheet = preview.Sheet {}
     pixels: Vec<u32> = []
-    /// The latest transfers, so a repeated one is answered without opening it twice.
-    transfers: Vec<Transfer> = []
 }
 
 struct Ink { name: str, on_dark: str, on_paper: str }
@@ -50,9 +37,6 @@ const SAMPLE_NAME: str = "White tiger.jpg"
 const HINT: str = "Drop an image here or paste from your clipboard"
 const MAX_PIXELS: f64 = 80000000.0
 const MAX_EDGE: u32 = 4096
-const MAX_SENT_BYTES: u32 = 26214400
-const MAX_TRANSFERS: u64 = 16
-const REFUSED: str = "Could not open image. Try a PNG, JPEG or WebP up to 80 MP."
 const MAX_ZOOM: u32 = 4
 const EDGES: [u32; 3] = [1600, 2400, 3600]
 
@@ -258,7 +242,7 @@ fn State.open(mut s: State, move name: str, origin: Origin) needs { page.Page } 
 }
 
 fn State.refuse(s: State) needs { page.Page } {
-    say(REFUSED)
+    say("Could not open image. Try a PNG, JPEG or WebP up to 80 MP.")
     page.Page.put("#save", "disabled", flag(s.source.is_none()))
 }
 
@@ -270,11 +254,9 @@ fn working_size(width: u32, height: u32) -> Option<picture.Size> {
 }
 
 fn State.decoded(mut s: State, request: u32, width: u32, height: u32) needs { page.Page } {
-    let working = working_size(width, height)
-    s.settle(request, if working.is_some() { "" } else { REFUSED.clone() })
     // A newer picture has been chosen since.
     if request != s.request { return }
-    let .Some(size) = working else {
+    let .Some(size) = working_size(width, height) else {
         s.refuse()
         return
     }
@@ -289,65 +271,6 @@ fn State.decoded(mut s: State, request: u32, width: u32, height: u32) needs { pa
     s.magnify(1)
     say(HINT)
     page.Page.put("#save", "disabled", 0.0)
-}
-
-// Pictures from the Send to ASCII extension
-
-/// Transfer ids are short tokens the extension makes.
-fn is_transfer_id(id: str) -> bool {
-    if id.len() == 0 || id.len() > 64 { return false }
-    for i in 0..id.len() {
-        let b = id.byte(i)
-        let plain = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-'
-        if !plain { return false }
-    }
-    true
-}
-
-/// Why a transfer can't be opened, judged by its size, or empty.
-fn size_problem(bytes: u32) -> str {
-    if bytes == 0 { return "That image file is empty." }
-    if bytes <= MAX_SENT_BYTES { return "" }
-    "That image is ${(bytes - 1) / 1048576 + 1} MB. The generator takes up to 25 MB."
-}
-
-/// Opens a sent picture, and answers once it is known whether that worked.
-fn State.receive(mut s: State, move id: str, move name: str, bytes: u32) needs { page.Page } {
-    if !is_transfer_id(id) {
-        page.Page.answer(id, "That image transfer was malformed.")
-        return
-    }
-    for i in 0..s.transfers.len() {
-        if s.transfers[i].id == id {
-            if s.transfers[i].waiting > 0 {
-                s.transfers[i].waiting += 1
-            } else {
-                page.Page.answer(id, s.transfers[i].error)
-            }
-            return
-        }
-    }
-    if s.transfers.len() == MAX_TRANSFERS { s.transfers.remove(0) ?? Transfer { id: "" } }
-    let problem = size_problem(bytes)
-    if problem.len() > 0 {
-        say(problem)
-        page.Page.answer(id, problem)
-        s.transfers.push(Transfer { id, error: problem })
-        return
-    }
-    s.transfers.push(Transfer { id, request: s.request + 1, waiting: 1 })
-    s.open(if name.len() == 0 { "sent image" } else { name }, .File)
-}
-
-/// Answers the transfer behind a decoding request, if there is one.
-fn State.settle(mut s: State, request: u32, error: str) needs { page.Page } {
-    for i in 0..s.transfers.len() {
-        if s.transfers[i].request == request && s.transfers[i].waiting > 0 {
-            for _ in 0..s.transfers[i].waiting { page.Page.answer(s.transfers[i].id, error) }
-            s.transfers[i].waiting = 0
-            s.transfers[i].error = error.clone()
-        }
-    }
 }
 
 /// `holiday.photo.jpg` becomes `holiday.photo-ascii.png`.
@@ -420,15 +343,6 @@ pub fn open(handle: u64, name: [u8], kind: [u8]) {
     provide { page.Page } {
         let supported = is_supported(std.text.from_utf8_slice(kind) ?? "")
         s.open(std.text.from_utf8_slice(name) ?? "image", if supported { .File } else { .Unsupported })
-    }
-    std.hot.box_put<State>(handle, move s)
-}
-
-@export("studio_receive")
-pub fn receive(handle: u64, id: [u8], name: [u8], bytes: u32) {
-    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
-    provide { page.Page } {
-        s.receive(std.text.from_utf8_slice(id) ?? "", std.text.from_utf8_slice(name) ?? "", bytes)
     }
     std.hot.box_put<State>(handle, move s)
 }

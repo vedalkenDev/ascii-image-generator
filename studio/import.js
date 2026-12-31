@@ -1,6 +1,6 @@
 // Brings in a picture dropped or pasted from another site.
 // Local files with nothing else attached stay with the app's own handlers.
-// Bytes always go through the page inbox, the decoder the extension also uses.
+// Bytes always go through the page inbox, which decodes them.
 // Several pictures at once, or a whole collection, go to the Inbox instead.
 import { entries, isBatch } from "./intake.js";
 import { Explained, MAX_BYTES, firstPicture } from "./resolve.js";

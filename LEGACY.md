@@ -130,8 +130,6 @@ PNG, WebP and SVG can leave the background transparent. Areas covered by solid c
 
 ## Bring in pictures from other sites
 
-The web build needs no extension for this.
-
 - **Drag** a picture from another tab onto the editor.
 - **Paste** a copied picture, a picture's address, a Pinterest pin address (`pinterest.com/pin/...`) or a Cosmos element address (`cosmos.so/e/...`).
 - **Library** collects many pictures at once. See [Collect many pictures](#collect-many-pictures).
@@ -215,68 +213,6 @@ Requests carry no cookies and no referrer. Local files and captures are never up
 | `wsrv.nl` (image proxy) | The picture's address | The site blocks the direct read, or the format needs converting |
 
 Pinterest's image server blocks direct reads, so its pictures usually go through the proxy. The proxy is skipped for local addresses, addresses with a port or sign-in, and addresses with a token or signature. It is also skipped for links that **Read clipboard when I return** finds on sites other than Pinterest and Cosmos. The address of any other page goes only to that page's own site.
-
-## Browser extension (optional)
-
-**Send to ASCII** is a small browser extension. Right-click an image on any page, choose **Send to ASCII**, and it opens in the generator tab (an open one is reused). Where a site replaces the right-click menu or covers its images with an overlay, click the toolbar button, or press **Alt+Shift+A** (**Option+Shift+A** on Mac), then click the image.
-
-It is not in the Chrome Web Store or on addons.mozilla.org yet, so both installs are manual. The files are in [`downloads/`](downloads/), with [`SHA256SUMS`](downloads/SHA256SUMS):
-
-| File | SHA-256 |
-| --- | --- |
-| `send-to-ascii-chromium.zip` | `82aa6507d391d3658f09d83c2e3cb113ecf4c0f8eaf5977c9cee371f917bbc88` |
-| `send-to-ascii-firefox.zip` | `d6e2ddd23c021e10a61899c1b0bf984c3599f1f14249fd2e7354f5e213bd5729` |
-
-### Chrome, Edge, Brave, Arc (Chromium 121 or later)
-
-1. Download `send-to-ascii-chromium.zip` and unzip it somewhere it can stay. The browser loads it from that folder.
-2. Open `chrome://extensions` (paste it; pages cannot link to it).
-3. Turn on **Developer mode**.
-4. **Load unpacked**, then select the unzipped folder.
-
-It stays installed across restarts. Chrome may remind you that developer extensions are on.
-
-### Firefox, Zen (Firefox 140 or later)
-
-1. Download `send-to-ascii-firefox.zip`. Leave it zipped.
-2. Open `about:debugging#/runtime/this-firefox`.
-3. **Load Temporary Add-on**, then select the ZIP.
-
-Firefox removes unsigned add-ons when it restarts, so this install is **temporary**. A permanent install needs a copy signed by Mozilla, which this one is not yet. Developer Edition, Nightly and ESR can keep it after `xpinstall.signatures.required` is set to `false` in `about:config`; release Firefox cannot.
-
-To sign it (needs AMO API credentials, which this repo does not have):
-
-```bash
-npx web-ext sign --channel=unlisted --source-dir extension/build/firefox \
-  --api-key="$AMO_JWT_ISSUER" --api-secret="$AMO_JWT_SECRET"
-```
-
-The signed `.xpi` can then be linked from the site, and Firefox shows its normal install prompt.
-
-### What it can and cannot read
-
-- It sends the image the page actually shows: the chosen `srcset` candidate, a CSS background, or a `blob:` image (read inside the page). It does not guess at larger originals a site does not serve.
-- Images up to 25 MB. Larger ones, and addresses that return a web page instead of an image, are refused with a message in the toolbar popup.
-- Permissions: `activeTab` for the page you act on, only for that action, plus the generator site. It only ever sends the image file itself, never a screenshot, so badges, buttons and captions a site draws over an image stay out of the art. When a site refuses to share the file (hotlink protection), nothing is sent: the popup offers to ask for access to that one host and send the original.
-- Nothing is uploaded. Images go from the page to the generator tab.
-
-### Troubleshooting
-
-- **No Send to ASCII item.** The site replaces the right-click menu. Use the toolbar button or the shortcut.
-- **The generator does not pick the image up.** In Firefox, open the toolbar popup. If it asks for access to the generator site, allow it.
-- **Shortcut does nothing.** Another extension may own it. Change it at `chrome://extensions/shortcuts`, or in Firefox under **Manage Extension Shortcuts** in `about:addons`.
-- **Not sent: the site answered 403.** Choose **Allow (host) and retry** in the popup.
-
-### Tested
-
-Chrome for Testing (headless) runs `extension/test/e2e.mjs` against local fixtures: a plain image, an image under an overlay, a CSS background, a site with its own right-click menu, a `blob:` image (each checked byte for byte), a hotlink-protected image under page badges and buttons (refused, never imported), cancelling a read, and refusals (junk addresses, oversized files, wrong senders, cross-origin frames, malformed posts). Live sites such as Cosmos, and Zen and other Chromium or Firefox forks, have not been tested end to end.
-
-```bash
-node scripts/build-extension.mjs     # extension/build/ and downloads/
-# The test drives the new editor, laid out as in .github/workflows/pages.yml.
-node extension/test/e2e.mjs --dist dist \
-  --chrome "<Chrome for Testing executable>" --playwright <dir with node_modules/playwright-core>
-```
 
 ## License
 

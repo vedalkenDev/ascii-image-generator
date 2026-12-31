@@ -1,8 +1,7 @@
 //! Where stills arrive from outside the app: the page's own web import and
-//! capture (`studio/import.js`), and the "Send to ASCII" browser extension,
-//! whose bridge runs in this page as a content script.
+//! capture (`studio/import.js`).
 //!
-//! Both hand over a still with `window.postMessage`. Only messages this
+//! It hands over a still with `window.postMessage`. Only messages this
 //! window posted to itself, on its own origin, in the exact shape below are
 //! accepted; the bytes then take the same decode path as an opened file.
 //! Every accepted transfer is answered with an ack so the sender can clear
@@ -140,9 +139,8 @@ mod web {
         };
         let me = window.clone();
         let on_message = Closure::<dyn FnMut(MessageEvent)>::new(move |event: MessageEvent| {
-            // Only this window, on this origin: the page's scripts and the
-            // extension's content script share it, a framed or opener page
-            // never does.
+            // Only this window, on this origin: a framed or opener page
+            // never shares it.
             let from_self = event
                 .source()
                 .and_then(|s| s.dyn_into::<web_sys::Window>().ok())

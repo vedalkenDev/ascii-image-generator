@@ -22,7 +22,6 @@ async function run(browser) {
   await shot("start");
   await click(".ca-hint-key");
   assert.equal(await p.locator("#ca-send,#sx").count(),0);
-  assert(await p.evaluate(async () => (await fetch("downloads/send-to-ascii-firefox.zip")).ok));
   await click("#ca-immersive");
   await p.locator("#ca-keys").waitFor({state:"hidden"});
   await p.locator("#ca-exit:focus").waitFor();

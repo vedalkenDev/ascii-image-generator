@@ -29,6 +29,8 @@ The editor reads PNG, JPEG, WebP, AVIF, BMP and GIF stills supported by the brow
 
 Run `node scripts/mvp-smoke.cjs` with playwright-core available and Chromium at `/usr/bin/chromium` or set `CHROME`. The test checks local operation, comparison, reset, aspect ratio, transparent silhouettes, PNG equality, failed imports, clipboard paste and mobile width.
 
+The [Send to ASCII extension](LEGACY.md#browser-extension-optional) opens a picture from any page in this editor. `node extension/test/e2e.mjs` tests that with the real extension in Chromium. The header of the file lists its options.
+
 The JavaScript version this replaced is in [editor/reference](editor/reference/index.html). `node scripts/parity.cjs` checks that both editors download identical pixels across seven pictures and five groups of settings, and that the preview matches the download. `node scripts/speed.cjs` times a redraw in each. Set `GPU=1` to use the graphics card.
 
 Pages publishes the static editor only. The [previous application](LEGACY.md) remains in the repository. Trunk targets [legacy.html](legacy.html) for the previous WebAssembly editor. Its tests, desktop builds and documentation are separate from this MVP.

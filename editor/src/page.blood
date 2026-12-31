@@ -33,4 +33,7 @@ pub extern service Page {
     fn mark(code: u32, opacity: f64, x: f64, y: f64, max: f64) = "page_mark"
     /// Downloads the sheet as a PNG. Sends `save-failed` if it can't.
     fn save(name: [u8]) = "page_save"
+
+    /// Tells the Send to ASCII extension how a transfer ended. An empty `error` means it opened.
+    fn answer(id: [u8], error: [u8]) = "page_answer"
 }

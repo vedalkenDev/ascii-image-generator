@@ -9,7 +9,8 @@ h1,h2,p{margin:0}
 h1{font-size:25px;letter-spacing:-1.3px;gap:10px}
 h1 svg{width:32px;color:var(--accent)}
 .brand,legend,.foot,output,small,p,select{font:12px Plex,monospace}
-.brand,legend{text-transform:uppercase;letter-spacing:1.2px}
+legend{text-transform:uppercase}
+.brand,legend{letter-spacing:1.2px}
 .brand{border-left:1px solid #bbb;padding-left:18px;color:#66655f}
 button,select{color:inherit;background:none;border:0;cursor:pointer}
 button{gap:8px;justify-content:center;border-radius:7px;font:600 14px Arial;padding:8px 11px}

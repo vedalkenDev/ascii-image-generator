@@ -82,12 +82,13 @@ async function look(page, picture, setting) {
       drift = Math.max(...a.map((n, i) => Math.abs(n - b[i])))
     }
     const box = art.isConnected ? art : $('art')
+    // The brand has changed since the reference was made, so leave it out of the text.
     const {data} = art.getContext('2d').getImageData(0, 0, art.width, art.height)
     let hash = 0xcbf29ce4
     for (const word of new Uint32Array(data.buffer)) hash = Math.imul(hash ^ word, 0x01000193) >>> 0
     return {
       drift, hash, size: [art.width, art.height], source: [$('source').width, $('source').height],
-      text: document.body.innerText, shown: [box.clientWidth, box.clientHeight], fit: $('fit').textContent,
+      text: document.body.innerText.replace(document.querySelector('.brand').innerText, ''), shown: [box.clientWidth, box.clientHeight], fit: $('fit').textContent,
       sliders: ['detail', 'light', 'contrast'].map(id => parseFloat(getComputedStyle($(id)).getPropertyValue('--amount'))),
       inks: [...document.querySelectorAll('[name=ink]')].map(i => [i.title, i.getAttribute('aria-label'), i.style.background]),
       stage: $('stage').style.background

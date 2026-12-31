@@ -273,8 +273,8 @@ Chrome for Testing (headless) runs `extension/test/e2e.mjs` against local fixtur
 
 ```bash
 node scripts/build-extension.mjs     # extension/build/ and downloads/
-trunk build --release --dist /tmp/dist
-node extension/test/e2e.mjs --dist /tmp/dist \
+# The test drives the new editor, laid out as in .github/workflows/pages.yml.
+node extension/test/e2e.mjs --dist dist \
   --chrome "<Chrome for Testing executable>" --playwright <dir with node_modules/playwright-core>
 ```
 

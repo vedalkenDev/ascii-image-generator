@@ -2,7 +2,7 @@
 // End-to-end check of Send to ASCII in a real Chromium, with the extension
 // loaded and the built generator served under its GitHub Pages subpath.
 //
-//   node extension/test/e2e.mjs --dist <trunk dist> --chrome <executable> \
+//   node extension/test/e2e.mjs --dist <published files> --chrome <executable> \
 //        --playwright <dir holding node_modules/playwright-core> [--shots <dir>]
 //
 // It builds a test copy of the extension into a temporary folder, serves
@@ -137,7 +137,7 @@ const PAGES = {
   "/not-image.html": "<!doctype html><html><body>not an image</body></html>",
 };
 
-const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".wasm": "application/wasm", ".png": "image/png", ".json": "application/json", ".zip": "application/zip" };
+const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".json": "application/json", ".zip": "application/zip" };
 
 const gate = { wasmDelay: 0, slowDelay: 0 };
 const PREFIX = "/ascii-image-generator/";
@@ -158,7 +158,7 @@ function serveGenerator(req, res) {
     res.writeHead(200, { "content-type": MIME[extname(file)] ?? "application/octet-stream", "cache-control": "no-store" });
     res.end(readFileSync(file));
   };
-  if (extname(file) === ".wasm" && gate.wasmDelay) setTimeout(send, gate.wasmDelay);
+  if (file.endsWith("studio.wasm.js") && gate.wasmDelay) setTimeout(send, gate.wasmDelay);
   else send();
 }
 
@@ -261,7 +261,7 @@ try {
   const tabOf = (url) =>
     bg(async (u) => (await chrome.tabs.query({})).find((t) => t.url === u), url);
   const generatorTabs = () => context.pages().filter((p) => p.url().startsWith(GEN));
-  const appState = async (gen) => (await gen.textContent("#ca-status"))?.replace(/\s+/g, " ").trim();
+  const appState = async (gen) => (await gen.textContent("#filename"))?.replace(/\s+/g, " ").trim();
 
   // Records every ack the app posts, so tests can read them.
   const watchAcks = (gen) =>
@@ -545,7 +545,9 @@ try {
       post({ id: "../bad id", name: "a.png", bytes: new ArrayBuffer(8) });
       post({ id: "notbuf-1", name: "a.png", bytes: "AAAA" });
       window.postMessage({ channel: "send-to-ascii", v: 2, kind: "still", id: "v2-1", bytes: new ArrayBuffer(8) }, location.origin);
-      await new Promise((r) => setTimeout(r, 1500));
+      // Recording the 26 MB post above can hold the page up for seconds.
+      for (let i = 0; i < 100 && window.__acks.length < 5; i++) await new Promise((r) => setTimeout(r, 100));
+      await new Promise((r) => setTimeout(r, 500));
       return window.__acks;
     });
     const by = Object.fromEntries(acks.map((a) => [a.id, a]));
@@ -570,6 +572,41 @@ try {
     }, [...IMAGES["/img/photo-400.png"]]);
     assert(out.length === 2 && out.every((a) => a.ok), JSON.stringify(out));
     return "two ok acks for one id";
+  });
+
+  await check("SVG arrives, including one a canvas may not read back", async () => {
+    const svg = (inner) => `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100">${inner}</svg>`;
+    const out = await gen2.evaluate(async (files) => {
+      const seen = {};
+      for (const [id, text] of Object.entries(files)) {
+        window.__acks = [];
+        window.postMessage({ channel: "send-to-ascii", v: 1, kind: "still", id, name: `${id}.svg`, bytes: new TextEncoder().encode(text).buffer }, location.origin);
+        for (let i = 0; i < 50 && !window.__acks.length; i++) await new Promise((r) => setTimeout(r, 100));
+        seen[id] = { ok: window.__acks[0]?.ok, shown: document.querySelector("#filename").textContent, save: !document.querySelector("#save").disabled };
+      }
+      return seen;
+    }, {
+      plain: svg('<rect width="90" height="90"/>'),
+      html: svg('<foreignObject width="90" height="90"><p xmlns="http://www.w3.org/1999/xhtml">hi</p></foreignObject>'),
+    });
+    assert(out.plain.ok && out.plain.shown === "plain.svg", JSON.stringify(out));
+    // Browsers differ on the second one. Either way it is answered and the editor keeps working.
+    assert(typeof out.html.ok === "boolean" && out.html.save, JSON.stringify(out));
+    assert((out.html.shown === "html.svg") === out.html.ok, JSON.stringify(out));
+    return JSON.stringify(out);
+  });
+
+  await check("a transfer overtaken by a newer one is still answered", async () => {
+    const out = await gen2.evaluate(async (bytes) => {
+      window.__acks = [];
+      for (const id of ["first", "second"]) {
+        window.postMessage({ channel: "send-to-ascii", v: 1, kind: "still", id, name: `${id}.png`, bytes: new Uint8Array(bytes).buffer }, location.origin);
+      }
+      await new Promise((r) => setTimeout(r, 1500));
+      return { acks: window.__acks.map((a) => [a.id, a.ok]), shown: document.querySelector("#filename").textContent };
+    }, [...IMAGES["/img/photo-400.png"]]);
+    assert(out.acks.length === 2 && out.acks.every((a) => a[1]) && out.shown === "second.png", JSON.stringify(out));
+    return "both answered, newest shown";
   });
 
   // The toolbar popup cannot be opened by automation, so its page is loaded

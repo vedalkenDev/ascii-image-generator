@@ -45,7 +45,13 @@ const page = {
     const url = sample ? demo : URL.createObjectURL(picked)
     const img = new Image()
     img.src = url
-    const opened = await img.decode().then(() => true, () => false)
+    // Some SVGs decode but may not be read back.
+    const opened = await img.decode().then(() => {
+      const probe = readable(document.createElement('canvas'))
+      probe.drawImage(img, 0, 0, 1, 1)
+      probe.getImageData(0, 0, 1, 1)
+      return true
+    }).catch(() => false)
     image = img
     imageUrl = url
     call('studio_decoded', request, opened ? img.naturalWidth : 0, opened ? img.naturalHeight : 0)
@@ -110,7 +116,22 @@ const page = {
     link.download = name
     link.click()
     setTimeout(() => URL.revokeObjectURL(link.href), 30000)
-  }))
+  })),
+  page_answer: withText(2, (id, error) => post(error ? {kind: 'ack', id, ok: false, error} : {kind: 'ack', id, ok: true}))
+}
+
+// The Send to ASCII extension talks to the page through messages the window sends itself. The
+// other end is extension/src/bridge.js.
+const post = message => window.postMessage({channel: 'cosmic-archive', v: 1, ...message}, location.origin)
+
+function receive({source: from, origin, data}) {
+  if (from !== window || origin !== location.origin) return
+  if (data?.channel !== 'send-to-ascii' || data.v !== 1 || data.kind !== 'still' || typeof data.id !== 'string') return
+  const bytes = data.bytes instanceof ArrayBuffer ? data.bytes : new ArrayBuffer(0)
+  // Browsers recognise other pictures by their bytes, but SVG only by its type.
+  const isText = /^\s*</.test(decoder.decode(bytes.slice(0, 64)))
+  picked = new Blob([bytes], {type: isText ? 'image/svg+xml' : ''})
+  call('studio_receive', data.id, typeof data.name === 'string' ? data.name : '', bytes.byteLength)
 }
 
 function letter(ctx, font) {
@@ -191,5 +212,11 @@ async function start() {
   }
   // Chromium has no window.onpaste.
   document.addEventListener('paste', event => open(event.clipboardData.files[0]))
+  // The extension only runs on the published page. A page opened from disk has no origin to check.
+  if (location.origin !== 'null') {
+    window.addEventListener('message', receive)
+    document.documentElement.dataset.sendToAscii = '1'
+    post({kind: 'ready'})
+  }
 }
 start().catch(fail)

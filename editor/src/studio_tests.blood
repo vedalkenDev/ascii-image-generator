@@ -21,3 +21,17 @@ test "only still image types are accepted" {
     assert is_supported("image/png") && is_supported("IMAGE/JPEG")
     assert !is_supported("image/svg+xml") && !is_supported("video/mp4") && !is_supported("")
 }
+
+test "transfer ids are short tokens" {
+    assert is_transfer_id("a1-B2")
+    assert !is_transfer_id("") && !is_transfer_id("a b") && !is_transfer_id("../x") && !is_transfer_id("é")
+    let longest = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    assert is_transfer_id(longest)
+    assert !is_transfer_id("${longest}0")
+}
+
+test "sent pictures can be up to 25 MB" {
+    assert size_problem(1) == "" && size_problem(MAX_SENT_BYTES) == ""
+    assert size_problem(0) == "That image file is empty."
+    assert size_problem(MAX_SENT_BYTES + 1) == "That image is 26 MB. The generator takes up to 25 MB."
+}
